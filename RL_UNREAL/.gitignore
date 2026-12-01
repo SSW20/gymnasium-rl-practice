@@ -1,0 +1,20 @@
+# Unreal Engine build products and local state
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Plugins/**/Intermediate/
+
+# IDE files and generated project files
+/.vs/
+/.idea/
+/*.sln
+/*.sln.DotSettings.user
+/*.VC.db
+/*.VC.opendb
+/*.xcodeproj/
+/*.xcworkspace/
+
+# Per-user content and the locally installed Fab bundle
+/Content/Developers/
+/Content/GhostSamurai_Bundle/
