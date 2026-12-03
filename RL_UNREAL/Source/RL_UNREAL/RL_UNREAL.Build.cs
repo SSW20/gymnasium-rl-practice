@@ -21,7 +21,7 @@ public class RL_UNREAL : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Sockets", "Niagara" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"RL_UNREAL",

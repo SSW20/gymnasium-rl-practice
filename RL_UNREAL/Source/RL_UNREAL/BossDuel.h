@@ -99,6 +99,9 @@ private:
 	double NextOppDecision = 0;
 	int32 OppMove = 0;
 	int32 BossCue = 0;
+	// Defense state: what this fighter did against the previous hit of the round (0 none/wait, 1 guard, 2 dodge).
+	int32 LastDefense = 0;
+	int32 OppLastDefense = 0;
 	int32 OppChainNext = 0;
 	TArray<float> OppChainEnds;
 	float BossHpAtOppDecision = 0.f;

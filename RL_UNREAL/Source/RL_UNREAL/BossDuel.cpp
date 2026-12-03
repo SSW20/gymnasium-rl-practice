@@ -144,7 +144,7 @@ void ABossDuel::BeginPlay()
 		{
 			TArray<uint8> OpeningBytes, DefenseBytes;
 			if (!FFileHelper::LoadFileToArray(OpeningBytes, *Pair.Key) || !FFileHelper::LoadFileToArray(DefenseBytes, *Pair.Value)
-				|| OpeningBytes.Num() != 4 * 4 * 10 * 2 * 23 * 4 || DefenseBytes.Num() != 4 * 9 * 3 * 2 * 5 * 4)
+				|| OpeningBytes.Num() != 4 * 4 * 10 * 2 * 23 * 4 || DefenseBytes.Num() != 4 * 9 * 3 * 9 * 5 * 4)
 			{
 				UE_LOG(LogTemp, Error, TEXT("TableOpponent tables could not be loaded: %s | %s"), *Pair.Key, *Pair.Value);
 				bAllLoaded = false;
@@ -218,6 +218,8 @@ void ABossDuel::ResetRound()
 	OpponentParryHits = 0;
 	OpponentDodges = 0;
 	OpponentCue = 0;
+	LastDefense = 0;
+	OppLastDefense = 0;
 	FlankPending = 0.f;
 	FlankUntil = 0.0;
 	if (bDefenseStudy || bSplitScenarios)
@@ -467,7 +469,8 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		const float Remaining = Hit - BossPosition;
 		const int32 Step = FMath::Clamp(Ordinal, 0, 2);
 		const int32 Bucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
-		const int32 Base = ((((Band * 9 + Step + 3 * AttackClass(BossActive)) * 3 + Bucket) * 2 + Low) * 5);
+		const int32 Level = Opponent->Posture <= 2.f ? 0 : Opponent->Posture <= 6.f ? 1 : 2;
+		const int32 Base = ((((Band * 9 + Step + 3 * AttackClass(BossActive)) * 3 + Bucket) * 9 + Level * 3 + OppLastDefense) * 5);
 		float BestDefense = -FLT_MAX;
 		for (int32 A = 0; A < 5; ++A) BestDefense = FMath::Max(BestDefense, OppDefense[Base + A]);
 		TArray<int32, TInlineAllocator<5>> DefenseTies;
@@ -478,6 +481,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		NextOppDecision = Now + 0.28;
 		OppMove = 0;
 		OpponentCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // what the boss sees of our reaction
+		OppLastDefense = Action == 1 ? 1 : Action >= 2 ? 2 : 0;
 		UE_LOG(LogTemp, Display, TEXT("OppAction round=%d kind=1 action=%d"), Round + 1, Action);
 		if (Action == 1) Opponent->PressDefense();
 		else if (Action >= 2)
@@ -910,7 +914,7 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 			Mask[i] = OpeningAttacks[i] != nullptr && !(bNoFullCombo && i >= 20);
 	const int32 Low = int32(Boss->Posture <= 2.f);
 	const bool bSent = bDefense && bDefenseV2
-		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, Low}, Mask, Result)
+		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense}, Mask, Result)
 		: Link->RequestDuelAction({Band, Sector, Phase, Low}, Mask, Result);
 	if (!bSent) Stop(0);
 }
@@ -949,6 +953,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	if (bDefenseRequest)
 	{
 		BossCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // how the boss answered the opponent's attack
+		LastDefense = Action == 1 ? 1 : Action >= 2 ? 2 : 0;
 		if (Action == 1) Boss->PressDefense();
 		else if (Action >= 2)
 		{

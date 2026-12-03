@@ -2,6 +2,7 @@
 
 
 #include "CombatEnemy.h"
+#include "CombatCharacter.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "CombatAIController.h"
@@ -146,6 +147,7 @@ void ACombatEnemy::DoAttackTrace(FName DamageSourceBone)
 
 	if (GetWorld()->SweepMultiByObjectType(OutHits, TraceStart, TraceEnd, FQuat::Identity, ObjectParams, CollisionShape, QueryParams))
 	{
+		TSet<AActor*> ParriedInSweep;
 		// iterate over each object hit
 		for (const FHitResult& CurrentHit : OutHits)
 		{
@@ -157,6 +159,18 @@ void ACombatEnemy::DoAttackTrace(FName DamageSourceBone)
 
 				if (Damageable)
 				{
+					if (ACombatCharacter* Target = Cast<ACombatCharacter>(CurrentHit.GetActor()))
+					{
+						if (Target->IsDodgeInvulnerable() || ParriedInSweep.Contains(Target))
+						{
+							continue;
+						}
+						if (Target->TryDefendContact(this, CurrentHit))
+						{
+							ParriedInSweep.Add(Target);
+							continue;
+						}
+					}
 					// knock upwards and away from the impact normal
 					const FVector Impulse = (CurrentHit.ImpactNormal * -MeleeKnockbackImpulse) + (FVector::UpVector * MeleeLaunchImpulse);
 
