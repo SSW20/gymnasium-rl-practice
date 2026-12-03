@@ -111,6 +111,7 @@ void ABossDuel::BeginPlay()
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
 	FParse::Value(FCommandLine::Get(), TEXT("RuleDodge="), RuleDodge);
+	FParse::Value(FCommandLine::Get(), TEXT("RuleStyle="), RuleStyle);
 	if (bRuleBoss)
 	{
 		// Reach of each opening attack: root-motion travel until its first hit window ends, plus melee radius.
@@ -200,6 +201,7 @@ void ABossDuel::ResetRound()
 	RuleRandom.Initialize(Seed + 31);
 	RuleLastUsed.Reset();
 	RuleLastAttack = -1;
+	RuleLastAttackTime = -100.0;
 	FRandomStream ScenarioRandom(Seed);
 	float StartDistance = bDefenseStudy ? ScenarioRandom.FRandRange(100.f, 640.f) : ScenarioRandom.FRandRange(145.f, 515.f);
 	// -OpponentFirst: start inside the opponent's attack range so it strikes at once; the boss answers after a delay.
@@ -555,14 +557,18 @@ void ABossDuel::RuleDecide(bool bDefense, bool bChain, float Distance, bool bLan
 	{
 		// Keep chaining after a landed hit; after a miss, cut and back off 60% of the time.
 		Action = bLanded ? 0 : (RuleRandom.FRand() < 0.6f ? 2 : 0);
+		if (RuleStyle == 2) Action = RuleRandom.FRand() < 0.5f ? 2 : 1; // poker: always cut after the first hit
 	}
 	else if (bDefense)
 	{
 		// The rule boss has no defense of its own, so give it fixed odds: guard/parry 30%, dodge 25%, else take it.
 		// Odds come from -RuleGuard / -RuleDodge (defaults 0.30 / 0.25). With low posture the boss guards 15% more.
 		const float Roll = RuleRandom.FRand();
-		const float GuardOdds = RuleGuard + (Boss->Posture <= 2.f ? 0.15f : 0.f);
-		Action = Roll < GuardOdds ? 1 : Roll < GuardOdds + RuleDodge ? 2 + RuleRandom.RandRange(0, 2) : 0;
+		// Styles: 3 (counter-puncher) defends hard, 2 (poker) defends a little more than the default.
+		const float Guard = RuleStyle == 3 ? 0.50f : RuleGuard;
+		const float Dodge = RuleStyle == 3 ? 0.40f : RuleStyle == 2 ? 0.30f : RuleDodge;
+		const float GuardOdds = Guard + (Boss->Posture <= 2.f ? 0.15f : 0.f);
+		Action = Roll < GuardOdds ? 1 : Roll < GuardOdds + Dodge ? 2 + RuleRandom.RandRange(0, 2) : 0;
 	}
 	else
 	{
@@ -577,12 +583,28 @@ void ABossDuel::RuleDecide(bool bDefense, bool bChain, float Distance, bool bLan
 			const double* Last = RuleLastUsed.Find(i);
 			if (i != RuleLastAttack && (!Last || Now - *Last >= 2.5)) Fresh.Add(i);
 		}
-		const TArray<int32>& Pool = Fresh.Num() ? Fresh : Usable;
-		Action = Pool.Num() ? Pool[RuleRandom.RandRange(0, Pool.Num() - 1)] : 1; // otherwise approach
+		// Style 1 (combo rusher) and 3 (counter-puncher) prefer the full combos 20..22; style 2 (poker) only
+		// single strikes 5..11. Fall back to every usable attack when the preferred group is empty.
+		const auto Prefer = [](const TArray<int32>& From, int32 Low, int32 High)
+		{
+			TArray<int32> Out;
+			for (int32 i : From) if (i >= Low && i <= High) Out.Add(i);
+			return Out;
+		};
+		TArray<int32> Preferred = RuleStyle == 2 ? Prefer(Fresh.Num() ? Fresh : Usable, 5, 11)
+			: (RuleStyle == 1 || RuleStyle == 3) ? Prefer(Fresh.Num() ? Fresh : Usable, 20, 22) : TArray<int32>();
+		const TArray<int32>& Pool = Preferred.Num() ? Preferred : (Fresh.Num() ? Fresh : Usable);
+		const auto* OpponentAnim = Animation(*Opponent);
+		const bool bOpponentAttacking = OpponentAnim->GetCurrentActiveMontage()
+			&& OpponentAnim->GetCurrentActiveMontage() == OpponentAttack.Get();
+		if (RuleStyle == 3 && bOpponentAttacking) Action = 0; // wait out the opponent's attack
+		else if (RuleStyle == 2 && Now - RuleLastAttackTime < 0.9 && RuleRandom.FRand() < 0.5f) Action = 2; // step away
+		else Action = Pool.Num() ? Pool[RuleRandom.RandRange(0, Pool.Num() - 1)] : 1; // otherwise approach
 		if (Action >= 5)
 		{
 			RuleLastUsed.Add(Action, Now);
 			RuleLastAttack = Action;
+			RuleLastAttackTime = Now;
 		}
 	}
 	BossHpAtDecision = Boss->GetHealthForShowcase();

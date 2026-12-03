@@ -90,6 +90,9 @@ private:
 	float RuleDodge = 0.25f;
 	TMap<int32, double> RuleLastUsed;
 	int32 RuleLastAttack = -1;
+	double RuleLastAttackTime = -100.0;
+	// 0 random usable attack, 1 combo rusher, 2 poker (singles, always cuts), 3 counter-puncher (waits, defends).
+	int32 RuleStyle = 0;
 	void RuleDecide(bool bDefense, bool bChain, float Distance, bool bLanded);
 	float FlankPending = 0.f;
 	double FlankUntil = 0.0;
