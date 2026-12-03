@@ -281,8 +281,17 @@ def run_duels(options):
 
     def serve(w, server, writer):
         try:
+            server.settimeout(180)  # an Unreal instance that exited early must not hang the whole run
             while True:
-                conn, _ = server.accept()
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    with lock:
+                        w.finished = True
+                        print(f"worker {w.index} timed out waiting for Unreal; treating it as finished", flush=True)
+                        if all(other.finished for other in workers) and not stop_flag[0]:
+                            write_summary()
+                    return
                 with conn, conn.makefile("rb") as stream:
                     conn.settimeout(3)
                     fields = stream.readline(160).split()
