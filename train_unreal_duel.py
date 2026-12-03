@@ -269,7 +269,14 @@ def run_duels(options):
         if never_learned is not None and w.phase != "train" and table is learned_table:
             values = values.copy()
             values[(never_learned & (visits == 0))[row]] = 0.0
-        action = choose_opening_action(values, mask, w.rng, epsilon)
+        if options.temperature and w.phase in ("play", "evaluation", "mid") and is_opening:
+            # softmax sampling over the allowed actions: near-equal values mix, clear winners stay clear winners
+            allowed = np.flatnonzero(mask)
+            logits = values[allowed] / options.temperature
+            weights = np.exp(logits - logits.max())
+            action = int(w.rng.choice(allowed, p=weights / weights.sum()))
+        else:
+            action = choose_opening_action(values, mask, w.rng, epsilon)
         if action is None:
             raise RuntimeError("No allowed action")
         # 이동(번호 0~4)은 공격 사이에 여러 번 반복되므로 쏠림 판정에서 빼고 공격 선택만 센다.
@@ -349,6 +356,8 @@ if __name__ == "__main__":
                         help="Linearly decay the learning rate from 0.15 to this value over the training rounds")
     parser.add_argument("--optimistic", type=float, default=0.0,
                         help="Start never-learned (exactly zero) table entries at this value while training")
+    parser.add_argument("--temperature", type=float, default=0.0,
+                        help="Opening decisions in play/evaluation sample from softmax(Q / T) instead of taking the maximum")
     parser.add_argument("--diversity-bonus", type=float, default=0.0,
                         help="Opening training: reward b * -ln(recent share) for choosing an attack (spreads the attacks)")
     parser.add_argument("--diversity-decay", type=float, default=0.998,
