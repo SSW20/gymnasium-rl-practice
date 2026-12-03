@@ -344,9 +344,12 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 	(Character.GetUniqueID() == Boss->GetUniqueID() ? BossAttack : OpponentAttack) = Montage;
 	// -SingleDamageScale=<x>: the single-hit SPAttack montages deal x times the damage and posture loss.
 	{
-		float SingleScale = 1.f;
+		float SingleScale = 1.f, ComboScale = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("SingleDamageScale="), SingleScale);
-		Character.AttackDamageScale = Montage->GetName().Contains(TEXT("SPAttack")) ? SingleScale : 1.f;
+		// -ComboDamageScale=<x>: montages with two or more hit windows deal x times the damage and posture loss per hit.
+		FParse::Value(FCommandLine::Get(), TEXT("ComboDamageScale="), ComboScale);
+		Character.AttackDamageScale = Montage->GetName().Contains(TEXT("SPAttack")) ? SingleScale
+			: AttackClass(Montage) >= 1 ? ComboScale : 1.f;
 	}
 	if (bChainDecisions && bTableOpponent && &Character == Opponent.Get())
 	{
