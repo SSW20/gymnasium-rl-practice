@@ -403,7 +403,7 @@ void ACombatCharacter::DoAttackTrace(FName DamageSourceBone)
 				const FVector Impulse = (CurrentHit.ImpactNormal * -MeleeKnockbackImpulse) + (FVector::UpVector * MeleeLaunchImpulse);
 
 				// pass the damage event to the actor
-				LastHitScale = AttackDamageScale * (bComboRamp ? ComboRampScale() : 1.f);
+				LastHitScale = AttackDamageScale * ComboCapScale * (bComboRamp ? ComboRampScale() : 1.f);
 				UE_LOG(LogTemp, Display, TEXT("HitScale %.2f"), LastHitScale);
 				Damageable->ApplyDamage(MeleeDamage * LastHitScale, this, CurrentHit.ImpactPoint, Impulse);
 

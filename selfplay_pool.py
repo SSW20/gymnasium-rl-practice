@@ -25,6 +25,9 @@ LOG = TRAINING / "selfplay_pool_log.md"
 
 PREFIX = "pv"   # model name prefix of this chain
 SOURCE = None   # prefix whose models 0..BASE seed this chain (None: v0..v5 of the first chain)
+REPEAT_SCALE = 0.0  # -RepeatRead: same attack group twice in a row deals this factor (0: off); state carries the group
+SCRIPTED_SHARE = 0.0  # -OppScriptedShare: fraction of training rounds against the scripted archetypes instead of pool tables
+COMBO_CAP = 0.0  # -ComboTotalCap: hit scales of a multi-hit montage sum to at most this (0: off)
 HABIT = False  # -OpponentHabit: opening state carries what the opponent did against recent attacks
 DIVERSITY = 0.0  # learner --diversity-bonus for opening training
 DUEL_HP = 0.0  # -DuelHP for every game (0: blueprint default 5)
@@ -73,7 +76,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=
             f"-SplitEval={EVAL_ROUNDS // workers}", f"-SplitTrain={split_train // workers}",
             f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
-            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
+            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), *(["-RepeatRead", f"-RepeatScale={REPEAT_SCALE}"] if REPEAT_SCALE else []), *([f"-ComboTotalCap={COMBO_CAP}"] if COMBO_CAP else []), *([f"-OppScriptedShare={SCRIPTED_SHARE}"] if SCRIPTED_SHARE and split_train > 1 else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
             "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
@@ -248,4 +251,10 @@ if __name__ == "__main__":
         DIVERSITY = float(argv[8])
     if len(argv) > 9:
         HABIT = argv[9] == "habit"
+    if len(argv) > 10:
+        REPEAT_SCALE = float(argv[10])
+    if len(argv) > 11:
+        COMBO_CAP = float(argv[11])
+    if len(argv) > 12:
+        SCRIPTED_SHARE = float(argv[12])
     main(last)

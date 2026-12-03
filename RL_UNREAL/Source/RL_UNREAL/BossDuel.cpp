@@ -119,6 +119,9 @@ void ABossDuel::BeginPlay()
 	bOpponentFirst = FParse::Param(FCommandLine::Get(), TEXT("OpponentFirst"));
 	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
 	bOpponentHabit = FParse::Param(FCommandLine::Get(), TEXT("OpponentHabit"));
+	bRepeatRead = FParse::Param(FCommandLine::Get(), TEXT("RepeatRead"));
+	FParse::Value(FCommandLine::Get(), TEXT("RepeatScale="), RepeatScale);
+	FParse::Value(FCommandLine::Get(), TEXT("ComboTotalCap="), ComboTotalCap);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
@@ -145,13 +148,13 @@ void ABossDuel::BeginPlay()
 		{
 			TArray<uint8> OpeningBytes, DefenseBytes;
 			if (!FFileHelper::LoadFileToArray(OpeningBytes, *Pair.Key) || !FFileHelper::LoadFileToArray(DefenseBytes, *Pair.Value)
-				|| (OpeningBytes.Num() != 4 * 4 * 10 * 2 * 23 * 4 && OpeningBytes.Num() != 4 * 4 * 10 * 6 * 23 * 4) || DefenseBytes.Num() != 4 * 9 * 3 * 9 * 5 * 4)
+				|| (OpeningBytes.Num() != 4 * 4 * 10 * 2 * 23 * 4 && OpeningBytes.Num() != 4 * 4 * 10 * 6 * 23 * 4 && OpeningBytes.Num() != 4 * 4 * 10 * 48 * 23 * 4) || DefenseBytes.Num() != 4 * 9 * 3 * 9 * 5 * 4)
 			{
 				UE_LOG(LogTemp, Error, TEXT("TableOpponent tables could not be loaded: %s | %s"), *Pair.Key, *Pair.Value);
 				bAllLoaded = false;
 				break;
 			}
-			OppOpeningLows = OpeningBytes.Num() == 4 * 4 * 10 * 6 * 23 * 4 ? 6 : 2;
+			OppOpeningLows = OpeningBytes.Num() == 4 * 4 * 10 * 48 * 23 * 4 ? 48 : OpeningBytes.Num() == 4 * 4 * 10 * 6 * 23 * 4 ? 6 : 2;
 			TArray<float>& Opening = OppOpeningPool.AddDefaulted_GetRef();
 			Opening.SetNumUninitialized(OpeningBytes.Num() / 4);
 			FMemory::Memcpy(Opening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
@@ -223,6 +226,7 @@ void ABossDuel::ResetRound()
 	FMemory::Memzero(OppReaction, sizeof(OppReaction));
 	LastDefense = 0;
 	OppLastDefense = 0;
+	LastGroup[0] = LastGroup[1] = 0;
 	FlankPending = 0.f;
 	FlankUntil = 0.0;
 	if (bDefenseStudy || bSplitScenarios)
@@ -234,6 +238,7 @@ void ABossDuel::ResetRound()
 		const int32 K = MidEvalEvery > 0 ? MidEvalEvery : StudyTrainingRounds;
 		const int32 Blocks = FMath::Max(1, StudyTrainingRounds / K);
 		bool bTraining = false;
+		bTrainingRound = false;
 		int32 Index = Round;
 		if (Round >= E)
 		{
@@ -256,6 +261,7 @@ void ABossDuel::ResetRound()
 		FParse::Value(FCommandLine::Get(), TEXT("ScenarioStride="), Stride);
 		FParse::Value(FCommandLine::Get(), TEXT("ScenarioOffset="), Offset);
 		Index = Index * FMath::Max(1, Stride) + Offset;
+		bTrainingRound = bTraining;
 		Seed = (bTraining ? 90000 : 40000) + Index;
 		if (bDefenseStudy) StudyStyle = Index % 3;
 		if (bOpponentArchetypes) OpponentArchetype = (Index / 3) % 4;
@@ -263,6 +269,8 @@ void ABossDuel::ResetRound()
 	OpponentRandom.Initialize(Seed + 17);
 	RuleRandom.Initialize(Seed + 31);
 	OppTieRandom.Initialize(Seed + 47);
+	FParse::Value(FCommandLine::Get(), TEXT("OppScriptedShare="), OppScriptedShare);
+	bTableRound = bTableOpponent && !(bTrainingRound && OppScriptedShare > 0.f && OppTieRandom.FRand() < OppScriptedShare);
 	FParse::Value(FCommandLine::Get(), TEXT("OppEpsilon="), OppEpsilon);
 	RuleLastUsed.Reset();
 	RuleLastAttack = -1;
@@ -295,7 +303,7 @@ void ABossDuel::ResetRound()
 	Boss->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountBossParry);
 	Opponent->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountOpponentParry);
 	// -ArmorBoth: both fighters keep attacking when hit (hit reaction only when groggy), like the boss.
-	Opponent->bInterruptOnHitInDuel = !(bArmorBoth || bTableOpponent);
+	Opponent->bInterruptOnHitInDuel = !(bArmorBoth || bTableRound);
 	for (ACombatCharacter* Character : {Boss.Get(), Opponent.Get()})
 	{
 		Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
@@ -359,8 +367,30 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 		Character.bComboRamp = FParse::Param(FCommandLine::Get(), TEXT("ComboRamp"));
 		Character.AttackDamageScale = Montage->GetName().Contains(TEXT("SPAttack")) ? SingleScale
 			: AttackClass(Montage) >= 1 ? ComboScale : 1.f;
+		// -ComboTotalCap: shrink every hit of a long montage so that the sum of its hit scales stays under the cap.
+		Character.ComboCapScale = 1.f;
+		if (ComboTotalCap > 0.f)
+		{
+			int32 Hits = 0;
+			for (const FAnimNotifyEvent& Event : Montage->Notifies)
+				if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass)) ++Hits;
+			float Sum = 0.f;
+			for (int32 i = 0; i < Hits; ++i) Sum += Character.bComboRamp && Hits >= 2 ? 0.6f + 0.1f * FMath::Min(i, 4) : 1.f;
+			if (Sum > ComboTotalCap) Character.ComboCapScale = ComboTotalCap / Sum;
+		}
+		// -RepeatRead: the same attack group twice in a row is read and deals less.
+		int32 Group = 0;
+		for (int32 i = 5; i < 23; ++i)
+			if (OpeningAttacks[i] && Montage->GetName() == FString::Printf(TEXT("AM_Boss_%s"), OpeningAttacks[i]))
+				Group = i <= 7 ? 1 : i <= 11 ? 2 : i <= 17 ? 3 : i <= 19 ? 4 : i - 15;
+		if (bRepeatRead && Group != 0)
+		{
+			const int32 Side = &Character == Boss.Get() ? 0 : 1;
+			if (LastGroup[Side] == Group) Character.AttackDamageScale *= RepeatScale;
+			LastGroup[Side] = Group;
+		}
 	}
-	if (bChainDecisions && bTableOpponent && &Character == Opponent.Get())
+	if (bChainDecisions && bTableRound && &Character == Opponent.Get())
 	{
 		OppChainEnds.Reset();
 		OppChainNext = 0;
@@ -404,7 +434,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 	}
 	if (Opponent->bGroggy) return;
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
-	const int32 Low = int32(Opponent->Posture <= 2.f);
+	const int32 Low = int32(Opponent->Posture <= 2.f) + (bRepeatRead && OppOpeningLows == 48 ? 6 * LastGroup[1] : 0);
 	const auto OpeningBest = [this](int32 B, int32 S, int32 P, int32 L, const TArray<bool>& Mask)
 	{
 		const int32 Base = ((((B * 4 + S) * 10 + P) * OppOpeningLows + L) * 23);
@@ -525,7 +555,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 
 void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 {
-	if (bTableOpponent)
+	if (bTableRound)
 	{
 		StepTableOpponent(DeltaSeconds, Distance, Now);
 		return;
@@ -908,7 +938,7 @@ void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLand
 	TArray<bool> Mask;
 	Mask.Init(false, 23);
 	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
-	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit();
+	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + (bRepeatRead ? 6 * LastGroup[0] : 0);
 	// Phase 3 = previous hit landed, 2 = it did not; Sector carries the number of hits already thrown.
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(StepsDone - 1, 0, 3), bLanded ? 3 : 2, Low}, Mask, Result)) Stop(0);
 }
@@ -938,7 +968,7 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	if (!bDefense)
 		for (int32 i = 5; i < Mask.Num(); ++i)
 			Mask[i] = OpeningAttacks[i] != nullptr && !(bNoFullCombo && i >= 20);
-	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit();
+	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + (bRepeatRead ? 6 * LastGroup[0] : 0);
 	const bool bSent = bDefense && bDefenseV2
 		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense}, Mask, Result)
 		: Link->RequestDuelAction({Band, Sector, Phase, Low}, Mask, Result);

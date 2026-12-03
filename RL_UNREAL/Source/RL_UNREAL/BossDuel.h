@@ -89,6 +89,11 @@ private:
 	// -OppOpeningTable=<bin> -OppDefenseTable=<bin>: the opponent plays a trained Q table (greedy) from its own
 	// point of view: same state rows, masks and chain/defense logic as the boss. Tables come from export_tables.py.
 	bool bTableOpponent = false;
+	// -OppScriptedShare=<p>: in training rounds the opponent is a scripted archetype (aggressor, turtle, dodger,
+	// punisher) with probability p instead of a pool table; bTableRound is the per-round decision.
+	bool bTableRound = false;
+	bool bTrainingRound = false;
+	float OppScriptedShare = 0.f;
 	FRandomStream OppTieRandom;
 	// -OppEpsilon=<p>: chance per table-opponent decision to pick a random legal action instead of the greedy one.
 	float OppEpsilon = 0.f;
@@ -103,6 +108,13 @@ private:
 	int32 OppReaction[4] = {}; // opponent reactions to boss attacks this round: 1 guard/parry, 2 dodge, 3 none
 	bool bOpponentHabit = false;
 	int32 OppOpeningLows = 2;
+	// -RepeatRead: attacking again with the same attack group as the previous attack hits for RepeatScale (default 0.7);
+	// the opening state's Low slot carries the previous group (Low + 2*habit + 6*group, group 0..7).
+	bool bRepeatRead = false;
+	float RepeatScale = 0.7f;
+	int32 LastGroup[2] = {0, 0}; // 0 boss, 1 opponent
+	// -ComboTotalCap=<x>: the hit scales of a multi-hit montage are shrunk so that their sum is at most x.
+	float ComboTotalCap = 0.f;
 	int32 OpponentHabit() const;
 	int32 LastDefense = 0;
 	int32 OppLastDefense = 0;

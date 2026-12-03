@@ -1,7 +1,7 @@
 """Export Q tables as raw float32 so that Unreal (-OppOpeningTable / -OppDefenseTable) can read them.
 
 Usage: python export_tables.py <opening_q.npy> <defense_q.npy> <out_prefix>
-Writes <out_prefix>_opening.bin (4*4*10*2*23 floats) and <out_prefix>_defense.bin (4*9*3*9*5 floats).
+Writes <out_prefix>_opening.bin (4*4*10*48*23 floats) and <out_prefix>_defense.bin (4*9*3*9*5 floats).
 """
 import sys
 from pathlib import Path
@@ -25,13 +25,16 @@ def expand_defense(q):
 def expand_opening(q):
     """Opening tables (4,4,10,2,23) -> (4,4,10,6,23): the fourth axis becomes low + 2 * opponent habit
     (0 unclear, 1 guards, 2 dodges); every habit starts with the same values."""
-    return np.tile(q, (1, 1, 1, 3, 1)) if q.shape == (4, 4, 10, 2, 23) else q
+    if q.shape == (4, 4, 10, 2, 23):
+        q = np.tile(q, (1, 1, 1, 3, 1))
+    # (4,4,10,6,23) -> (4,4,10,48,23): the fourth axis becomes low + 2*habit + 6*previous attack group (8 groups)
+    return np.tile(q, (1, 1, 1, 8, 1)) if q.shape == (4, 4, 10, 6, 23) else q
 
 
 def main(opening, defense, prefix):
     q_open = expand_opening(np.load(opening).astype(np.float32))
     q_def = expand_defense(np.load(defense).astype(np.float32))
-    assert q_open.shape == (4, 4, 10, 6, 23), q_open.shape
+    assert q_open.shape == (4, 4, 10, 48, 23), q_open.shape
     assert q_def.shape == (4, 9, 3, 9, 5), q_def.shape
     Path(prefix).parent.mkdir(parents=True, exist_ok=True)
     q_open.tofile(f"{prefix}_opening.bin")
