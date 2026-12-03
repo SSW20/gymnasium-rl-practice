@@ -25,6 +25,7 @@ LOG = TRAINING / "selfplay_pool_log.md"
 
 PREFIX = "pv"   # model name prefix of this chain
 SOURCE = None   # prefix whose models 0..BASE seed this chain (None: v0..v5 of the first chain)
+DIVERSITY = 0.0  # learner --diversity-bonus for opening training
 DUEL_HP = 0.0  # -DuelHP for every game (0: blueprint default 5)
 RAMP = False  # -ComboRamp: combo hits deal 0.6, 0.7, 0.8, 0.9, 1.0
 COMBO_SCALE = 1.0  # -ComboDamageScale for every game of this chain
@@ -132,7 +133,8 @@ def train_step(version, opponent):
     run = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run, cur_def, "--opening", cur_open, "--rounds", OPENING_ROUNDS, "--eval-rounds", EVAL_ROUNDS,
                "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS, "--collapse-share", 1.01,
-               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS]
+               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS,
+               "--diversity-bonus", DIVERSITY]
     finish([run_multi(name, learner, [unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
                                       for i in range(WORKERS)])])
     new_open = run / "opening_q.npy"
@@ -198,7 +200,7 @@ def prepare_base():
 
 def main(last):
     P = PREFIX
-    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE}, combo scale {COMBO_SCALE}, ramp {RAMP}, HP {DUEL_HP})")
+    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE}, combo scale {COMBO_SCALE}, ramp {RAMP}, HP {DUEL_HP}, diversity {DIVERSITY})")
     prepare_base()
     for version in range(BASE, last):
         pool = ",".join(f"{P}{i}" for i in range(version + 1))
@@ -241,4 +243,6 @@ if __name__ == "__main__":
         RAMP = argv[6] == "ramp"
     if len(argv) > 7:
         DUEL_HP = float(argv[7])
+    if len(argv) > 8:
+        DIVERSITY = float(argv[8])
     main(last)
