@@ -5,6 +5,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Animation/AnimMontage.h"
+#include "AnimNotifyState_AttackTrace.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/WidgetComponent.h"
@@ -323,6 +324,23 @@ void ACombatCharacter::EndAttackTraceWindow(const UAnimNotifyState* Window)
 	}
 }
 
+float ACombatCharacter::ComboRampScale() const
+{
+	// Ordinal of the current hit window of a multi-hit montage: windows that already ended before the playhead.
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	const UAnimMontage* Montage = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+	if (!Montage) return 1.f;
+	const float Position = Anim->Montage_GetPosition(Montage);
+	int32 Total = 0, Before = 0;
+	for (const FAnimNotifyEvent& Event : Montage->Notifies)
+	{
+		if (!Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass)) continue;
+		++Total;
+		if (Event.GetTriggerTime() + Event.GetDuration() < Position) ++Before;
+	}
+	return Total < 2 ? 1.f : 0.6f + 0.1f * FMath::Min(Before, 4);
+}
+
 void ACombatCharacter::DoAttackTrace(FName DamageSourceBone)
 {
 	if (bGroggy || CurrentHP <= 0) return;
@@ -385,10 +403,12 @@ void ACombatCharacter::DoAttackTrace(FName DamageSourceBone)
 				const FVector Impulse = (CurrentHit.ImpactNormal * -MeleeKnockbackImpulse) + (FVector::UpVector * MeleeLaunchImpulse);
 
 				// pass the damage event to the actor
-				Damageable->ApplyDamage(MeleeDamage * AttackDamageScale, this, CurrentHit.ImpactPoint, Impulse);
+				LastHitScale = AttackDamageScale * (bComboRamp ? ComboRampScale() : 1.f);
+				UE_LOG(LogTemp, Display, TEXT("HitScale %.2f"), LastHitScale);
+				Damageable->ApplyDamage(MeleeDamage * LastHitScale, this, CurrentHit.ImpactPoint, Impulse);
 
 				// call the BP handler to play effects, etc.
-				DealtDamage(MeleeDamage * AttackDamageScale, CurrentHit.ImpactPoint);
+				DealtDamage(MeleeDamage * LastHitScale, CurrentHit.ImpactPoint);
 			}
 		}
 	}
@@ -487,7 +507,7 @@ void ACombatCharacter::ApplyDamage(float Damage, AActor* DamageCauser, const FVe
 		if (CurrentHP > 0.f)
 		{
 			const ACombatCharacter* Attacker = Cast<ACombatCharacter>(DamageCauser);
-			LosePosture(HitPostureLoss * (Attacker ? Attacker->AttackDamageScale : 1.f));
+			LosePosture(HitPostureLoss * (Attacker ? Attacker->LastHitScale : 1.f));
 		}
 		// apply the knockback impulse
 		GetCharacterMovement()->AddImpulse(DamageImpulse, true);

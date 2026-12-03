@@ -25,6 +25,7 @@ LOG = TRAINING / "selfplay_pool_log.md"
 
 PREFIX = "pv"   # model name prefix of this chain
 SOURCE = None   # prefix whose models 0..BASE seed this chain (None: v0..v5 of the first chain)
+RAMP = False  # -ComboRamp: combo hits deal 0.6, 0.7, 0.8, 0.9, 1.0
 COMBO_SCALE = 1.0  # -ComboDamageScale for every game of this chain
 SP_SCALE = 1.0  # -SingleDamageScale for every game of this chain
 BASE = 5  # existing v0..v5 form the starting pool; v5 was trained under the evaluation conditions
@@ -69,7 +70,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=
             f"-SplitEval={EVAL_ROUNDS // workers}", f"-SplitTrain={split_train // workers}",
             f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
-            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
+            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
             "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
@@ -196,7 +197,7 @@ def prepare_base():
 
 def main(last):
     P = PREFIX
-    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE}, combo scale {COMBO_SCALE})")
+    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE}, combo scale {COMBO_SCALE}, ramp {RAMP})")
     prepare_base()
     for version in range(BASE, last):
         pool = ",".join(f"{P}{i}" for i in range(version + 1))
@@ -235,4 +236,6 @@ if __name__ == "__main__":
         SP_SCALE = float(argv[4])
     if len(argv) > 5:
         COMBO_SCALE = float(argv[5])
+    if len(argv) > 6:
+        RAMP = argv[6] == "ramp"
     main(last)

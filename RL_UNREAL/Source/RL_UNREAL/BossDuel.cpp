@@ -348,6 +348,7 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 		FParse::Value(FCommandLine::Get(), TEXT("SingleDamageScale="), SingleScale);
 		// -ComboDamageScale=<x>: montages with two or more hit windows deal x times the damage and posture loss per hit.
 		FParse::Value(FCommandLine::Get(), TEXT("ComboDamageScale="), ComboScale);
+		Character.bComboRamp = FParse::Param(FCommandLine::Get(), TEXT("ComboRamp"));
 		Character.AttackDamageScale = Montage->GetName().Contains(TEXT("SPAttack")) ? SingleScale
 			: AttackClass(Montage) >= 1 ? ComboScale : 1.f;
 	}
