@@ -284,6 +284,11 @@ void ABossDuel::ResetRound()
 	Boss = GetWorld()->SpawnActor<ACombatCharacter>(Fighter, FVector(-StartDistance/2.f, 0, 94), FRotator::ZeroRotator, Spawn);
 	Opponent = GetWorld()->SpawnActor<ACombatCharacter>(Fighter, FVector(StartDistance/2.f, Lateral, 94), FRotator(0,180,0), Spawn);
 	if (!Boss || !Opponent || !Animation(*Boss) || !Animation(*Opponent)) { Stop(0); return; }
+	// -DuelHP=<x>: both fighters start with x HP instead of the blueprint default (5).
+	float DuelHP = 0.f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("DuelHP="), DuelHP) && DuelHP > 0.f)
+		for (ACombatCharacter* Character : {Boss.Get(), Opponent.Get()})
+			Character->SetDuelHP(DuelHP);
 	Boss->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountBossParry);
 	Opponent->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountOpponentParry);
 	// -ArmorBoth: both fighters keep attacking when hit (hit reaction only when groggy), like the boss.
