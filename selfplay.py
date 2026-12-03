@@ -31,7 +31,7 @@ EVAL_ROUNDS = 144
 sys.path.insert(0, str(ROOT))
 from export_tables import main as export_tables  # noqa: E402
 
-_port = [9000]
+_port = [9100]
 _ROUND = re.compile(r"Duel round=(\d+) result=(\d) boss=([\d.]+) opponent=([\d.]+)")
 
 
@@ -42,8 +42,12 @@ def log(text):
 
 
 def next_port():
-    _port[0] += 1
-    return _port[0]
+    import socket
+    while True:
+        _port[0] += 1
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", _port[0])) != 0:
+                return _port[0]
 
 
 def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0):
@@ -69,7 +73,7 @@ def run_pair(name, learner_args, unreal, port):
                                cwd=ROOT, env=env, stdout=out, stderr=err, creationflags=flags)
     time.sleep(3)
     if learner.poll() is not None:
-        raise RuntimeError(f"learner {name} failed: {(TRAINING / (name + '.err.log')).read_text()[-400:]}")
+        raise RuntimeError(f"learner {name} failed: {(TRAINING / (name + '.err.log')).read_text(errors='replace')[-400:]}")
     game = subprocess.Popen(unreal, cwd=PROJECT.parent, env=env, creationflags=flags)
     return learner, game
 
@@ -127,6 +131,7 @@ def match(boss, opp, tag):
     name = f"sp-{tag}-v{boss}-vs-v{opp}"
     stamp = time.strftime("%Y%m%d-%H%M%S")
     port = next_port()
+    (TRAINING / f"Unreal-{name}.log").unlink(missing_ok=True)
     run = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run, MODELS / f"v{boss}_defense_q.npy", "--play", MODELS / f"v{boss}_opening_q.npy",
                "--eval-rounds", EVAL_ROUNDS, "--port", port]
@@ -156,10 +161,16 @@ def main(last):
     log(f"\n## self-play started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to v{last})")
     for version in range(1, last):
         opponent = f"v{version - 1}"
-        log(f"- training v{version + 1} from v{version} against {opponent}")
-        opening, defense = train_step(version, opponent)
-        install(version + 1, opening, defense)
+        if (MODELS / f"v{version + 1}_opening_q.npy").exists():
+            log(f"- v{version + 1} already trained, skipping training")
+        else:
+            log(f"- training v{version + 1} from v{version} against {opponent}")
+            opening, defense = train_step(version, opponent)
+            install(version + 1, opening, defense)
+        done = LOG.read_text(encoding="utf-8")
         for old in sorted({version, 0}):
+            if f"v{version + 1} vs v{old}:" in done:
+                continue
             result = head_to_head(version + 1, old, f"eval{version + 1}")
             log(f"  - v{version + 1} vs v{old}: {json.dumps(result)}")
     log(f"## self-play finished {time.strftime('%Y-%m-%d %H:%M:%S')}")
