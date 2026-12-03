@@ -100,6 +100,7 @@ void ABossDuel::BeginPlay()
 	bOpponentParry = FParse::Param(FCommandLine::Get(), TEXT("OpponentParry"));
 	bParryCut = FParse::Param(FCommandLine::Get(), TEXT("ParryCut"));
 	bDodgeCounter = FParse::Param(FCommandLine::Get(), TEXT("DodgeCounter"));
+	bNoFullCombo = FParse::Param(FCommandLine::Get(), TEXT("NoFullCombo"));
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -426,7 +427,8 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	TArray<bool> Mask;
 	Mask.Init(true, bDefense ? 5 : 23);
 	if (!bDefense)
-		for (int32 i = 5; i < Mask.Num(); ++i) Mask[i] = OpeningAttacks[i] != nullptr;
+		for (int32 i = 5; i < Mask.Num(); ++i)
+			Mask[i] = OpeningAttacks[i] != nullptr && !(bNoFullCombo && i >= 20);
 	const int32 Low = int32(Boss->Posture <= 2.f);
 	const bool bSent = bDefense && bDefenseV2
 		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, Low}, Mask, Result)

@@ -66,6 +66,8 @@ private:
 	// -DodgeCounter: the opponent picks a random B/L/R dodge and counters right after it; more archetypes dodge.
 	bool bParryCut = false;
 	bool bDodgeCounter = false;
+	// -NoFullCombo: opening actions 20..22 (the *_ALL full combos) are masked out.
+	bool bNoFullCombo = false;
 	int32 OpponentDodges = 0;
 	float OpponentParryPressAt = -1.f;
 	int32 OpponentDecidedOrdinal = -1;
