@@ -107,6 +107,7 @@ void ABossDuel::BeginPlay()
 	bChainDecisions = FParse::Param(FCommandLine::Get(), TEXT("ChainDecisions"));
 	bOpponentFirst = FParse::Param(FCommandLine::Get(), TEXT("OpponentFirst"));
 	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
+	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -131,6 +132,8 @@ void ABossDuel::ResetRound()
 	OpponentParryHits = 0;
 	OpponentDodges = 0;
 	OpponentCue = 0;
+	FlankPending = 0.f;
+	FlankUntil = 0.0;
 	if (bDefenseStudy || bSplitScenarios)
 	{
 		// Use the exact same withheld scenarios before and after learning. The layout mirrors
@@ -261,18 +264,41 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	if (Opponent->bGroggy || Animation(*Opponent)->GetCurrentActiveMontage()) return;
 	const FVector Toward = (Boss->GetActorLocation() - Opponent->GetActorLocation()).GetSafeNormal2D();
 	if (!Toward.IsNearlyZero()) Opponent->SetActorRotation(Toward.Rotation());
+	if (FlankPending > 0.f)
+	{
+		FlankUntil = Now + FlankPending;
+		NextOpponentAttack = FMath::Max(NextOpponentAttack, FlankUntil);
+		FlankPending = 0.f;
+	}
+	if (Now < FlankUntil)
+	{
+		// Walk around the boss at a steady distance (sliding for now; no locomotion montage yet).
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward);
+		MoveFighter(*Opponent, Side * FlankSign, 240.f * DeltaSeconds);
+		return;
+	}
 	auto* Attack = Animation(*Boss)->GetCurrentActiveMontage();
 	if (bOpponentParry)
 	{
 		// Real parry: decide once per boss hit, a short time before it lands, then press defense so that the
 		// 0.1s parry window is centred on the hit. Skill (timing error) and the guard/parry/dodge mix depend
 		// on the archetype. Archetype 0..3 = aggressor, turtle, dodger, punisher.
-		static const float ParryChance[4] = {0.30f, 0.60f, 0.15f, 0.35f};
-		static const float GuardChance[4] = {0.30f, 0.35f, 0.15f, 0.00f};
+		static const float ParryChanceBase[4] = {0.30f, 0.60f, 0.15f, 0.35f};
+			// -HardOpponents: sharply different archetypes so that no single boss move beats all of them.
+			// aggressor: almost no defense (but attacks fast); turtle: guards nearly everything; dodger: dodges
+			// nearly everything and counters; punisher: precise parries with some dodging.
+			static const float ParryChanceHard[4] = {0.05f, 0.10f, 0.05f, 0.60f};
+			static const float GuardChanceHard[4] = {0.05f, 0.85f, 0.05f, 0.00f};
+			static const float DodgeChanceHard[4] = {0.00f, 0.00f, 0.90f, 0.30f};
+			static const float TimingErrorHard[4] = {0.06f, 0.04f, 0.08f, 0.02f};
+			const float* ParryChance = bHardOpponents ? ParryChanceHard : ParryChanceBase;
+		static const float GuardChanceBase[4] = {0.30f, 0.35f, 0.15f, 0.00f};
 		static const float DodgeChanceBase[4] = {0.00f, 0.00f, 0.70f, 0.00f};
 		static const float DodgeChanceCounter[4] = {0.15f, 0.00f, 0.70f, 0.45f};
-		const float* DodgeChance = bDodgeCounter ? DodgeChanceCounter : DodgeChanceBase;
-		static const float TimingError[4] = {0.06f, 0.03f, 0.08f, 0.04f};
+		const float* DodgeChance = bHardOpponents ? DodgeChanceHard : (bDodgeCounter ? DodgeChanceCounter : DodgeChanceBase);
+		static const float TimingErrorBase[4] = {0.06f, 0.03f, 0.08f, 0.04f};
+			const float* TimingError = bHardOpponents ? TimingErrorHard : TimingErrorBase;
+			const float* GuardChance = bHardOpponents ? GuardChanceHard : GuardChanceBase;
 		if (OpponentParryPressAt >= 0.f && Now >= OpponentParryPressAt)
 		{
 			OpponentParryPressAt = -1.f;
@@ -319,6 +345,12 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 						++OpponentDodges;
 						OpponentCue = 2;
 						NextOpponentAttack = bDodgeCounter ? Now : FMath::Min(NextOpponentAttack, Now + 0.55);
+						// A sideways dodge is followed by circling around the boss before the counter lands.
+						if (bDodgeCounter && Dir[0] != TEXT('B'))
+						{
+							FlankPending = 0.40f;
+							FlankSign = Dir[0] == TEXT('L') ? -1.f : 1.f;
+						}
 						return;
 					}
 				}
@@ -378,7 +410,9 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			const int32 Sequence = RuleAttacks++ % 3;
 			const float Rate = StudyRate * (Sequence == 1 ? 0.86f : 1.04f);
 			PlayAttack(*Opponent, StudyMoves[StudyStyle][Sequence], Rate);
-			NextOpponentAttack = Now + StudyAttackDelay + 0.35;
+			// The hard aggressor (archetype 0) attacks about twice as often.
+			NextOpponentAttack = Now + (bHardOpponents && bOpponentArchetypes && OpponentArchetype == 0
+				? 0.5 * (StudyAttackDelay + 0.35) : StudyAttackDelay + 0.35);
 		}
 		else
 		{

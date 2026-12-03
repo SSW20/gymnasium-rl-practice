@@ -79,6 +79,10 @@ private:
 	bool bOpponentFirst = false;
 	// -OpponentCue: opening state exposes the opponent's last reaction to a boss attack (see RequestDecision).
 	bool bOpponentCue = false;
+	bool bHardOpponents = false;
+	float FlankPending = 0.f;
+	double FlankUntil = 0.0;
+	float FlankSign = 1.f;
 	int32 OpponentCue = 0;
 	int32 ChainNext = 0;
 	TArray<float> ChainEnds;
