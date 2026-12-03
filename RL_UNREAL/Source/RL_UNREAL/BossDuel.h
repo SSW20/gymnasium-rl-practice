@@ -77,6 +77,9 @@ private:
 	bool bChainRequest = false;
 	// -OpponentFirst: opponent starts in range and attacks immediately; boss's first decision is delayed 0.1 s.
 	bool bOpponentFirst = false;
+	// -OpponentCue: opening state exposes the opponent's last reaction to a boss attack (see RequestDecision).
+	bool bOpponentCue = false;
+	int32 OpponentCue = 0;
 	int32 ChainNext = 0;
 	TArray<float> ChainEnds;
 	void RequestChainDecision(float Distance, int32 StepsDone, bool bLanded);

@@ -106,6 +106,7 @@ void ABossDuel::BeginPlay()
 	bOpeningTiming = FParse::Param(FCommandLine::Get(), TEXT("OpeningTiming"));
 	bChainDecisions = FParse::Param(FCommandLine::Get(), TEXT("ChainDecisions"));
 	bOpponentFirst = FParse::Param(FCommandLine::Get(), TEXT("OpponentFirst"));
+	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -129,6 +130,7 @@ void ABossDuel::ResetRound()
 	OpponentParryAttempts = 0;
 	OpponentParryHits = 0;
 	OpponentDodges = 0;
+	OpponentCue = 0;
 	if (bDefenseStudy || bSplitScenarios)
 	{
 		// Use the exact same withheld scenarios before and after learning. The layout mirrors
@@ -278,6 +280,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			if (Opponent->PressDefense())
 			{
 				++OpponentParryAttempts;
+				OpponentCue = 1;
 				GuardUntil = Now + 0.45;
 			}
 			return;
@@ -301,6 +304,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 				else if (Roll < ParryChance[Type] + GuardChance[Type])
 				{
 					Opponent->PressGuardOnly();
+					OpponentCue = 1;
 					GuardUntil = Now + 0.72;
 					return;
 				}
@@ -313,9 +317,14 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 					if (Opponent->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path)))
 					{
 						++OpponentDodges;
+						OpponentCue = 2;
 						NextOpponentAttack = bDodgeCounter ? Now : FMath::Min(NextOpponentAttack, Now + 0.55);
 						return;
 					}
+				}
+				else
+				{
+					OpponentCue = 3; // took the boss attack without any reaction
 				}
 			}
 		}
@@ -495,7 +504,10 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	bChainRequest = false;
 	bDefenseRequest = bDefense;
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
-	const int32 Sector = bDefense ? SectorOf(*Boss, *Opponent) : SectorOf(*Opponent, *Boss);
+	// -OpponentCue: the opening row's (otherwise constant) sector slot reports how the opponent last reacted to a
+	// boss attack: 0 unknown, 1 guard/parry, 2 dodge, 3 no reaction.
+	const int32 Sector = bDefense ? SectorOf(*Boss, *Opponent)
+		: bOpponentCue ? OpponentCue : SectorOf(*Opponent, *Boss);
 	const FString Result = TerminalTransition.IsEmpty() ? Outcome(-1) : TerminalTransition;
 	TerminalTransition.Reset();
 	BossHpAtDecision = Boss->GetHealthForShowcase();
