@@ -46,6 +46,18 @@ def run_duels(options):
     output_name = "defense_q.npy" if options.train_defense else "opening_q.npy"
     # Q표 칸(상태×행동)마다 학습 중 몇 번 골라졌는지 센다. 0인 칸은 한 번도 학습되지 않은 칸이다.
     visits = np.zeros(learned_table.shape, dtype=np.int64)
+    # --optimistic:칸이 정확히 0(=한 번도 학습 안 됨)이면 학습 중에만 높은 값을 줘서 안 가본 행동을 시도하게 한다.
+    # 저장·탐색 없는 평가에서는 방문 없는 칸을 다시 0으로 본다.
+    never_learned = (learned_table == 0) if options.optimistic else None
+    if options.optimistic:
+        learned_table[never_learned] = options.optimistic
+
+    def clean_table():
+        if never_learned is None:
+            return learned_table
+        saved = learned_table.copy()
+        saved[never_learned & (visits == 0)] = 0.0
+        return saved
     visit_name = output_name.replace("_q.npy", "_visits.npy")
     # 중간 평가 중 학습 표가 고른 행동 횟수. 한 행동으로 쏠리는지 보는 데 쓴다.
     mid_counts = np.zeros(learned_table.shape[-1], dtype=np.int64)
@@ -154,7 +166,7 @@ def run_duels(options):
                         if options.train_defense:
                             rng = np.random.default_rng(1271 + options.seed)
                     elif phase == "train" and len(during) >= options.rounds:
-                        np.save(directory / output_name, learned_table)
+                        np.save(directory / output_name, clean_table())
                         np.save(directory / visit_name, visits)
                         phase = "evaluation"
                         if options.train_defense:
@@ -191,7 +203,7 @@ def run_duels(options):
                         if options.target_win and block["win_rate"] >= options.target_win:
                             reason = (f"mid-evaluation win rate {block['win_rate']:.1%} reached the "
                                       f"target {options.target_win:.0%} after {len(during)} training rounds")
-                            np.save(directory / output_name, learned_table)
+                            np.save(directory / output_name, clean_table())
                             np.save(directory / visit_name, visits)
                             write_summary({"reached_target": reason})
                             print(f"TARGET: {reason}", flush=True)
@@ -200,7 +212,7 @@ def run_duels(options):
                         if decisions >= 30 and top_share >= collapse_share:
                             reason = (f"action {top} chosen in {top_share:.0%} of greedy decisions "
                                       f"(limit {collapse_share:.0%}) after {len(during)} training rounds")
-                            np.save(directory / output_name, learned_table)
+                            np.save(directory / output_name, clean_table())
                             np.save(directory / visit_name, visits)
                             write_summary({"stopped": reason})
                             print(f"STOP: {reason}", flush=True)
@@ -212,12 +224,16 @@ def run_duels(options):
                         conn.sendall(f"{decision} -1\n".encode("ascii"))
                         return
                     if phase == "train" and len(during) and len(during) % 24 == 0:
-                        np.save(directory / output_name, learned_table)
+                        np.save(directory / output_name, clean_table())
 
                 table = q_open if is_opening else q_defense
                 epsilon = (max(min(0.1, options.epsilon_start), options.epsilon_start * (1 - len(during) / options.rounds))
                            if phase == "train" and is_learning_turn else 0.0)
-                action = choose_opening_action(table[row], mask, rng, epsilon)
+                values = table[row]
+                if never_learned is not None and phase != "train":
+                    values = values.copy()
+                    values[(never_learned & (visits == 0))[row]] = 0.0
+                action = choose_opening_action(values, mask, rng, epsilon)
                 if action is None:
                     raise RuntimeError("No allowed action")
                 # 이동(번호 0~4)은 공격 사이에 여러 번 반복되므로 쏠림 판정에서 빼고 공격 선택만 센다.
@@ -253,6 +269,8 @@ if __name__ == "__main__":
                         help="Stop and save when a mid evaluation reaches this win rate (0 = never)")
     parser.add_argument("--alpha-final", type=float, default=0.0,
                         help="Linearly decay the learning rate from 0.15 to this value over the training rounds")
+    parser.add_argument("--optimistic", type=float, default=0.0,
+                        help="Start never-learned (exactly zero) table entries at this value while training")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--seed", type=int, default=0, help="Offset for exploration and tie-breaking randomness")
     parser.add_argument("--styles", action="store_true", help="Report results per opponent style (3-way split)")

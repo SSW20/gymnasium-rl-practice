@@ -94,6 +94,8 @@ private:
 	float OppEpsilon = 0.f;
 	TArray<float> OppOpening;
 	TArray<float> OppDefense;
+	TArray<TArray<float>> OppOpeningPool;
+	TArray<TArray<float>> OppDefensePool;
 	double NextOppDecision = 0;
 	int32 OppMove = 0;
 	int32 BossCue = 0;

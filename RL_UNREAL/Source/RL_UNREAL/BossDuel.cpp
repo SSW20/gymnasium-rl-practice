@@ -62,6 +62,16 @@ float UpcomingHit(const UAnimMontage* Montage, float Position, int32* HitOrdinal
 	return 0.f;
 }
 
+int32 AttackClass(const UAnimMontage* Montage)
+{
+	// Defense state: how many hit windows the attack has. 0 single hit, 1 two or three hits, 2 four or more.
+	int32 Hits = 0;
+	if (Montage)
+		for (const FAnimNotifyEvent& Event : Montage->Notifies)
+			if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass)) ++Hits;
+	return Hits <= 1 ? 0 : Hits <= 3 ? 1 : 2;
+}
+
 void MoveFighter(ACombatCharacter& Character, FVector Direction, float Distance)
 {
 	// Sweep against the level and opponent while root-motion montages remain in charge of attacks.
@@ -115,24 +125,44 @@ void ABossDuel::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("RuleStyle="), RuleStyle);
 	bRuleOpponent = FParse::Param(FCommandLine::Get(), TEXT("RuleOpponent"));
 	{
-		FString OpeningPath, DefensePath;
-		TArray<uint8> OpeningBytes, DefenseBytes;
-		if (FParse::Value(FCommandLine::Get(), TEXT("OppOpeningTable="), OpeningPath)
-			&& FParse::Value(FCommandLine::Get(), TEXT("OppDefenseTable="), DefensePath)
-			&& FFileHelper::LoadFileToArray(OpeningBytes, *OpeningPath)
-			&& FFileHelper::LoadFileToArray(DefenseBytes, *DefensePath)
-			&& OpeningBytes.Num() == 4 * 4 * 10 * 2 * 23 * 4 && DefenseBytes.Num() == 4 * 3 * 3 * 2 * 5 * 4)
+		// Opponent tables: -OppOpeningTable/-OppDefenseTable (one pair) or -OppPoolDir=<dir> -OppPool=a,b,c (files
+		// <dir>/<name>_opening.bin and _defense.bin). With a pool, each round draws one pair at random.
+		TArray<TPair<FString, FString>> Pairs;
+		FString OpeningPath, DefensePath, PoolDir, PoolNames;
+		if (FParse::Value(FCommandLine::Get(), TEXT("OppPoolDir="), PoolDir) && FParse::Value(FCommandLine::Get(), TEXT("OppPool="), PoolNames))
 		{
-			OppOpening.SetNumUninitialized(OpeningBytes.Num() / 4);
-			FMemory::Memcpy(OppOpening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
-			OppDefense.SetNumUninitialized(DefenseBytes.Num() / 4);
-			FMemory::Memcpy(OppDefense.GetData(), DefenseBytes.GetData(), DefenseBytes.Num());
-			bTableOpponent = true;
-			UE_LOG(LogTemp, Display, TEXT("TableOpponent loaded: %s | %s"), *OpeningPath, *DefensePath);
+			TArray<FString> Names;
+			PoolNames.ParseIntoArray(Names, TEXT(","));
+			for (const FString& Name : Names)
+				Pairs.Emplace(FPaths::Combine(PoolDir, Name + TEXT("_opening.bin")), FPaths::Combine(PoolDir, Name + TEXT("_defense.bin")));
 		}
-		else if (FParse::Param(FCommandLine::Get(), TEXT("OppOpeningTable")) || FParse::Value(FCommandLine::Get(), TEXT("OppOpeningTable="), OpeningPath))
+		else if (FParse::Value(FCommandLine::Get(), TEXT("OppOpeningTable="), OpeningPath)
+			&& FParse::Value(FCommandLine::Get(), TEXT("OppDefenseTable="), DefensePath))
+			Pairs.Emplace(OpeningPath, DefensePath);
+		bool bAllLoaded = Pairs.Num() > 0;
+		for (const TPair<FString, FString>& Pair : Pairs)
 		{
-			UE_LOG(LogTemp, Error, TEXT("TableOpponent tables could not be loaded"));
+			TArray<uint8> OpeningBytes, DefenseBytes;
+			if (!FFileHelper::LoadFileToArray(OpeningBytes, *Pair.Key) || !FFileHelper::LoadFileToArray(DefenseBytes, *Pair.Value)
+				|| OpeningBytes.Num() != 4 * 4 * 10 * 2 * 23 * 4 || DefenseBytes.Num() != 4 * 9 * 3 * 2 * 5 * 4)
+			{
+				UE_LOG(LogTemp, Error, TEXT("TableOpponent tables could not be loaded: %s | %s"), *Pair.Key, *Pair.Value);
+				bAllLoaded = false;
+				break;
+			}
+			TArray<float>& Opening = OppOpeningPool.AddDefaulted_GetRef();
+			Opening.SetNumUninitialized(OpeningBytes.Num() / 4);
+			FMemory::Memcpy(Opening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
+			TArray<float>& Defense = OppDefensePool.AddDefaulted_GetRef();
+			Defense.SetNumUninitialized(DefenseBytes.Num() / 4);
+			FMemory::Memcpy(Defense.GetData(), DefenseBytes.GetData(), DefenseBytes.Num());
+			UE_LOG(LogTemp, Display, TEXT("TableOpponent loaded: %s | %s"), *Pair.Key, *Pair.Value);
+		}
+		if (bAllLoaded)
+		{
+			OppOpening = OppOpeningPool[0];
+			OppDefense = OppDefensePool[0];
+			bTableOpponent = true;
 		}
 	}
 	if (bRuleBoss || bRuleOpponent)
@@ -261,6 +291,13 @@ void ABossDuel::ResetRound()
 	RoundStart = GetWorld()->GetTimeSeconds();
 	NextOppDecision = RoundStart;
 	OppMove = 0;
+	if (OppOpeningPool.Num() > 1)
+	{
+		const int32 Pick = OppTieRandom.RandRange(0, OppOpeningPool.Num() - 1);
+		OppOpening = OppOpeningPool[Pick];
+		OppDefense = OppDefensePool[Pick];
+		UE_LOG(LogTemp, Display, TEXT("OppPool round=%d pick=%d"), Round + 1, Pick);
+	}
 	BossCue = 0;
 	OppChainEnds.Reset();
 	OppChainNext = 0;
@@ -419,7 +456,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		const float Remaining = Hit - BossPosition;
 		const int32 Step = FMath::Clamp(Ordinal, 0, 2);
 		const int32 Bucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
-		const int32 Base = ((((Band * 3 + Step) * 3 + Bucket) * 2 + Low) * 5);
+		const int32 Base = ((((Band * 9 + Step + 3 * AttackClass(BossActive)) * 3 + Bucket) * 2 + Low) * 5);
 		float BestDefense = -FLT_MAX;
 		for (int32 A = 0; A < 5; ++A) BestDefense = FMath::Max(BestDefense, OppDefense[Base + A]);
 		TArray<int32, TInlineAllocator<5>> DefenseTies;
@@ -736,7 +773,7 @@ void ABossDuel::Tick(float DeltaSeconds)
 		// Human-like reaction time: a threat that just became visible cannot be answered yet.
 		if (bDefenseV2 && Now - ThreatSeenAt < DefenseReaction) return;
 		const float Remaining = Hit - Position;
-		DefenseHitStep = FMath::Clamp(HitOrdinal, 0, 2);
+		DefenseHitStep = FMath::Clamp(HitOrdinal, 0, 2) + 3 * AttackClass(Active);
 		DefenseTimeBucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
 	}
 	else

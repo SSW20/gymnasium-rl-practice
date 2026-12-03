@@ -114,7 +114,7 @@ bool UBossLockstepComponent::SendRequest(const TArray<int32>& StateRow, const TA
 	APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
 	if (!World || !Controller || bWaitingForAction || UGameplayStatics::IsGamePaused(World)
 		|| StateRow.Num() != 4 || AllowedActions.Num() != (bOpening ? 23 : 5) || !AllowedActions.Contains(true)
-		|| StateRow[0] < 0 || StateRow[0] >= 4 || StateRow[1] < 0 || StateRow[1] >= 4
+		|| StateRow[0] < 0 || StateRow[0] >= 4 || StateRow[1] < 0 || StateRow[1] >= (bOpening ? 4 : 9)
 		|| StateRow[2] < 0 || StateRow[2] >= (bOpening ? 10 : 3) || StateRow[3] < 0 || StateRow[3] >= 2
 		|| !UGameplayStatics::SetGamePaused(World, true))
 	{
