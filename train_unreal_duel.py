@@ -269,7 +269,12 @@ def run_duels(options):
         if never_learned is not None and w.phase != "train" and table is learned_table:
             values = values.copy()
             values[(never_learned & (visits == 0))[row]] = 0.0
-        if options.temperature and w.phase in ("play", "evaluation", "mid") and is_opening:
+        if options.near_delta and w.phase in ("play", "evaluation", "mid") and is_opening:
+            # uniform choice among the allowed actions whose value is within delta of the best
+            allowed = np.flatnonzero(mask)
+            near = allowed[values[allowed] >= values[allowed].max() - options.near_delta]
+            action = int(w.rng.choice(near))
+        elif options.temperature and w.phase in ("play", "evaluation", "mid") and is_opening:
             # softmax sampling over the allowed actions: near-equal values mix, clear winners stay clear winners
             allowed = np.flatnonzero(mask)
             logits = values[allowed] / options.temperature
@@ -358,6 +363,8 @@ if __name__ == "__main__":
                         help="Start never-learned (exactly zero) table entries at this value while training")
     parser.add_argument("--temperature", type=float, default=0.0,
                         help="Opening decisions in play/evaluation sample from softmax(Q / T) instead of taking the maximum")
+    parser.add_argument("--near-delta", type=float, default=0.0,
+                        help="Opening decisions in play/evaluation pick uniformly among actions within this value of the best")
     parser.add_argument("--diversity-bonus", type=float, default=0.0,
                         help="Opening training: reward b * -ln(recent share) for choosing an attack (spreads the attacks)")
     parser.add_argument("--diversity-decay", type=float, default=0.998,
