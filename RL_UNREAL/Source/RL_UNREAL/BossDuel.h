@@ -68,6 +68,7 @@ private:
 	bool bDodgeCounter = false;
 	// -NoFullCombo: opening actions 20..22 (the *_ALL full combos) are masked out.
 	bool bNoFullCombo = false;
+	bool bArmorBoth = false;
 	int32 OpponentDodges = 0;
 	float OpponentParryPressAt = -1.f;
 	int32 OpponentDecidedOrdinal = -1;

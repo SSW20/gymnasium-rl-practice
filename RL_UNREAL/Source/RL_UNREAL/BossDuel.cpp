@@ -101,6 +101,7 @@ void ABossDuel::BeginPlay()
 	bParryCut = FParse::Param(FCommandLine::Get(), TEXT("ParryCut"));
 	bDodgeCounter = FParse::Param(FCommandLine::Get(), TEXT("DodgeCounter"));
 	bNoFullCombo = FParse::Param(FCommandLine::Get(), TEXT("NoFullCombo"));
+	bArmorBoth = FParse::Param(FCommandLine::Get(), TEXT("ArmorBoth"));
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -174,7 +175,8 @@ void ABossDuel::ResetRound()
 	if (!Boss || !Opponent || !Animation(*Boss) || !Animation(*Opponent)) { Stop(0); return; }
 	Boss->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountBossParry);
 	Opponent->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountOpponentParry);
-	Opponent->bInterruptOnHitInDuel = true;
+	// -ArmorBoth: both fighters keep attacking when hit (hit reaction only when groggy), like the boss.
+	Opponent->bInterruptOnHitInDuel = !bArmorBoth;
 	for (ACombatCharacter* Character : {Boss.Get(), Opponent.Get()})
 	{
 		Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
