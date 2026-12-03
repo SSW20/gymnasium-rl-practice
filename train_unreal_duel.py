@@ -1,10 +1,11 @@
 """Train one duel policy while its companion table stays fixed."""
 
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 import json
 import socket
+import threading
 import time
 
 import numpy as np
@@ -20,6 +21,26 @@ STYLE_NAMES = ("single_strikes", "mixed_combos", "chasing_combos")
 DEFENSE_NAMES = ("wait", "guard", "back_dodge", "left_dodge", "right_dodge")
 
 
+class Worker:
+    """State of one Unreal connection. The table and counters shared by all workers are guarded by one lock."""
+
+    def __init__(self, index, options):
+        self.index = index
+        self.rng = np.random.default_rng(902 + options.seed + 7919 * index)
+        self.phase = "play" if options.play else "baseline"
+        self.before, self.during, self.after, self.mid_history = [], [], [], []
+        self.mid_counts = None
+        self.mid_index = 0
+        self.totals = np.zeros(4)
+        self.previous = 0
+        self.learning_key = None
+        self.defense_action = None
+        self.defense_credit = np.zeros(3)
+        self.accumulated = 0.0
+        self.discount = 1.0
+        self.finished = False
+
+
 def run_duels(options):
     directory = options.run
     directory.mkdir(parents=True, exist_ok=False)
@@ -29,24 +50,25 @@ def run_duels(options):
     np.save(directory / "defense_q.npy", q_defense)
     if opening:
         np.save(directory / "opening_q.npy", q_open)
-    rng = np.random.default_rng(902 + options.seed)
-    before, during, after = [], [], []
-    mid_history, mid_blocks = [], []
-    totals = np.zeros(4)
-    previous = 0
-    learning_key = None
-    defense_action = None
-    defense_credit = np.zeros(3)
+    count = options.workers
+    # Every worker is its own Unreal instance on port, port + 1, ... and runs the same round schedule at 1/count
+    # of the length (scenario seeds are interleaved by Unreal with -ScenarioStride/-ScenarioOffset).
+    per = {name: max(1, value // count) for name, value in (
+        ("eval", options.eval_rounds), ("train", options.rounds), ("mid_rounds", options.mid_rounds))}
+    per["mid_every"] = options.mid_every // count if options.mid_every else 0
+    workers = [Worker(i, options) for i in range(count)]
+    lock = threading.Lock()
+    train_total = [0]
+    stop_flag = [None]
+    mid_pending = {}
+    mid_blocks = []
     action_results = {mode: np.zeros((5, 4)) for mode in ("baseline", "train", "mid", "evaluation", "play")}
-    accumulated = 0.0
-    discount = 1.0
     alpha, gamma = options.alpha_start, 0.97
-    phase = "play" if options.play else "baseline"
     learned_table = q_defense if options.train_defense else q_open
     output_name = "defense_q.npy" if options.train_defense else "opening_q.npy"
     # Q표 칸(상태×행동)마다 학습 중 몇 번 골라졌는지 센다. 0인 칸은 한 번도 학습되지 않은 칸이다.
     visits = np.zeros(learned_table.shape, dtype=np.int64)
-    # --optimistic:칸이 정확히 0(=한 번도 학습 안 됨)이면 학습 중에만 높은 값을 줘서 안 가본 행동을 시도하게 한다.
+    # --optimistic: 칸이 정확히 0(=한 번도 학습 안 됨)이면 학습 중에만 높은 값을 줘서 안 가본 행동을 시도하게 한다.
     # 저장·탐색 없는 평가에서는 방문 없는 칸을 다시 0으로 본다.
     never_learned = (learned_table == 0) if options.optimistic else None
     if options.optimistic:
@@ -58,14 +80,17 @@ def run_duels(options):
         saved = learned_table.copy()
         saved[never_learned & (visits == 0)] = 0.0
         return saved
+
     visit_name = output_name.replace("_q.npy", "_visits.npy")
-    # 중간 평가 중 학습 표가 고른 행동 횟수. 한 행동으로 쏠리는지 보는 데 쓴다.
-    mid_counts = np.zeros(learned_table.shape[-1], dtype=np.int64)
     collapse_share = options.collapse_share or (0.75 if options.train_defense else 0.5)
+
+    def merged(label):
+        return [row for w in workers for row in getattr(w, label)]
 
     def write_summary(extra=None):
         summary = {}
-        for label, data in (("baseline", before), ("train", during), ("evaluation", after)):
+        for label, name in (("baseline", "before"), ("train", "during"), ("evaluation", "after")):
+            data = merged(name)
             if not data:
                 continue
             summary[label] = {"rounds": len(data), **dict(zip(METRIC_NAMES, np.mean(data, axis=0).tolist()))}
@@ -74,13 +99,14 @@ def run_duels(options):
                                action_results[label][index].tolist()))
                 for index, name in enumerate(DEFENSE_NAMES)
             }
-            if options.train_defense or options.styles:
+            if (options.train_defense or options.styles) and count == 1:
                 summary[label]["styles"] = {
                     name: {"rounds": len(data[index::3]),
                            **dict(zip(METRIC_NAMES, np.mean(data[index::3], axis=0).tolist()))}
                     for index, name in enumerate(STYLE_NAMES) if data[index::3]
                 }
         summary["mid_evals"] = mid_blocks
+        summary["workers"] = count
         summary["visits"] = {
             "visited_states": int((visits.sum(axis=-1) > 0).sum()),
             "total_states": int(visits.size // visits.shape[-1]),
@@ -90,163 +116,195 @@ def run_duels(options):
             summary.update(extra)
         (directory / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    with closing(EventFileWriter(str(directory))) as writer, socket.create_server(("127.0.0.1", options.port)) as server:
-        print(f"Waiting for Unreal duel | {directory}", flush=True)
-        while True:
-            conn, _ = server.accept()
-            with conn, conn.makefile("rb") as stream:
-                conn.settimeout(3)
-                fields = stream.readline(160).split()
-                decision = int(fields[0])
-                row = tuple(map(int, fields[1:5]))
-                mask = np.fromiter((bit == ord("1") for bit in fields[5]), dtype=bool)
-                prior = int(fields[6])
-                if prior != previous:
-                    raise RuntimeError(f"Expected outcome {previous}; got {prior}")
-                dealt, received, posture = map(float, fields[7:10])
-                result = int(fields[10])
-                elapsed = float(fields[11]) if len(fields) > 11 else 0.30
-                parries = int(fields[12]) if len(fields) > 12 else 0
-                if options.opening_recovery_cost and len(fields) < 14:
-                    raise RuntimeError("Opening recovery cost requires Unreal -OpeningTiming")
-                recovery = float(fields[13]) if len(fields) > 13 else 0.0
-                terminal = result >= 0
-                is_opening = len(mask) == 23
-                is_learning_turn = not is_opening if options.train_defense else is_opening
-                totals += (dealt, received, posture, parries)
-                if defense_action is not None:
-                    defense_credit += (dealt, received, parries)
-                    if terminal or not is_opening:
-                        action_results[phase][defense_action] += (1, *defense_credit)
-                        defense_action = None
-                # Damage dealt or received between decisions of the trained table is attributed
-                # to its outstanding action, including intervening choices of the fixed table.
-                if learning_key is not None:
-                    reward = dealt - received - 0.15 * posture - 0.01
-                    if not options.train_defense:
-                        reward -= options.opening_recovery_cost * recovery
-                    if terminal:
-                        reward += 3 if result == 1 else -3 if result == 0 else -0.5
-                    accumulated += discount * reward
-                    discount *= (gamma ** (elapsed / 0.30)
-                                 if options.train_defense or options.opening_time_discount else gamma)
-                    if terminal or is_learning_turn:
-                        future = 0.0 if terminal else float(learned_table[row][mask].max())
-                        step = alpha
-                        if options.alpha_final:
-                            # 학습률을 학습 진행에 따라 alpha -> alpha_final 로 줄여 후반의 흔들림을 막는다.
-                            step = alpha + (options.alpha_final - alpha) * min(1.0, len(during) / options.rounds)
-                        learned_table[learning_key] += step * (accumulated + discount * future - learned_table[learning_key])
-                        learning_key = None
+    def save_all():
+        np.save(directory / output_name, clean_table())
+        np.save(directory / visit_name, visits)
 
-                if terminal:
-                    history = (before if phase == "baseline" else during if phase == "train"
-                               else mid_history if phase == "mid" else after)
-                    history.append((int(result == 1), int(result == 2), *map(float, totals)))
-                    totals.fill(0)
-                    averages = np.mean(history[-24:], axis=0)
-                    values = dict(zip(METRIC_NAMES, averages))
-                    writer.add_event(Event(wall_time=time.time(), step=len(history), summary=Summary(value=[
-                        Summary.Value(tag=f"{phase}/{key}", simple_value=float(value)) for key, value in values.items()])))
+    def handle(w, fields, writer):
+        """Process one request of worker w under the lock; returns the reply line, or None to stop the worker."""
+        decision = int(fields[0])
+        row = tuple(map(int, fields[1:5]))
+        mask = np.fromiter((bit == ord("1") for bit in fields[5]), dtype=bool)
+        prior = int(fields[6])
+        if prior != w.previous:
+            raise RuntimeError(f"Expected outcome {w.previous}; got {prior}")
+        dealt, received, posture = map(float, fields[7:10])
+        result = int(fields[10])
+        elapsed = float(fields[11]) if len(fields) > 11 else 0.30
+        parries = int(fields[12]) if len(fields) > 12 else 0
+        if options.opening_recovery_cost and len(fields) < 14:
+            raise RuntimeError("Opening recovery cost requires Unreal -OpeningTiming")
+        recovery = float(fields[13]) if len(fields) > 13 else 0.0
+        terminal = result >= 0
+        is_opening = len(mask) == 23
+        is_learning_turn = not is_opening if options.train_defense else is_opening
+        w.totals += (dealt, received, posture, parries)
+        if w.defense_action is not None:
+            w.defense_credit += (dealt, received, parries)
+            if terminal or not is_opening:
+                action_results[w.phase][w.defense_action] += (1, *w.defense_credit)
+                w.defense_action = None
+        # Damage dealt or received between decisions of the trained table is attributed
+        # to its outstanding action, including intervening choices of the fixed table.
+        if w.learning_key is not None:
+            reward = dealt - received - 0.15 * posture - 0.01
+            if not options.train_defense:
+                reward -= options.opening_recovery_cost * recovery
+            if terminal:
+                reward += 3 if result == 1 else -3 if result == 0 else -0.5
+            w.accumulated += w.discount * reward
+            w.discount *= (gamma ** (elapsed / 0.30)
+                           if options.train_defense or options.opening_time_discount else gamma)
+            if terminal or is_learning_turn:
+                future = 0.0 if terminal else float(learned_table[row][mask].max())
+                step = alpha
+                if options.alpha_final:
+                    # 학습률을 학습 진행에 따라 alpha -> alpha_final 로 줄여 후반의 흔들림을 막는다.
+                    step = alpha + (options.alpha_final - alpha) * min(1.0, train_total[0] / options.rounds)
+                learned_table[w.learning_key] += step * (w.accumulated + w.discount * future
+                                                          - learned_table[w.learning_key])
+                w.learning_key = None
+
+        if terminal:
+            history = (w.before if w.phase == "baseline" else w.during if w.phase == "train"
+                       else w.mid_history if w.phase == "mid" else w.after)
+            history.append((int(result == 1), int(result == 2), *map(float, w.totals)))
+            w.totals.fill(0)
+            if w.phase == "train":
+                train_total[0] += 1
+            lists = {"baseline": merged("before"), "train": merged("during"), "mid": merged("mid_history"),
+                     "evaluation": merged("after"), "play": merged("after")}
+            all_history = lists[w.phase]
+            averages = np.mean(all_history[-24:], axis=0)
+            values = dict(zip(METRIC_NAMES, averages))
+            writer.add_event(Event(wall_time=time.time(), step=len(all_history), summary=Summary(value=[
+                Summary.Value(tag=f"{w.phase}/{key}", simple_value=float(value)) for key, value in values.items()])))
+            writer.flush()
+            seen_states = int((visits.sum(axis=-1) > 0).sum())
+            if w.phase == "train":
+                share = visits.reshape(-1, visits.shape[-1]).sum(axis=0) / max(visits.sum(), 1)
+                writer.add_event(Event(wall_time=time.time(), step=len(all_history), summary=Summary(value=[
+                    Summary.Value(tag="visits/visited_states", simple_value=float(seen_states)),
+                    *[Summary.Value(tag=f"visits/action_share_{i}", simple_value=float(s))
+                      for i, s in enumerate(share)]])))
+                writer.flush()
+            if len(all_history) == 1 or len(all_history) % 12 == 0:
+                extra = f"  states={seen_states}/{visits.size // visits.shape[-1]}" if w.phase == "train" else ""
+                print(f"{w.phase:<8} {len(all_history):4} rounds  win={averages[0]:.1%}  "
+                      f"dealt={averages[2]:.2f}  taken={averages[3]:.2f}{extra}", flush=True)
+            if w.phase == "baseline" and len(w.before) == per["eval"]:
+                w.phase = "train"
+                if options.train_defense:
+                    w.rng = np.random.default_rng(1271 + options.seed + 7919 * w.index)
+            elif w.phase == "train" and len(w.during) >= per["train"]:
+                save_all()
+                w.phase = "evaluation"
+                if options.train_defense:
+                    w.rng = np.random.default_rng(902 + options.seed + 7919 * w.index)
+            elif w.phase == "train" and per["mid_every"] and len(w.during) % per["mid_every"] == 0:
+                # 학습을 잠깐 멈추고 탐색 없이 고정 시나리오로 실력을 잰다.
+                w.phase = "mid"
+                w.mid_history.clear()
+                w.mid_counts = np.zeros(learned_table.shape[-1], dtype=np.int64)
+            elif w.phase == "mid" and len(w.mid_history) == per["mid_rounds"]:
+                key = w.mid_index
+                w.mid_index += 1
+                mid_pending.setdefault(key, []).append((list(w.mid_history), w.mid_counts, len(w.during)))
+                w.phase = "train"
+                if len(mid_pending[key]) == count:
+                    parts = mid_pending.pop(key)
+                    data = np.array([row for part in parts for row in part[0]])
+                    counts = sum(part[1] for part in parts)
+                    decisions = int(counts.sum())
+                    top = int(counts.argmax())
+                    top_share = float(counts[top] / decisions) if decisions else 0.0
+                    block = {
+                        "after_train_rounds": sum(part[2] for part in parts),
+                        "rounds": len(data),
+                        **dict(zip(METRIC_NAMES, data.mean(axis=0).tolist())),
+                        "decisions": decisions,
+                        "top_action": top,
+                        "top_action_share": top_share,
+                        "action_counts": counts.tolist(),
+                        "visited_states": seen_states,
+                    }
+                    mid_blocks.append(block)
+                    writer.add_event(Event(wall_time=time.time(), step=block["after_train_rounds"], summary=Summary(value=[
+                        Summary.Value(tag="mid/win_rate", simple_value=block["win_rate"]),
+                        Summary.Value(tag="mid/damage_taken", simple_value=block["damage_taken"]),
+                        Summary.Value(tag="mid/top_action_share", simple_value=top_share)])))
                     writer.flush()
-                    seen_states = int((visits.sum(axis=-1) > 0).sum())
-                    if phase == "train":
-                        share = visits.reshape(-1, visits.shape[-1]).sum(axis=0) / max(visits.sum(), 1)
-                        writer.add_event(Event(wall_time=time.time(), step=len(history), summary=Summary(value=[
-                            Summary.Value(tag="visits/visited_states", simple_value=float(seen_states)),
-                            *[Summary.Value(tag=f"visits/action_share_{i}", simple_value=float(s))
-                              for i, s in enumerate(share)]])))
-                        writer.flush()
-                    if len(history) == 1 or len(history) % 12 == 0:
-                        extra = f"  states={seen_states}/{visits.size // visits.shape[-1]}" if phase == "train" else ""
-                        print(f"{phase:<8} {len(history):4} rounds  win={averages[0]:.1%}  "
-                              f"dealt={averages[2]:.2f}  taken={averages[3]:.2f}{extra}", flush=True)
-                    if phase == "baseline" and len(before) == options.eval_rounds:
-                        phase = "train"
-                        if options.train_defense:
-                            rng = np.random.default_rng(1271 + options.seed)
-                    elif phase == "train" and len(during) >= options.rounds:
-                        np.save(directory / output_name, clean_table())
-                        np.save(directory / visit_name, visits)
-                        phase = "evaluation"
-                        if options.train_defense:
-                            rng = np.random.default_rng(902 + options.seed)
-                    elif (phase == "train" and options.mid_every and len(during) % options.mid_every == 0):
-                        # 학습을 잠깐 멈추고 탐색 없이 고정 시나리오로 실력을 잰다.
-                        phase = "mid"
-                        mid_history.clear()
-                        mid_counts.fill(0)
-                    elif phase == "mid" and len(mid_history) == options.mid_rounds:
-                        data = np.array(mid_history)
-                        decisions = int(mid_counts.sum())
-                        top = int(mid_counts.argmax())
-                        top_share = float(mid_counts[top] / decisions) if decisions else 0.0
-                        block = {
-                            "after_train_rounds": len(during),
-                            "rounds": len(mid_history),
-                            **dict(zip(METRIC_NAMES, data.mean(axis=0).tolist())),
-                            "decisions": decisions,
-                            "top_action": top,
-                            "top_action_share": top_share,
-                            "action_counts": mid_counts.tolist(),
-                            "visited_states": seen_states,
-                        }
-                        mid_blocks.append(block)
-                        writer.add_event(Event(wall_time=time.time(), step=len(during), summary=Summary(value=[
-                            Summary.Value(tag="mid/win_rate", simple_value=block["win_rate"]),
-                            Summary.Value(tag="mid/damage_taken", simple_value=block["damage_taken"]),
-                            Summary.Value(tag="mid/top_action_share", simple_value=top_share)])))
-                        writer.flush()
-                        print(f"MID @{len(during):5} train rounds  win={block['win_rate']:.1%}  "
-                              f"taken={block['damage_taken']:.2f}  top_action={top} share={top_share:.0%}  "
-                              f"states={seen_states}", flush=True)
-                        if options.target_win and block["win_rate"] >= options.target_win:
-                            reason = (f"mid-evaluation win rate {block['win_rate']:.1%} reached the "
-                                      f"target {options.target_win:.0%} after {len(during)} training rounds")
-                            np.save(directory / output_name, clean_table())
-                            np.save(directory / visit_name, visits)
-                            write_summary({"reached_target": reason})
-                            print(f"TARGET: {reason}", flush=True)
-                            conn.sendall(f"{decision} -1\n".encode("ascii"))
-                            return
-                        if decisions >= 30 and top_share >= collapse_share:
-                            reason = (f"action {top} chosen in {top_share:.0%} of greedy decisions "
-                                      f"(limit {collapse_share:.0%}) after {len(during)} training rounds")
-                            np.save(directory / output_name, clean_table())
-                            np.save(directory / visit_name, visits)
-                            write_summary({"stopped": reason})
-                            print(f"STOP: {reason}", flush=True)
-                            conn.sendall(f"{decision} -1\n".encode("ascii"))
-                            return
-                        phase = "train"
-                    elif phase in ("evaluation", "play") and len(after) == options.eval_rounds:
-                        write_summary()
-                        conn.sendall(f"{decision} -1\n".encode("ascii"))
-                        return
-                    if phase == "train" and len(during) and len(during) % 24 == 0:
-                        np.save(directory / output_name, clean_table())
+                    print(f"MID @{block['after_train_rounds']:5} train rounds  win={block['win_rate']:.1%}  "
+                          f"taken={block['damage_taken']:.2f}  top_action={top} share={top_share:.0%}  "
+                          f"states={seen_states}", flush=True)
+                    if options.target_win and block["win_rate"] >= options.target_win:
+                        stop_flag[0] = ("reached_target", f"mid-evaluation win rate {block['win_rate']:.1%} reached the "
+                                        f"target {options.target_win:.0%} after {block['after_train_rounds']} training rounds")
+                    elif decisions >= 30 and top_share >= collapse_share:
+                        stop_flag[0] = ("stopped", f"action {top} chosen in {top_share:.0%} of greedy decisions "
+                                        f"(limit {collapse_share:.0%}) after {block['after_train_rounds']} training rounds")
+                    if stop_flag[0]:
+                        save_all()
+                        write_summary({stop_flag[0][0]: stop_flag[0][1]})
+                        print(("TARGET: " if stop_flag[0][0] == "reached_target" else "STOP: ") + stop_flag[0][1], flush=True)
+            elif w.phase in ("evaluation", "play") and len(w.after) == per["eval"]:
+                w.finished = True
+                if all(other.finished for other in workers) and not stop_flag[0]:
+                    write_summary()
+                return None
+            if stop_flag[0]:
+                return None
+            if w.phase == "train" and train_total[0] and train_total[0] % 24 == 0:
+                np.save(directory / output_name, clean_table())
 
-                table = q_open if is_opening else q_defense
-                epsilon = (max(min(0.1, options.epsilon_start), options.epsilon_start * (1 - len(during) / options.rounds))
-                           if phase == "train" and is_learning_turn else 0.0)
-                values = table[row]
-                if never_learned is not None and phase != "train" and table is learned_table:
-                    values = values.copy()
-                    values[(never_learned & (visits == 0))[row]] = 0.0
-                action = choose_opening_action(values, mask, rng, epsilon)
-                if action is None:
-                    raise RuntimeError("No allowed action")
-                # 이동(번호 0~4)은 공격 사이에 여러 번 반복되므로 쏠림 판정에서 빼고 공격 선택만 센다.
-                if phase == "mid" and is_learning_turn and (options.train_defense or action >= 5):
-                    mid_counts[action] += 1
-                if phase == "train" and is_learning_turn:
-                    learning_key, accumulated, discount = (*row, action), 0.0, 1.0
-                    visits[learning_key] += 1
-                if not is_opening:
-                    defense_action = action
-                    defense_credit.fill(0)
-                previous = decision
-                conn.sendall(f"{decision} {action}\n".encode("ascii"))
+        table = q_open if is_opening else q_defense
+        epsilon = (max(min(0.1, options.epsilon_start), options.epsilon_start * (1 - train_total[0] / options.rounds))
+                   if w.phase == "train" and is_learning_turn else 0.0)
+        values = table[row]
+        if never_learned is not None and w.phase != "train" and table is learned_table:
+            values = values.copy()
+            values[(never_learned & (visits == 0))[row]] = 0.0
+        action = choose_opening_action(values, mask, w.rng, epsilon)
+        if action is None:
+            raise RuntimeError("No allowed action")
+        # 이동(번호 0~4)은 공격 사이에 여러 번 반복되므로 쏠림 판정에서 빼고 공격 선택만 센다.
+        if w.phase == "mid" and is_learning_turn and (options.train_defense or action >= 5):
+            w.mid_counts[action] += 1
+        if w.phase == "train" and is_learning_turn:
+            w.learning_key, w.accumulated, w.discount = (*row, action), 0.0, 1.0
+            visits[w.learning_key] += 1
+        if not is_opening:
+            w.defense_action = action
+            w.defense_credit.fill(0)
+        w.previous = decision
+        return f"{decision} {action}\n"
+
+    def serve(w, server, writer):
+        try:
+            while True:
+                conn, _ = server.accept()
+                with conn, conn.makefile("rb") as stream:
+                    conn.settimeout(3)
+                    fields = stream.readline(160).split()
+                    with lock:
+                        reply = handle(w, fields, writer)
+                    conn.sendall((reply if reply is not None else f"{fields[0]} -1\n").encode("ascii"))
+                    if reply is None:
+                        return
+        except BaseException as error:  # surface worker failures instead of hanging the other workers
+            with lock:
+                stop_flag[0] = stop_flag[0] or ("stopped", f"worker {w.index} failed: {error!r}")
+            raise
+
+    with closing(EventFileWriter(str(directory))) as writer, ExitStack() as stack:
+        servers = [stack.enter_context(socket.create_server(("127.0.0.1", options.port + i))) for i in range(count)]
+        print(f"Waiting for Unreal duel | {directory}", flush=True)
+        threads = [threading.Thread(target=serve, args=(w, server, writer), daemon=True)
+                   for w, server in zip(workers, servers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
 
 if __name__ == "__main__":
@@ -271,6 +329,8 @@ if __name__ == "__main__":
                         help="Linearly decay the learning rate from 0.15 to this value over the training rounds")
     parser.add_argument("--optimistic", type=float, default=0.0,
                         help="Start never-learned (exactly zero) table entries at this value while training")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="Unreal instances on ports port..port+workers-1; round counts are split evenly")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--seed", type=int, default=0, help="Offset for exploration and tie-breaking randomness")
     parser.add_argument("--styles", action="store_true", help="Report results per opponent style (3-way split)")
@@ -280,6 +340,8 @@ if __name__ == "__main__":
     parser.add_argument("--collapse-share", type=float, default=0.0,
                         help="Stop when one action exceeds this share of greedy decisions (0 = 0.5 opening / 0.75 defense)")
     args = parser.parse_args()
+    if args.workers < 1 or any(value % args.workers for value in (args.rounds, args.eval_rounds, args.mid_every, args.mid_rounds)):
+        parser.error("--workers must divide --rounds, --eval-rounds, --mid-every and --mid-rounds")
     if args.rounds < 1 or args.eval_rounds < 1:
         parser.error("round counts must be positive")
     if args.train_defense and (not args.opening or args.play):

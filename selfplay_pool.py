@@ -28,6 +28,7 @@ OPENING_ROUNDS = 3000
 DEFENSE_ROUNDS = 3000
 MID_EVERY = 500
 EVAL_ROUNDS = 144
+WORKERS = 4  # parallel Unreal instances per training run (must divide the round counts)
 
 sys.path.insert(0, str(ROOT))
 from export_tables import main as export_tables, expand_defense  # noqa: E402
@@ -42,26 +43,45 @@ def log(text):
         handle.write(text + "\n")
 
 
-def next_port():
+def next_port(count=1):
+    """First of `count` consecutive free ports."""
     import socket
     while True:
-        _port[0] += 1
-        with socket.socket() as probe:
-            if probe.connect_ex(("127.0.0.1", _port[0])) != 0:
-                return _port[0]
+        base = _port[0] + 1
+        _port[0] += count
+        free = True
+        for port in range(base, base + count):
+            with socket.socket() as probe:
+                free = free and probe.connect_ex(("127.0.0.1", port)) != 0
+        if free:
+            return base
 
 
-def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0):
-    args = [str(UNREAL), str(PROJECT), "/Game/CombatSandbox/Lvl_BossDuel", "-game", f"-BossLockstepPort={port}",
-            f"-SplitEval={EVAL_ROUNDS}", f"-SplitTrain={split_train}",
+def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=0, workers=1):
+    # With several workers each instance plays 1/workers of every round block, on interleaved scenario seeds.
+    log_name = name if workers == 1 else f"{name}-w{worker}"
+    mid_every, mid_rounds = mid_every // workers, mid_rounds // workers
+    args = [str(UNREAL), str(PROJECT), "/Game/CombatSandbox/Lvl_BossDuel", "-game", f"-BossLockstepPort={port + worker}",
+            f"-SplitEval={EVAL_ROUNDS // workers}", f"-SplitTrain={split_train // workers}",
+            f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
             "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
             "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
-            f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + name + '.log')}"]
+            f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
     if mid_every:
         args += [f"-MidEvalEvery={mid_every}", f"-MidEvalRounds={mid_rounds}"]
     return args
+
+
+def run_multi(name, learner_args, games):
+    """One learner (serving several ports) and one Unreal per entry of `games`; returns (learner, [games])."""
+    learner, first = run_pair(name, learner_args, games[0], None)
+    env = dict(os.environ, PYTHONPATH=str(TRAINING / "python"), TEMP=str(TRAINING), TMP=str(TRAINING))
+    env["UE-LocalDataCachePath"] = str(PROJECT.parent / ".." / "DDC")
+    others = [subprocess.Popen(game, cwd=PROJECT.parent, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+              for game in games[1:]]
+    return learner, [first, *others]
 
 
 def run_pair(name, learner_args, unreal, port):
@@ -82,10 +102,11 @@ def run_pair(name, learner_args, unreal, port):
 def finish(pairs):
     for learner, game in pairs:
         learner.wait()
-        try:
-            game.wait(timeout=120)
-        except subprocess.TimeoutExpired:
-            game.kill()
+        for process in (game if isinstance(game, list) else [game]):
+            try:
+                process.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                process.kill()
 
 
 def latest(name):
@@ -101,22 +122,24 @@ def train_step(version, opponent):
     seed = 100 + version
     # 1. opening table
     name = f"pp-v{version + 1}-open"
-    port = next_port()
+    port = next_port(WORKERS)
     run = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run, cur_def, "--opening", cur_open, "--rounds", OPENING_ROUNDS, "--eval-rounds", EVAL_ROUNDS,
                "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS, "--collapse-share", 1.01,
-               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port]
-    finish([run_pair(name, learner, unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS), port)])
+               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS]
+    finish([run_multi(name, learner, [unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
+                                      for i in range(WORKERS)])])
     new_open = run / "opening_q.npy"
     # 2. defense table, against the same opponent, with the new opening table fixed
     name = f"pp-v{version + 1}-def"
-    port = next_port()
+    port = next_port(WORKERS)
     run2 = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run2, cur_def, "--opening", new_open, "--train-defense", "--rounds", DEFENSE_ROUNDS,
                "--eval-rounds", EVAL_ROUNDS, "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS,
                "--collapse-share", 1.01, "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15,
-               "--seed", seed + 50, "--port", port]
-    finish([run_pair(name, learner, unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS), port)])
+               "--seed", seed + 50, "--port", port, "--workers", WORKERS]
+    finish([run_multi(name, learner, [unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
+                                      for i in range(WORKERS)])])
     new_def = run2 / "defense_q.npy"
     return new_open, new_def
 

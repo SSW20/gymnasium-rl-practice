@@ -246,6 +246,11 @@ void ABossDuel::ResetRound()
 				Index = Remaining;
 			}
 		}
+		// -ScenarioStride=N -ScenarioOffset=k: with N parallel instances, instance k plays scenarios k, k+N, k+2N, ...
+		int32 Stride = 1, Offset = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("ScenarioStride="), Stride);
+		FParse::Value(FCommandLine::Get(), TEXT("ScenarioOffset="), Offset);
+		Index = Index * FMath::Max(1, Stride) + Offset;
 		Seed = (bTraining ? 90000 : 40000) + Index;
 		if (bDefenseStudy) StudyStyle = Index % 3;
 		if (bOpponentArchetypes) OpponentArchetype = (Index / 3) % 4;
