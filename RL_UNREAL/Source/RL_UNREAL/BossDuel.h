@@ -1,0 +1,151 @@
+#pragma once
+
+#include "Camera/CameraActor.h"
+#include "BossDuel.generated.h"
+
+class ACombatCharacter;
+class UBossLockstepComponent;
+class UAnimMontage;
+
+UCLASS()
+class ABossDuel : public ACameraActor
+{
+	GENERATED_BODY()
+public:
+	ABossDuel();
+protected:
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+private:
+	void ResetRound();
+	void StepOpponent(float DeltaSeconds, float Distance, double Now);
+	void RequestDecision(bool bDefense, int32 Phase, float Distance);
+	void FinishRound();
+	void PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float Rate = 1.f);
+	FString Outcome(int32 Result) const;
+	UFUNCTION() void ApplyAction(int32 DecisionId, int32 Action);
+	UFUNCTION() void Stop(int32 DecisionId);
+	UFUNCTION() void CountBossParry(AActor* Attacker);
+
+	UPROPERTY() TObjectPtr<ACombatCharacter> Boss;
+	UPROPERTY() TObjectPtr<ACombatCharacter> Opponent;
+	UPROPERTY() TObjectPtr<UBossLockstepComponent> Link;
+	TWeakObjectPtr<UAnimMontage> OpponentAttack;
+	TWeakObjectPtr<UAnimMontage> BossAttack;
+	TWeakObjectPtr<UAnimMontage> LastGuarded;
+	double RoundStart = 0;
+	double NextDecision = 0;
+	double NextOpponentAttack = 0;
+	double GuardUntil = 0;
+	double DecisionStarted = 0;
+	float OpeningRecoveryStart = -1.f;
+	float OpeningRecoverySeconds = 0.f;
+	float BossHpAtDecision = 0;
+	float OpponentHpAtDecision = 0;
+	float BossPostureAtDecision = 0;
+	bool bRoundEnded = false;
+	bool bWaiting = false;
+	bool bDefenseRequest = false;
+	int32 PreviousDecision = 0;
+	int32 Round = -1;
+	int32 Move = 0;
+	int32 RuleAttacks = 0;
+	int32 StudyStyle = 0;
+	int32 ParryCount = 0;
+	int32 StudyEvaluationRounds = 0;
+	int32 StudyTrainingRounds = 0;
+	bool bDefenseStudy = false;
+	bool bSplitScenarios = false;
+	// -OpponentArchetypes: 0 aggressor, 1 turtle, 2 dodger, 3 punisher; chosen per scenario so that no single
+	// boss move beats every opponent.
+	bool bOpponentArchetypes = false;
+	int32 OpponentArchetype = 0;
+	bool bBossWasAttacking = false;
+	// -OpponentParry: the opponent presses defense timed to the boss's next hit, so a real parry (which
+	// costs the boss posture and can break its combo) is possible. Counters are logged per round.
+	bool bOpponentParry = false;
+	// -ParryCut: a successful parry cancels the attacker's montage (combo cut) and staggers it briefly.
+	// -DodgeCounter: the opponent picks a random B/L/R dodge and counters right after it; more archetypes dodge.
+	bool bParryCut = false;
+	bool bDodgeCounter = false;
+	// -NoFullCombo: opening actions 20..22 (the *_ALL full combos) are masked out.
+	bool bNoFullCombo = false;
+	bool bArmorBoth = false;
+	// -ChainDecisions: after every hit window except the last, a multi-hit boss montage pauses for a decision
+	// (continue / cut and stay / cut and retreat / cut and strafe). Reuses the opening table with Phase 2/3/8.
+	bool bChainDecisions = false;
+	bool bChainRequest = false;
+	// -OpponentFirst: opponent starts in range and attacks immediately; boss's first decision is delayed 0.1 s.
+	bool bOpponentFirst = false;
+	// -OpponentCue: opening state exposes the opponent's last reaction to a boss attack (see RequestDecision).
+	bool bOpponentCue = false;
+	bool bHardOpponents = false;
+	// -RuleBoss: the boss is driven by a hand-written rule policy (no Python link) on the withheld scenarios.
+	// Attack choice: an attack is usable when the opponent is inside its reach (root-motion travel to the end of
+	// its first hit window plus melee radius); otherwise approach. Defense is probabilistic.
+	bool bRuleBoss = false;
+	// -RuleOpponent: the opponent chooses attacks like the combo-rusher rule boss (see StepOpponent).
+	bool bRuleOpponent = false;
+	// -OppOpeningTable=<bin> -OppDefenseTable=<bin>: the opponent plays a trained Q table (greedy) from its own
+	// point of view: same state rows, masks and chain/defense logic as the boss. Tables come from export_tables.py.
+	bool bTableOpponent = false;
+	FRandomStream OppTieRandom;
+	// -OppEpsilon=<p>: chance per table-opponent decision to pick a random legal action instead of the greedy one.
+	float OppEpsilon = 0.f;
+	TArray<float> OppOpening;
+	TArray<float> OppDefense;
+	TArray<TArray<float>> OppOpeningPool;
+	TArray<TArray<float>> OppDefensePool;
+	double NextOppDecision = 0;
+	int32 OppMove = 0;
+	int32 BossCue = 0;
+	// Defense state: what this fighter did against the previous hit of the round (0 none/wait, 1 guard, 2 dodge).
+	int32 LastDefense = 0;
+	int32 OppLastDefense = 0;
+	int32 OppChainNext = 0;
+	TArray<float> OppChainEnds;
+	float BossHpAtOppDecision = 0.f;
+	double OppThreatSeenAt = 0;
+	int32 OppThreatOrdinal = -1;
+	TWeakObjectPtr<UAnimMontage> OppThreatMontage;
+	void StepTableOpponent(float DeltaSeconds, float Distance, double Now);
+	double OpponentUsedAt[23] = {};
+	FRandomStream RuleRandom;
+	TArray<float> RuleReach;
+	float RuleGuard = 0.30f;
+	float RuleDodge = 0.25f;
+	TMap<int32, double> RuleLastUsed;
+	int32 RuleLastAttack = -1;
+	double RuleLastAttackTime = -100.0;
+	// 0 random usable attack, 1 combo rusher, 2 poker (singles, always cuts), 3 counter-puncher (waits, defends).
+	int32 RuleStyle = 0;
+	void RuleDecide(bool bDefense, bool bChain, float Distance, bool bLanded);
+	float FlankPending = 0.f;
+	double FlankUntil = 0.0;
+	float FlankSign = 1.f;
+	int32 OpponentCue = 0;
+	int32 ChainNext = 0;
+	TArray<float> ChainEnds;
+	void RequestChainDecision(float Distance, int32 StepsDone, bool bLanded);
+	bool bOpeningTiming = false;
+	int32 OpponentDodges = 0;
+	float OpponentParryPressAt = -1.f;
+	int32 OpponentDecidedOrdinal = -1;
+	int32 OpponentParryAttempts = 0;
+	int32 OpponentParryHits = 0;
+	UFUNCTION() void CountOpponentParry(AActor* Attacker);
+	FRandomStream OpponentRandom;
+	int32 MidEvalEvery = 0;
+	int32 MidEvalRounds = 0;
+	float StudyChaseSpeed = 220.f;
+	float StudyAttackDelay = 0.f;
+	float StudyRate = 1.f;
+	FString TerminalTransition;
+	bool bDefenseV2 = false;
+	float DefenseReaction = 0.f;
+	double ThreatSeenAt = 0;
+	int32 ThreatHitOrdinal = -1;
+	int32 DefenseHitStep = 0;
+	int32 DefenseTimeBucket = 0;
+	TWeakObjectPtr<UAnimMontage> ThreatMontage;
+};

@@ -1,0 +1,235 @@
+"""Pool self-play: pv(k+1) = pv(k) trained against a random draw from pv0..pv(k) each round (pv0..pv5 = v0..v5).
+
+Each step trains the opening table, then the defense table, against a frozen table-driven opponent, and then
+evaluates the new version head to head against its predecessor (and against v0) in both seats.
+
+Usage: python selfplay.py [last_version]   (default 5; needs models/v0_* and models/v1_* in place)
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(r"E:\EL")
+TRAINING = ROOT / "RL_UNREAL" / "Saved" / "Training"
+MODELS = TRAINING / "models"
+PROJECT = ROOT / "RL_UNREAL" / "Saved" / "HeadlessSmoke" / "ParryVerification" / "RL_UNREAL.uproject"
+ENGINE = Path(r"E:\Relocated\Engines\Epic\UE_5.7")
+UNREAL = ENGINE / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
+LOG = TRAINING / "selfplay_pool_log.md"
+
+PREFIX = "pv"   # model name prefix of this chain
+SOURCE = None   # prefix whose models 0..BASE seed this chain (None: v0..v5 of the first chain)
+SP_SCALE = 1.0  # -SingleDamageScale for every game of this chain
+BASE = 5  # existing v0..v5 form the starting pool; v5 was trained under the evaluation conditions
+OPENING_ROUNDS = 3000
+DEFENSE_ROUNDS = 3000
+MID_EVERY = 500
+EVAL_ROUNDS = 144
+WORKERS = 4  # parallel Unreal instances per training run (must divide the round counts)
+
+sys.path.insert(0, str(ROOT))
+from export_tables import main as export_tables, expand_defense  # noqa: E402
+
+_port = [9300]
+_ROUND = re.compile(r"Duel round=(\d+) result=(\d) boss=([\d.]+) opponent=([\d.]+)")
+
+
+def log(text):
+    print(text, flush=True)
+    with open(LOG, "a", encoding="utf-8") as handle:
+        handle.write(text + "\n")
+
+
+def next_port(count=1):
+    """First of `count` consecutive free ports."""
+    import socket
+    while True:
+        base = _port[0] + 1
+        _port[0] += count
+        free = True
+        for port in range(base, base + count):
+            with socket.socket() as probe:
+                free = free and probe.connect_ex(("127.0.0.1", port)) != 0
+        if free:
+            return base
+
+
+def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=0, workers=1):
+    # With several workers each instance plays 1/workers of every round block, on interleaved scenario seeds.
+    log_name = name if workers == 1 else f"{name}-w{worker}"
+    mid_every, mid_rounds = mid_every // workers, mid_rounds // workers
+    args = [str(UNREAL), str(PROJECT), "/Game/CombatSandbox/Lvl_BossDuel", "-game", f"-BossLockstepPort={port + worker}",
+            f"-SplitEval={EVAL_ROUNDS // workers}", f"-SplitTrain={split_train // workers}",
+            f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
+            f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
+            f"-SingleDamageScale={SP_SCALE}", "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
+            "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
+            "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
+            f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
+    if mid_every:
+        args += [f"-MidEvalEvery={mid_every}", f"-MidEvalRounds={mid_rounds}"]
+    return args
+
+
+def run_multi(name, learner_args, games):
+    """One learner (serving several ports) and one Unreal per entry of `games`; returns (learner, [games])."""
+    learner, first = run_pair(name, learner_args, games[0], None)
+    env = dict(os.environ, PYTHONPATH=str(TRAINING / "python"), TEMP=str(TRAINING), TMP=str(TRAINING))
+    env["UE-LocalDataCachePath"] = str(PROJECT.parent / ".." / "DDC")
+    others = [subprocess.Popen(game, cwd=PROJECT.parent, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+              for game in games[1:]]
+    return learner, [first, *others]
+
+
+def run_pair(name, learner_args, unreal, port):
+    env = dict(os.environ, PYTHONPATH=str(TRAINING / "python"), TEMP=str(TRAINING), TMP=str(TRAINING))
+    env["UE-LocalDataCachePath"] = str(PROJECT.parent / ".." / "DDC")
+    out = open(TRAINING / f"{name}.out.log", "w")
+    err = open(TRAINING / f"{name}.err.log", "w")
+    flags = subprocess.CREATE_NO_WINDOW
+    learner = subprocess.Popen([sys.executable, "-B", str(ROOT / "train_unreal_duel.py"), *map(str, learner_args)],
+                               cwd=ROOT, env=env, stdout=out, stderr=err, creationflags=flags)
+    time.sleep(3)
+    if learner.poll() is not None:
+        raise RuntimeError(f"learner {name} failed: {(TRAINING / (name + '.err.log')).read_text(errors='replace')[-400:]}")
+    game = subprocess.Popen(unreal, cwd=PROJECT.parent, env=env, creationflags=flags)
+    return learner, game
+
+
+def finish(pairs):
+    for learner, game in pairs:
+        learner.wait()
+        for process in (game if isinstance(game, list) else [game]):
+            try:
+                process.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
+def latest(name):
+    return sorted((TRAINING / "runs").glob(f"duel-{name}-*"))[-1]
+
+
+def train_step(version, opponent):
+    # opponent: comma-separated pool names, e.g. "pv0,pv1"
+    """Return (opening, defense) paths of version+1 trained from `version` against `opponent`."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    cur_open = MODELS / f"{PREFIX}{version}_opening_q.npy"
+    cur_def = MODELS / f"{PREFIX}{version}_defense_q.npy"
+    seed = 100 + version
+    # 1. opening table
+    name = f"pp-{PREFIX}{version + 1}-open"
+    port = next_port(WORKERS)
+    run = TRAINING / "runs" / f"duel-{name}-{stamp}"
+    learner = [run, cur_def, "--opening", cur_open, "--rounds", OPENING_ROUNDS, "--eval-rounds", EVAL_ROUNDS,
+               "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS, "--collapse-share", 1.01,
+               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS]
+    finish([run_multi(name, learner, [unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
+                                      for i in range(WORKERS)])])
+    new_open = run / "opening_q.npy"
+    # 2. defense table, against the same opponent, with the new opening table fixed
+    name = f"pp-{PREFIX}{version + 1}-def"
+    port = next_port(WORKERS)
+    run2 = TRAINING / "runs" / f"duel-{name}-{stamp}"
+    learner = [run2, cur_def, "--opening", new_open, "--train-defense", "--rounds", DEFENSE_ROUNDS,
+               "--eval-rounds", EVAL_ROUNDS, "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS,
+               "--collapse-share", 1.01, "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15,
+               "--seed", seed + 50, "--port", port, "--workers", WORKERS]
+    finish([run_multi(name, learner, [unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
+                                      for i in range(WORKERS)])])
+    new_def = run2 / "defense_q.npy"
+    return new_open, new_def
+
+
+def install(version, opening, defense):
+    np.save(MODELS / f"{PREFIX}{version}_opening_q.npy", np.load(opening))
+    np.save(MODELS / f"{PREFIX}{version}_defense_q.npy", expand_defense(np.load(defense)))
+    export_tables(str(MODELS / f"{PREFIX}{version}_opening_q.npy"), str(MODELS / f"{PREFIX}{version}_defense_q.npy"),
+                  str(MODELS / f"{PREFIX}{version}"))
+
+
+def match(boss, opp, tag):
+    """Boss version plays greedily against table opponent `opp`; returns rows of (result, bossHP, oppHP)."""
+    name = f"pp-{tag}-{PREFIX}{boss}-vs-{PREFIX}{opp}"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    port = next_port()
+    (TRAINING / f"Unreal-{name}.log").unlink(missing_ok=True)
+    run = TRAINING / "runs" / f"duel-{name}-{stamp}"
+    learner = [run, MODELS / f"{PREFIX}{boss}_defense_q.npy", "--play", MODELS / f"{PREFIX}{boss}_opening_q.npy",
+               "--eval-rounds", EVAL_ROUNDS, "--port", port]
+    return name, run_pair(name, learner, unreal_args(name, port, 1, f"{PREFIX}{opp}"), port)
+
+
+def read_match(name):
+    text = (TRAINING / f"Unreal-{name}.log").read_text(encoding="utf-8", errors="ignore")
+    return [(int(m.group(2)), float(m.group(3)), float(m.group(4))) for m in _ROUND.finditer(text)][:EVAL_ROUNDS]
+
+
+def head_to_head(new, old, tag):
+    first = match(new, old, tag + "a")          # new as boss
+    second = match(old, new, tag + "b")         # new as opponent
+    finish([first[1], second[1]])
+    a, b = read_match(first[0]), read_match(second[0])
+    new_wins = sum(r[0] == 1 for r in a) + sum(r[0] == 0 for r in b)
+    old_wins = sum(r[0] == 0 for r in a) + sum(r[0] == 1 for r in b)
+    n = len(a) + len(b)
+    return {"new": new, "old": old, "games": n, "new_wins": new_wins, "old_wins": old_wins,
+            "draws": n - new_wins - old_wins,
+            "as_boss": [sum(r[0] == 1 for r in a), sum(r[0] == 0 for r in a), len(a)],
+            "as_opponent": [sum(r[0] == 0 for r in b), sum(r[0] == 1 for r in b), len(b)]}
+
+
+def prepare_base():
+    """Seed this chain: <PREFIX>0..BASE from SOURCE (or v0..v5), defense tables expanded to the current layout."""
+    for index in range(BASE + 1):
+        if not (MODELS / f"{PREFIX}{index}_opening.bin").exists():
+            src = SOURCE or "v"
+            install(index, MODELS / f"{src}{index}_opening_q.npy", MODELS / f"{src}{index}_defense_q.npy")
+
+
+def main(last):
+    P = PREFIX
+    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE})")
+    prepare_base()
+    for version in range(BASE, last):
+        pool = ",".join(f"{P}{i}" for i in range(version + 1))
+        if (MODELS / f"{P}{version + 1}_opening_q.npy").exists():
+            log(f"- {P}{version + 1} already trained, skipping training")
+        else:
+            log(f"- training {P}{version + 1} from {P}{version} against pool {pool}")
+            opening, defense = train_step(version, pool)
+            install(version + 1, opening, defense)
+        done = LOG.read_text(encoding="utf-8")
+        for old in sorted({version, version - 1, 0}):
+            if f"{P}{version + 1} vs {P}{old}:" in done:
+                continue
+            result = head_to_head(version + 1, old, f"eval{version + 1}")
+            log(f"  - {P}{version + 1} vs {P}{old}: {json.dumps(result)}")
+    # final round robin of the last version against every earlier one
+    done = LOG.read_text(encoding="utf-8")
+    for old in range(1, last):
+        if f"{P}{last} vs {P}{old}:" not in done:
+            log(f"  - {P}{last} vs {P}{old}: {json.dumps(head_to_head(last, old, f'final{last}'))}")
+    log(f"## pool self-play {P} finished {time.strftime('%Y-%m-%d %H:%M:%S')}")
+
+
+if __name__ == "__main__":
+    # usage: selfplay_pool.py [last] [base] [prefix] [source_prefix] [sp_scale]
+    argv = sys.argv[1:]
+    last = int(argv[0]) if len(argv) > 0 else 8
+    if len(argv) > 1:
+        BASE = int(argv[1])
+    if len(argv) > 2:
+        PREFIX = argv[2]
+        LOG = TRAINING / f"selfplay_{PREFIX}_log.md"
+    if len(argv) > 3:
+        SOURCE = argv[3]
+    if len(argv) > 4:
+        SP_SCALE = float(argv[4])
+    main(last)
