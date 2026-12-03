@@ -230,7 +230,7 @@ def run_duels(options):
                 epsilon = (max(min(0.1, options.epsilon_start), options.epsilon_start * (1 - len(during) / options.rounds))
                            if phase == "train" and is_learning_turn else 0.0)
                 values = table[row]
-                if never_learned is not None and phase != "train":
+                if never_learned is not None and phase != "train" and table is learned_table:
                     values = values.copy()
                     values[(never_learned & (visits == 0))[row]] = 0.0
                 action = choose_opening_action(values, mask, rng, epsilon)
