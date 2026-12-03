@@ -133,6 +133,10 @@ void ABossDuel::BeginPlay()
 			RuleReach[i] = FVector(Travel.X, Travel.Y, 0.f).Size() + 110.f;
 			UE_LOG(LogTemp, Display, TEXT("RuleBoss reach %d %s = %.1f"), i, OpeningAttacks[i], RuleReach[i]);
 		}
+		// The full-combo montages yield no root-motion travel when sampled this way, but they open with the same
+		// first strike as the matching single-hit montage (20..22 <-> 5..7), so they share its reach.
+		for (int32 i = 20; i <= 22; ++i)
+			RuleReach[i] = FMath::Max(RuleReach[i], RuleReach[i - 15]);
 	}
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
