@@ -222,6 +222,7 @@ void ABossDuel::ResetRound()
 	}
 	OpponentRandom.Initialize(Seed + 17);
 	RuleRandom.Initialize(Seed + 31);
+	OppTieRandom.Initialize(Seed + 47);
 	RuleLastUsed.Reset();
 	RuleLastAttack = -1;
 	RuleLastAttackTime = -100.0;
@@ -344,10 +345,14 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 	const auto OpeningBest = [this](int32 B, int32 S, int32 P, int32 L, const TArray<bool>& Mask)
 	{
 		const int32 Base = ((((B * 4 + S) * 10 + P) * 2 + L) * 23);
-		int32 Best = INDEX_NONE;
+		// Greedy with random tie-breaking, like choose_opening_action in Python (unvisited rows are all zero).
+		float BestValue = -FLT_MAX;
 		for (int32 A = 0; A < 23; ++A)
-			if (Mask[A] && (Best == INDEX_NONE || OppOpening[Base + A] > OppOpening[Base + Best])) Best = A;
-		return Best;
+			if (Mask[A]) BestValue = FMath::Max(BestValue, OppOpening[Base + A]);
+		TArray<int32, TInlineAllocator<23>> Ties;
+		for (int32 A = 0; A < 23; ++A)
+			if (Mask[A] && OppOpening[Base + A] == BestValue) Ties.Add(A);
+		return Ties.Num() ? Ties[OppTieRandom.RandRange(0, Ties.Num() - 1)] : INDEX_NONE;
 	};
 	const UAnimMontage* Active = OppAnim->GetCurrentActiveMontage();
 
@@ -406,9 +411,12 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		const int32 Step = FMath::Clamp(Ordinal, 0, 2);
 		const int32 Bucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
 		const int32 Base = ((((Band * 3 + Step) * 3 + Bucket) * 2 + Low) * 5);
-		int32 Action = 0;
-		for (int32 A = 1; A < 5; ++A)
-			if (OppDefense[Base + A] > OppDefense[Base + Action]) Action = A;
+		float BestDefense = -FLT_MAX;
+		for (int32 A = 0; A < 5; ++A) BestDefense = FMath::Max(BestDefense, OppDefense[Base + A]);
+		TArray<int32, TInlineAllocator<5>> DefenseTies;
+		for (int32 A = 0; A < 5; ++A)
+			if (OppDefense[Base + A] == BestDefense) DefenseTies.Add(A);
+		const int32 Action = DefenseTies[OppTieRandom.RandRange(0, DefenseTies.Num() - 1)];
 		NextOppDecision = Now + 0.28;
 		OppMove = 0;
 		OpponentCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // what the boss sees of our reaction

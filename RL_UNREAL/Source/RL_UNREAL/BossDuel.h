@@ -89,6 +89,7 @@ private:
 	// -OppOpeningTable=<bin> -OppDefenseTable=<bin>: the opponent plays a trained Q table (greedy) from its own
 	// point of view: same state rows, masks and chain/defense logic as the boss. Tables come from export_tables.py.
 	bool bTableOpponent = false;
+	FRandomStream OppTieRandom;
 	TArray<float> OppOpening;
 	TArray<float> OppDefense;
 	double NextOppDecision = 0;
