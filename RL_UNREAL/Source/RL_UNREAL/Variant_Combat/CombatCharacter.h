@@ -126,9 +126,6 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Melee Attack|Damage", meta = (ClampMin = 0, ClampMax = 100))
 	float MeleeDamage = 1.0f;
 
-	/** Duel experiments: multiplier on damage and posture loss of the attack being played (BossDuel -SingleDamageScale). */
-	float AttackDamageScale = 1.0f;
-
 	/** Amount of knockback impulse a melee attack will apply */
 	UPROPERTY(EditAnywhere, Category="Melee Attack|Damage", meta = (ClampMin = 0, ClampMax = 1000, Units = "cm/s"))
 	float MeleeKnockbackImpulse = 250.0f;
@@ -323,6 +320,9 @@ public:
 	float Posture = 10.f;
 	UPROPERTY(BlueprintReadOnly, Category="Combat|Posture")
 	bool bGroggy = false;
+
+	/** Duel experiments: multiplier on damage and posture loss of the attack being played (BossDuel -SingleDamageScale). */
+	float AttackDamageScale = 1.0f;
 	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="1"))
 	float MaxPosture = 10.f;
 	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="0"))
