@@ -98,6 +98,8 @@ void ABossDuel::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("MidEvalRounds="), MidEvalRounds);
 	bOpponentArchetypes = FParse::Param(FCommandLine::Get(), TEXT("OpponentArchetypes"));
 	bOpponentParry = FParse::Param(FCommandLine::Get(), TEXT("OpponentParry"));
+	bParryCut = FParse::Param(FCommandLine::Get(), TEXT("ParryCut"));
+	bDodgeCounter = FParse::Param(FCommandLine::Get(), TEXT("DodgeCounter"));
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -120,6 +122,7 @@ void ABossDuel::ResetRound()
 	OpponentDecidedOrdinal = -1;
 	OpponentParryAttempts = 0;
 	OpponentParryHits = 0;
+	OpponentDodges = 0;
 	if (bDefenseStudy || bSplitScenarios)
 	{
 		// Use the exact same withheld scenarios before and after learning. The layout mirrors
@@ -234,7 +237,9 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		// on the archetype. Archetype 0..3 = aggressor, turtle, dodger, punisher.
 		static const float ParryChance[4] = {0.30f, 0.60f, 0.15f, 0.35f};
 		static const float GuardChance[4] = {0.30f, 0.35f, 0.15f, 0.00f};
-		static const float DodgeChance[4] = {0.00f, 0.00f, 0.70f, 0.00f};
+		static const float DodgeChanceBase[4] = {0.00f, 0.00f, 0.70f, 0.00f};
+		static const float DodgeChanceCounter[4] = {0.15f, 0.00f, 0.70f, 0.45f};
+		const float* DodgeChance = bDodgeCounter ? DodgeChanceCounter : DodgeChanceBase;
 		static const float TimingError[4] = {0.06f, 0.03f, 0.08f, 0.04f};
 		if (OpponentParryPressAt >= 0.f && Now >= OpponentParryPressAt)
 		{
@@ -271,10 +276,14 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 				}
 				else if (Roll < ParryChance[Type] + GuardChance[Type] + DodgeChance[Type])
 				{
-					const FString Path = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Dodge/GhostSamurai_APose_Dodge_B_Root");
+					// With -DodgeCounter the direction is random (back/left/right) and the counter follows at once.
+					const float DirRoll = bDodgeCounter ? OpponentRandom.FRand() : 0.f;
+					const TCHAR* Dir = DirRoll < 0.4f ? TEXT("B") : DirRoll < 0.7f ? TEXT("L") : TEXT("R");
+					const FString Path = FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Dodge/GhostSamurai_APose_Dodge_%s_Root"), Dir);
 					if (Opponent->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path)))
 					{
-						NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + 0.55);
+						++OpponentDodges;
+						NextOpponentAttack = bDodgeCounter ? Now : FMath::Min(NextOpponentAttack, Now + 0.55);
 						return;
 					}
 				}
@@ -461,8 +470,8 @@ void ABossDuel::FinishRound()
 	const float OpponentHP = Opponent->GetHealthForShowcase();
 	const int32 Result = BossHP > 0 && OpponentHP <= 0 ? 1 : BossHP <= 0 && OpponentHP > 0 ? 0 : 2;
 	TerminalTransition = Outcome(Result);
-	UE_LOG(LogTemp, Display, TEXT("Duel round=%d result=%d boss=%.2f opponent=%.2f decisions=%d archetype=%d oppParryTries=%d oppParryHits=%d"),
-		Round + 1, Result, BossHP, OpponentHP, PreviousDecision, OpponentArchetype, OpponentParryAttempts, OpponentParryHits);
+	UE_LOG(LogTemp, Display, TEXT("Duel round=%d result=%d boss=%.2f opponent=%.2f decisions=%d archetype=%d oppParryTries=%d oppParryHits=%d oppDodges=%d"),
+		Round + 1, Result, BossHP, OpponentHP, PreviousDecision, OpponentArchetype, OpponentParryAttempts, OpponentParryHits, OpponentDodges);
 	ResetRound();
 }
 
@@ -477,11 +486,23 @@ FString ABossDuel::Outcome(int32 Result) const
 void ABossDuel::CountBossParry(AActor* Attacker)
 {
 	++ParryCount;
+	if (bParryCut && Opponent && Animation(*Opponent))
+	{
+		// The boss parried the opponent: cut the opponent's combo and stagger it.
+		Animation(*Opponent)->Montage_Stop(0.10f, OpponentAttack.Get());
+		NextOpponentAttack = FMath::Max(NextOpponentAttack, GetWorld()->GetTimeSeconds() + 0.8);
+	}
 }
 
 void ABossDuel::CountOpponentParry(AActor* Attacker)
 {
 	++OpponentParryHits;
+	if (bParryCut && Boss && Animation(*Boss))
+	{
+		// The opponent parried the boss: cut the boss combo, then block its next decision for a stagger.
+		Animation(*Boss)->Montage_Stop(0.10f, BossAttack.Get());
+		NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
+	}
 }
 
 void ABossDuel::Stop(int32 DecisionId)

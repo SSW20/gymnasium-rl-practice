@@ -62,6 +62,11 @@ private:
 	// -OpponentParry: the opponent presses defense timed to the boss's next hit, so a real parry (which
 	// costs the boss posture and can break its combo) is possible. Counters are logged per round.
 	bool bOpponentParry = false;
+	// -ParryCut: a successful parry cancels the attacker's montage (combo cut) and staggers it briefly.
+	// -DodgeCounter: the opponent picks a random B/L/R dodge and counters right after it; more archetypes dodge.
+	bool bParryCut = false;
+	bool bDodgeCounter = false;
+	int32 OpponentDodges = 0;
 	float OpponentParryPressAt = -1.f;
 	int32 OpponentDecidedOrdinal = -1;
 	int32 OpponentParryAttempts = 0;
