@@ -129,7 +129,7 @@ void ABossDuel::BeginPlay()
 		// <dir>/<name>_opening.bin and _defense.bin). With a pool, each round draws one pair at random.
 		TArray<TPair<FString, FString>> Pairs;
 		FString OpeningPath, DefensePath, PoolDir, PoolNames;
-		if (FParse::Value(FCommandLine::Get(), TEXT("OppPoolDir="), PoolDir) && FParse::Value(FCommandLine::Get(), TEXT("OppPool="), PoolNames))
+		if (FParse::Value(FCommandLine::Get(), TEXT("OppPoolDir="), PoolDir) && FParse::Value(FCommandLine::Get(), TEXT("OppPool="), PoolNames, false))
 		{
 			TArray<FString> Names;
 			PoolNames.ParseIntoArray(Names, TEXT(","));

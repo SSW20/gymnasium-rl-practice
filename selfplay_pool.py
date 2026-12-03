@@ -1,4 +1,4 @@
-"""Pool self-play: pv(k+1) = pv(k) trained against a random draw from pv0..pv(k) each round (pv0=v0, pv1=v1).
+"""Pool self-play: pv(k+1) = pv(k) trained against a random draw from pv0..pv(k) each round (pv0..pv5 = v0..v5).
 
 Each step trains the opening table, then the defense table, against a frozen table-driven opponent, and then
 evaluates the new version head to head against its predecessor (and against v0) in both seats.
@@ -23,6 +23,7 @@ ENGINE = Path(r"E:\Relocated\Engines\Epic\UE_5.7")
 UNREAL = ENGINE / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
 LOG = TRAINING / "selfplay_pool_log.md"
 
+BASE = 5  # existing v0..v5 form the starting pool; v5 was trained under the evaluation conditions
 OPENING_ROUNDS = 3000
 DEFENSE_ROUNDS = 3000
 MID_EVERY = 500
@@ -160,7 +161,7 @@ def head_to_head(new, old, tag):
 
 def prepare_base():
     """pv0 = v0 and pv1 = v1 with the defense tables expanded to the attack-class layout."""
-    for index in (0, 1):
+    for index in range(BASE + 1):
         if not (MODELS / f"pv{index}_opening.bin").exists():
             install(index, MODELS / f"v{index}_opening_q.npy", MODELS / f"v{index}_defense_q.npy")
 
@@ -168,7 +169,7 @@ def prepare_base():
 def main(last):
     log(f"\n## pool self-play started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to pv{last})")
     prepare_base()
-    for version in range(1, last):
+    for version in range(BASE, last):
         pool = ",".join(f"pv{i}" for i in range(version + 1))
         if (MODELS / f"pv{version + 1}_opening_q.npy").exists():
             log(f"- pv{version + 1} already trained, skipping training")
@@ -177,7 +178,7 @@ def main(last):
             opening, defense = train_step(version, pool)
             install(version + 1, opening, defense)
         done = LOG.read_text(encoding="utf-8")
-        for old in sorted({version, 0}):
+        for old in sorted({version, version - 1, 0}):
             if f"pv{version + 1} vs pv{old}:" in done:
                 continue
             result = head_to_head(version + 1, old, f"eval{version + 1}")
@@ -191,4 +192,4 @@ def main(last):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 5)
+    main(int(sys.argv[1]) if len(sys.argv) > 1 else 8)
