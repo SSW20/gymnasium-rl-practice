@@ -75,6 +75,8 @@ private:
 	// (continue / cut and stay / cut and retreat / cut and strafe). Reuses the opening table with Phase 2/3/8.
 	bool bChainDecisions = false;
 	bool bChainRequest = false;
+	// -OpponentFirst: opponent starts in range and attacks immediately; boss's first decision is delayed 0.1 s.
+	bool bOpponentFirst = false;
 	int32 ChainNext = 0;
 	TArray<float> ChainEnds;
 	void RequestChainDecision(float Distance, int32 StepsDone, bool bLanded);

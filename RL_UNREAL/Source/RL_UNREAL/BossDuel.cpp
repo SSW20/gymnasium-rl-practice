@@ -105,6 +105,7 @@ void ABossDuel::BeginPlay()
 	bArmorBoth = FParse::Param(FCommandLine::Get(), TEXT("ArmorBoth"));
 	bOpeningTiming = FParse::Param(FCommandLine::Get(), TEXT("OpeningTiming"));
 	bChainDecisions = FParse::Param(FCommandLine::Get(), TEXT("ChainDecisions"));
+	bOpponentFirst = FParse::Param(FCommandLine::Get(), TEXT("OpponentFirst"));
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -160,7 +161,9 @@ void ABossDuel::ResetRound()
 	}
 	OpponentRandom.Initialize(Seed + 17);
 	FRandomStream ScenarioRandom(Seed);
-	const float StartDistance = bDefenseStudy ? ScenarioRandom.FRandRange(100.f, 640.f) : ScenarioRandom.FRandRange(145.f, 515.f);
+	float StartDistance = bDefenseStudy ? ScenarioRandom.FRandRange(100.f, 640.f) : ScenarioRandom.FRandRange(145.f, 515.f);
+	// -OpponentFirst: start inside the opponent's attack range so it strikes at once; the boss answers after a delay.
+	if (bOpponentFirst) StartDistance = FMath::Lerp(110.f, 145.f, FMath::Frac(StartDistance / 37.f));
 	const float Lateral = bDefenseStudy ? ScenarioRandom.FRandRange(-105.f, 105.f) : 0.f;
 	if (bDefenseStudy || bSplitScenarios)
 	{
@@ -188,8 +191,9 @@ void ABossDuel::ResetRound()
 	}
 	if (auto* PC = GetWorld()->GetFirstPlayerController()) PC->SetViewTarget(this);
 	RoundStart = GetWorld()->GetTimeSeconds();
-	NextDecision = RoundStart;
-	NextOpponentAttack = RoundStart + (bDefenseStudy || bSplitScenarios ? StudyAttackDelay : 0.35);
+	NextDecision = bOpponentFirst ? RoundStart + 0.10 : RoundStart;
+	NextOpponentAttack = bOpponentFirst ? RoundStart
+		: RoundStart + (bDefenseStudy || bSplitScenarios ? StudyAttackDelay : 0.35);
 	GuardUntil = -1;
 	RuleAttacks = Scenario % 3;
 	Move = 0;
