@@ -95,6 +95,9 @@ def run_duels(options):
                 result = int(fields[10])
                 elapsed = float(fields[11]) if len(fields) > 11 else 0.30
                 parries = int(fields[12]) if len(fields) > 12 else 0
+                if options.opening_recovery_cost and len(fields) < 14:
+                    raise RuntimeError("Opening recovery cost requires Unreal -OpeningTiming")
+                recovery = float(fields[13]) if len(fields) > 13 else 0.0
                 terminal = result >= 0
                 is_opening = len(mask) == 23
                 is_learning_turn = not is_opening if options.train_defense else is_opening
@@ -108,10 +111,13 @@ def run_duels(options):
                 # to its outstanding action, including intervening choices of the fixed table.
                 if learning_key is not None:
                     reward = dealt - received - 0.15 * posture - 0.01
+                    if not options.train_defense:
+                        reward -= options.opening_recovery_cost * recovery
                     if terminal:
                         reward += 3 if result == 1 else -3 if result == 0 else -0.5
                     accumulated += discount * reward
-                    discount *= gamma ** (elapsed / 0.30) if options.train_defense else gamma
+                    discount *= (gamma ** (elapsed / 0.30)
+                                 if options.train_defense or options.opening_time_discount else gamma)
                     if terminal or is_learning_turn:
                         future = 0.0 if terminal else float(learned_table[row][mask].max())
                         learned_table[learning_key] += alpha * (accumulated + discount * future - learned_table[learning_key])
@@ -222,6 +228,10 @@ if __name__ == "__main__":
     parser.add_argument("--play", type=Path, help="Load a trained opening table for a playback run")
     parser.add_argument("--opening", type=Path, help="Saved opening table for a defense study")
     parser.add_argument("--train-defense", action="store_true")
+    parser.add_argument("--opening-time-discount", action="store_true",
+                        help="Discount future opening value by actual Unreal seconds")
+    parser.add_argument("--opening-recovery-cost", type=float, default=0.0,
+                        help="Penalty per second after the final hit window (requires Unreal -OpeningTiming)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--seed", type=int, default=0, help="Offset for exploration and tie-breaking randomness")
     parser.add_argument("--styles", action="store_true", help="Report results per opponent style (3-way split)")
@@ -235,6 +245,10 @@ if __name__ == "__main__":
         parser.error("round counts must be positive")
     if args.train_defense and (not args.opening or args.play):
         parser.error("--train-defense requires --opening and cannot be combined with --play")
+    if not np.isfinite(args.opening_recovery_cost) or args.opening_recovery_cost < 0:
+        parser.error("--opening-recovery-cost must be finite and nonnegative")
+    if (args.train_defense or args.play) and (args.opening_time_discount or args.opening_recovery_cost):
+        parser.error("opening reward options require opening training")
     if args.mid_every:
         if args.rounds % args.mid_every or args.mid_rounds < 1 or args.mid_rounds > args.eval_rounds:
             parser.error("--mid-every must divide --rounds and 1 <= --mid-rounds <= --eval-rounds")

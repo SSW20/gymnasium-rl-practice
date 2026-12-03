@@ -40,7 +40,7 @@ int32 SectorOf(const ACombatCharacter& Origin, const ACombatCharacter& Other)
 	return Yaw < 0.f ? 1 : 2;
 }
 
-float UpcomingHit(const UAnimMontage* Montage, float Position, int32* HitOrdinal = nullptr)
+float UpcomingHit(const UAnimMontage* Montage, float Position, int32* HitOrdinal = nullptr, float* HitEnd = nullptr)
 {
 	if (Montage)
 	{
@@ -52,6 +52,7 @@ float UpcomingHit(const UAnimMontage* Montage, float Position, int32* HitOrdinal
 			{
 				// Ordinal is how many hits of this montage the boss has already seen: the combo step.
 				if (HitOrdinal) *HitOrdinal = Ordinal;
+				if (HitEnd) *HitEnd = Event.GetTriggerTime() + Event.GetDuration();
 				return Event.GetTriggerTime();
 			}
 			++Ordinal;
@@ -102,6 +103,8 @@ void ABossDuel::BeginPlay()
 	bDodgeCounter = FParse::Param(FCommandLine::Get(), TEXT("DodgeCounter"));
 	bNoFullCombo = FParse::Param(FCommandLine::Get(), TEXT("NoFullCombo"));
 	bArmorBoth = FParse::Param(FCommandLine::Get(), TEXT("ArmorBoth"));
+	bOpeningTiming = FParse::Param(FCommandLine::Get(), TEXT("OpeningTiming"));
+	bChainDecisions = FParse::Param(FCommandLine::Get(), TEXT("ChainDecisions"));
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -197,6 +200,8 @@ void ABossDuel::ResetRound()
 	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
 	BossPostureAtDecision = Boss->Posture;
 	DecisionStarted = RoundStart;
+	OpeningRecoveryStart = -1.f;
+	OpeningRecoverySeconds = 0.f;
 	ParryCount = 0;
 }
 
@@ -213,6 +218,24 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			Anim->Montage_SetNextSection(Montage->GetSectionName(Section), NAME_None, Montage);
 	}
 	(Character.GetUniqueID() == Boss->GetUniqueID() ? BossAttack : OpponentAttack) = Montage;
+	if (bChainDecisions && &Character == Boss.Get())
+	{
+		// Ends of every hit window, in time order; the last one is not a decision point (nothing left to chain).
+		ChainEnds.Reset();
+		ChainNext = 0;
+		for (const FAnimNotifyEvent& Event : Montage->Notifies)
+			if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass))
+				ChainEnds.Add(Event.GetTriggerTime() + Event.GetDuration());
+		ChainEnds.Sort();
+	}
+	if (bOpeningTiming && &Character == Boss.Get())
+	{
+		for (const FAnimNotifyEvent& Event : Montage->Notifies)
+		{
+			if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass))
+				OpeningRecoveryStart = FMath::Max(OpeningRecoveryStart, Event.GetTriggerTime() + Event.GetDuration());
+		}
+	}
 }
 
 void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
@@ -365,7 +388,27 @@ void ABossDuel::Tick(float DeltaSeconds)
 	const FVector Delta = Opponent->GetActorLocation() - Boss->GetActorLocation();
 	const float Distance = Delta.Size2D();
 	const FVector Toward = Delta.GetSafeNormal2D();
+	if (bOpeningTiming && OpeningRecoveryStart >= 0.f)
+	{
+		const auto* BossAnim = Animation(*Boss);
+		const auto* ActiveAttack = BossAnim->GetCurrentActiveMontage();
+		if (ActiveAttack && ActiveAttack == BossAttack.Get()
+			&& BossAnim->Montage_GetPosition(ActiveAttack) >= OpeningRecoveryStart)
+			OpeningRecoverySeconds += DeltaSeconds;
+	}
 	StepOpponent(DeltaSeconds, Distance, Now);
+	if (bChainDecisions && !Boss->bGroggy && ChainEnds.Num() > 1 && ChainNext < ChainEnds.Num() - 1)
+	{
+		const auto* BossAnim = Animation(*Boss);
+		const auto* Playing = BossAnim->GetCurrentActiveMontage();
+		if (Playing && Playing == BossAttack.Get() && BossAnim->Montage_GetPosition(Playing) >= ChainEnds[ChainNext])
+		{
+			const int32 StepsDone = ++ChainNext;
+			const bool bLanded = Opponent->GetHealthForShowcase() < OpponentHpAtDecision;
+			RequestChainDecision(Distance, StepsDone, bLanded);
+			return;
+		}
+	}
 	if (Boss->bGroggy || Animation(*Boss)->GetCurrentActiveMontage()) return;
 	if (!Toward.IsNearlyZero()) Boss->SetActorRotation(Toward.Rotation());
 	if (Now < NextDecision)
@@ -388,9 +431,16 @@ void ABossDuel::Tick(float DeltaSeconds)
 	const bool bThreat = bPlayerAttack && Hit > 0.f && Distance < (bDefenseStudy ? 225.f : 195.f)
 		&& Position < Hit + 0.04f && (!bDefenseStudy || Hit - Position <= 0.45f)
 		&& SectorOf(*Opponent, *Boss) == 0;
-	const int32 Phase = bThreat ? int32(Position >= Hit - 0.09f)
+	int32 Phase = bThreat ? int32(Position >= Hit - 0.09f)
 		: bPlayerAttack ? (Position < Hit ? 5 : Position < Hit + 0.10f ? 6 : 7)
 		: Opponent->bGroggy ? 9 : GuardUntil >= 0 ? 4 : Distance > 150.f ? 1 : 0;
+	if (bOpeningTiming && !bThreat && bPlayerAttack)
+	{
+		// Between combo hits, the next upcoming trace is startup. Recovery starts after the final trace.
+		float HitEnd = -1.f;
+		const float HitStart = UpcomingHit(Active, Position, nullptr, &HitEnd);
+		Phase = HitEnd < 0.f ? 7 : Position < HitStart ? 5 : 6;
+	}
 	if (bThreat)
 	{
 		if (ThreatMontage.Get() != Active || ThreatHitOrdinal != HitOrdinal)
@@ -413,9 +463,32 @@ void ABossDuel::Tick(float DeltaSeconds)
 	RequestDecision(bThreat, Phase, Distance);
 }
 
+void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLanded)
+{
+	bWaiting = true;
+	bDefenseRequest = false;
+	bChainRequest = true;
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	const FString Result = TerminalTransition.IsEmpty() ? Outcome(-1) : TerminalTransition;
+	TerminalTransition.Reset();
+	BossHpAtDecision = Boss->GetHealthForShowcase();
+	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
+	BossPostureAtDecision = Boss->Posture;
+	DecisionStarted = GetWorld()->GetTimeSeconds();
+	ParryCount = 0;
+	// Only same-chain continuation or breaking off: actions 0 (continue), 1 (cut), 2 (cut+retreat), 3/4 (cut+strafe).
+	TArray<bool> Mask;
+	Mask.Init(false, 23);
+	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
+	const int32 Low = int32(Boss->Posture <= 2.f);
+	// Phase 3 = previous hit landed, 2 = it did not; Sector carries the number of hits already thrown.
+	if (!Link->RequestDuelAction({Band, FMath::Clamp(StepsDone - 1, 0, 3), bLanded ? 3 : 2, Low}, Mask, Result)) Stop(0);
+}
+
 void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 {
 	bWaiting = true;
+	bChainRequest = false;
 	bDefenseRequest = bDefense;
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
 	const int32 Sector = bDefense ? SectorOf(*Boss, *Opponent) : SectorOf(*Opponent, *Boss);
@@ -425,6 +498,8 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
 	BossPostureAtDecision = Boss->Posture;
 	DecisionStarted = GetWorld()->GetTimeSeconds();
+	OpeningRecoveryStart = -1.f;
+	OpeningRecoverySeconds = 0.f;
 	ParryCount = 0;
 	TArray<bool> Mask;
 	Mask.Init(true, bDefense ? 5 : 23);
@@ -442,6 +517,17 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 {
 	PreviousDecision = DecisionId;
 	bWaiting = false;
+	if (bChainRequest)
+	{
+		bChainRequest = false;
+		if (Action == 0) return; // continue the montage untouched
+		// Cut the combo with a soft blend-out so the pose does not snap, then act as in the opening.
+		Animation(*Boss)->Montage_Stop(0.30f, BossAttack.Get());
+		ChainEnds.Reset();
+		Move = Action >= 2 ? Action : 0;
+		NextDecision = GetWorld()->GetTimeSeconds() + 0.28;
+		return;
+	}
 	Move = 0;
 	NextDecision = GetWorld()->GetTimeSeconds() + 0.28;
 	if (GEngine && !IsRunningDedicatedServer())
@@ -481,10 +567,11 @@ void ABossDuel::FinishRound()
 
 FString ABossDuel::Outcome(int32 Result) const
 {
-	return FString::Printf(TEXT("%d %.3f %.3f %.3f %d %.3f %d"), PreviousDecision,
+	const FString Base = FString::Printf(TEXT("%d %.3f %.3f %.3f %d %.3f %d"), PreviousDecision,
 		OpponentHpAtDecision - Opponent->GetHealthForShowcase(), BossHpAtDecision - Boss->GetHealthForShowcase(),
 		FMath::Max(0.f, BossPostureAtDecision - Boss->Posture), Result,
 		GetWorld()->GetTimeSeconds() - DecisionStarted, ParryCount);
+	return bOpeningTiming ? Base + FString::Printf(TEXT(" %.3f"), OpeningRecoverySeconds) : Base;
 }
 
 void ABossDuel::CountBossParry(AActor* Attacker)

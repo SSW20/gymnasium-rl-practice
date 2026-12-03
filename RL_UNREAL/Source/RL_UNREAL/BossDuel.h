@@ -38,6 +38,8 @@ private:
 	double NextOpponentAttack = 0;
 	double GuardUntil = 0;
 	double DecisionStarted = 0;
+	float OpeningRecoveryStart = -1.f;
+	float OpeningRecoverySeconds = 0.f;
 	float BossHpAtDecision = 0;
 	float OpponentHpAtDecision = 0;
 	float BossPostureAtDecision = 0;
@@ -69,6 +71,14 @@ private:
 	// -NoFullCombo: opening actions 20..22 (the *_ALL full combos) are masked out.
 	bool bNoFullCombo = false;
 	bool bArmorBoth = false;
+	// -ChainDecisions: after every hit window except the last, a multi-hit boss montage pauses for a decision
+	// (continue / cut and stay / cut and retreat / cut and strafe). Reuses the opening table with Phase 2/3/8.
+	bool bChainDecisions = false;
+	bool bChainRequest = false;
+	int32 ChainNext = 0;
+	TArray<float> ChainEnds;
+	void RequestChainDecision(float Distance, int32 StepsDone, bool bLanded);
+	bool bOpeningTiming = false;
 	int32 OpponentDodges = 0;
 	float OpponentParryPressAt = -1.f;
 	int32 OpponentDecidedOrdinal = -1;
