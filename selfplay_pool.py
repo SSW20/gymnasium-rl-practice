@@ -105,7 +105,7 @@ def train_step(version, opponent):
     run = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run, cur_def, "--opening", cur_open, "--rounds", OPENING_ROUNDS, "--eval-rounds", EVAL_ROUNDS,
                "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS, "--collapse-share", 1.01,
-               "--alpha-start", 0.15, "--alpha-final", 0.03, "--epsilon-start", 0.4, "--optimistic", 0.5, "--seed", seed, "--port", port]
+               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port]
     finish([run_pair(name, learner, unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS), port)])
     new_open = run / "opening_q.npy"
     # 2. defense table, against the same opponent, with the new opening table fixed
@@ -114,7 +114,7 @@ def train_step(version, opponent):
     run2 = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run2, cur_def, "--opening", new_open, "--train-defense", "--rounds", DEFENSE_ROUNDS,
                "--eval-rounds", EVAL_ROUNDS, "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS,
-               "--collapse-share", 1.01, "--alpha-start", 0.15, "--alpha-final", 0.03, "--epsilon-start", 0.4, "--optimistic", 0.5,
+               "--collapse-share", 1.01, "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15,
                "--seed", seed + 50, "--port", port]
     finish([run_pair(name, learner, unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS), port)])
     new_def = run2 / "defense_q.npy"
