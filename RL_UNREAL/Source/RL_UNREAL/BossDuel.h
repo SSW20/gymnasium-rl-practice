@@ -86,6 +86,10 @@ private:
 	bool bRuleBoss = false;
 	FRandomStream RuleRandom;
 	TArray<float> RuleReach;
+	float RuleGuard = 0.30f;
+	float RuleDodge = 0.25f;
+	TMap<int32, double> RuleLastUsed;
+	int32 RuleLastAttack = -1;
 	void RuleDecide(bool bDefense, bool bChain, float Distance, bool bLanded);
 	float FlankPending = 0.f;
 	double FlankUntil = 0.0;

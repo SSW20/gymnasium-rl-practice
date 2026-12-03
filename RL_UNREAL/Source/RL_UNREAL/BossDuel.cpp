@@ -109,6 +109,8 @@ void ABossDuel::BeginPlay()
 	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
+	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
+	FParse::Value(FCommandLine::Get(), TEXT("RuleDodge="), RuleDodge);
 	if (bRuleBoss)
 	{
 		// Reach of each opening attack: root-motion travel until its first hit window ends, plus melee radius.
@@ -196,6 +198,8 @@ void ABossDuel::ResetRound()
 	}
 	OpponentRandom.Initialize(Seed + 17);
 	RuleRandom.Initialize(Seed + 31);
+	RuleLastUsed.Reset();
+	RuleLastAttack = -1;
 	FRandomStream ScenarioRandom(Seed);
 	float StartDistance = bDefenseStudy ? ScenarioRandom.FRandRange(100.f, 640.f) : ScenarioRandom.FRandRange(145.f, 515.f);
 	// -OpponentFirst: start inside the opponent's attack range so it strikes at once; the boss answers after a delay.
@@ -555,15 +559,31 @@ void ABossDuel::RuleDecide(bool bDefense, bool bChain, float Distance, bool bLan
 	else if (bDefense)
 	{
 		// The rule boss has no defense of its own, so give it fixed odds: guard/parry 30%, dodge 25%, else take it.
+		// Odds come from -RuleGuard / -RuleDodge (defaults 0.30 / 0.25). With low posture the boss guards 15% more.
 		const float Roll = RuleRandom.FRand();
-		Action = Roll < 0.30f ? 1 : Roll < 0.55f ? 2 + RuleRandom.RandRange(0, 2) : 0;
+		const float GuardOdds = RuleGuard + (Boss->Posture <= 2.f ? 0.15f : 0.f);
+		Action = Roll < GuardOdds ? 1 : Roll < GuardOdds + RuleDodge ? 2 + RuleRandom.RandRange(0, 2) : 0;
 	}
 	else
 	{
-		TArray<int32> Usable;
+		// An attack is usable when the opponent is inside its reach. Attacks used in the last 2.5 s are put on
+		// cooldown (and never repeated back to back) unless nothing else is usable.
+		const double Now = GetWorld()->GetTimeSeconds();
+		TArray<int32> Usable, Fresh;
 		for (int32 i = 5; i < 23; ++i)
-			if (RuleReach[i] > 0.f && Distance <= RuleReach[i]) Usable.Add(i);
-		Action = Usable.Num() ? Usable[RuleRandom.RandRange(0, Usable.Num() - 1)] : 1; // otherwise approach
+		{
+			if (RuleReach[i] <= 0.f || Distance > RuleReach[i]) continue;
+			Usable.Add(i);
+			const double* Last = RuleLastUsed.Find(i);
+			if (i != RuleLastAttack && (!Last || Now - *Last >= 2.5)) Fresh.Add(i);
+		}
+		const TArray<int32>& Pool = Fresh.Num() ? Fresh : Usable;
+		Action = Pool.Num() ? Pool[RuleRandom.RandRange(0, Pool.Num() - 1)] : 1; // otherwise approach
+		if (Action >= 5)
+		{
+			RuleLastUsed.Add(Action, Now);
+			RuleLastAttack = Action;
+		}
 	}
 	BossHpAtDecision = Boss->GetHealthForShowcase();
 	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
