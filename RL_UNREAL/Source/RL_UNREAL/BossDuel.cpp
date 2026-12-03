@@ -887,7 +887,7 @@ int32 ABossDuel::OpponentHabit() const
 	// 1 = mostly guards or parries, 2 = mostly dodges, 0 = unclear.
 	if (!bOpponentHabit) return 0;
 	const int32 Guards = OppReaction[1], Dodges = OppReaction[2];
-	return Guards >= 2 && Guards > Dodges ? 1 : Dodges >= 2 && Dodges > Guards ? 2 : 0;
+	return Guards >= 1 && Guards > Dodges ? 1 : Dodges >= 1 && Dodges > Guards ? 2 : 0;
 }
 
 void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLanded)
