@@ -278,7 +278,7 @@ def run_duels(options):
         if w.phase == "train" and is_learning_turn:
             bonus = 0.0
             if options.diversity_bonus and is_opening and action >= 5:
-                recent *= options.diversity_decay
+                recent[:] *= options.diversity_decay
                 recent[action] += 1.0
                 share = (recent[action] + 1.0) / (recent[attack_ids].sum() + len(attack_ids))
                 bonus = options.diversity_bonus * -math.log(share)
