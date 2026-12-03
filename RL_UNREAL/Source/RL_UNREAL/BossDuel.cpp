@@ -420,6 +420,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		NextOppDecision = Now + 0.28;
 		OppMove = 0;
 		OpponentCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // what the boss sees of our reaction
+		UE_LOG(LogTemp, Display, TEXT("OppAction round=%d kind=1 action=%d"), Round + 1, Action);
 		if (Action == 1) Opponent->PressDefense();
 		else if (Action >= 2)
 		{
@@ -442,6 +443,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 	BossHpAtOppDecision = Boss->GetHealthForShowcase();
 	NextOppDecision = Now + 0.28;
 	OppMove = 0;
+	UE_LOG(LogTemp, Display, TEXT("OppAction round=%d kind=0 action=%d"), Round + 1, Action);
 	if (Action < 5) OppMove = Action;
 	else if (OpeningAttacks[Action]) PlayAttack(*Opponent, OpeningAttacks[Action]);
 }
