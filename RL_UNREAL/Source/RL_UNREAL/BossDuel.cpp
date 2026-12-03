@@ -112,7 +112,8 @@ void ABossDuel::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
 	FParse::Value(FCommandLine::Get(), TEXT("RuleDodge="), RuleDodge);
 	FParse::Value(FCommandLine::Get(), TEXT("RuleStyle="), RuleStyle);
-	if (bRuleBoss)
+	bRuleOpponent = FParse::Param(FCommandLine::Get(), TEXT("RuleOpponent"));
+	if (bRuleBoss || bRuleOpponent)
 	{
 		// Reach of each opening attack: root-motion travel until its first hit window ends, plus melee radius.
 		RuleReach.Init(0.f, 23);
@@ -202,6 +203,7 @@ void ABossDuel::ResetRound()
 	RuleLastUsed.Reset();
 	RuleLastAttack = -1;
 	RuleLastAttackTime = -100.0;
+	for (double& Used : OpponentUsedAt) Used = -100.0;
 	FRandomStream ScenarioRandom(Seed);
 	float StartDistance = bDefenseStudy ? ScenarioRandom.FRandRange(100.f, 640.f) : ScenarioRandom.FRandRange(145.f, 515.f);
 	// -OpponentFirst: start inside the opponent's attack range so it strikes at once; the boss answers after a delay.
@@ -439,6 +441,27 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		static const TCHAR* RuleMoves[] = {TEXT("Attack04"), TEXT("Attack05"), TEXT("Attack06")};
 		if (bDefenseStudy)
 		{
+			if (bRuleOpponent)
+			{
+				// Rule-boss-like opponent: same reach logic as the combo rusher (full combos preferred, cooldown
+				// 2.5 s), played to the end. Its guard/parry/dodge reactions stay the scripted archetype mix.
+				TArray<int32> Usable, Combos;
+				for (int32 i = 5; i < 23; ++i)
+				{
+					if (RuleReach[i] <= 0.f || Distance > RuleReach[i] || Now - OpponentUsedAt[i] < 2.5) continue;
+					Usable.Add(i);
+					if (i >= 20) Combos.Add(i);
+				}
+				const TArray<int32>& Pool = Combos.Num() ? Combos : Usable;
+				if (Pool.Num())
+				{
+					const int32 Pick = Pool[OpponentRandom.RandRange(0, Pool.Num() - 1)];
+					OpponentUsedAt[Pick] = Now;
+					PlayAttack(*Opponent, OpeningAttacks[Pick], StudyRate);
+				}
+				NextOpponentAttack = Now + StudyAttackDelay + 0.35;
+				return;
+			}
 			static const TCHAR* StudyMoves[][3] = {
 				{TEXT("Attack07"), TEXT("Attack01_1_ALL"), TEXT("Attack03_1_ALL")},
 				{TEXT("Attack01_4_ALL"), TEXT("Attack02_6_ALL"), TEXT("Attack02_1_ALL")},

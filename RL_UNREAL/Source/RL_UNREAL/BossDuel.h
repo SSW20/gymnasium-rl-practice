@@ -84,6 +84,9 @@ private:
 	// Attack choice: an attack is usable when the opponent is inside its reach (root-motion travel to the end of
 	// its first hit window plus melee radius); otherwise approach. Defense is probabilistic.
 	bool bRuleBoss = false;
+	// -RuleOpponent: the opponent chooses attacks like the combo-rusher rule boss (see StepOpponent).
+	bool bRuleOpponent = false;
+	double OpponentUsedAt[23] = {};
 	FRandomStream RuleRandom;
 	TArray<float> RuleReach;
 	float RuleGuard = 0.30f;
