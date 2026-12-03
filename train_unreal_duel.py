@@ -40,7 +40,7 @@ def run_duels(options):
     action_results = {mode: np.zeros((5, 4)) for mode in ("baseline", "train", "mid", "evaluation", "play")}
     accumulated = 0.0
     discount = 1.0
-    alpha, gamma = 0.15, 0.97
+    alpha, gamma = options.alpha_start, 0.97
     phase = "play" if options.play else "baseline"
     learned_table = q_defense if options.train_defense else q_open
     output_name = "defense_q.npy" if options.train_defense else "opening_q.npy"
@@ -188,6 +188,15 @@ def run_duels(options):
                         print(f"MID @{len(during):5} train rounds  win={block['win_rate']:.1%}  "
                               f"taken={block['damage_taken']:.2f}  top_action={top} share={top_share:.0%}  "
                               f"states={seen_states}", flush=True)
+                        if options.target_win and block["win_rate"] >= options.target_win:
+                            reason = (f"mid-evaluation win rate {block['win_rate']:.1%} reached the "
+                                      f"target {options.target_win:.0%} after {len(during)} training rounds")
+                            np.save(directory / output_name, learned_table)
+                            np.save(directory / visit_name, visits)
+                            write_summary({"reached_target": reason})
+                            print(f"TARGET: {reason}", flush=True)
+                            conn.sendall(f"{decision} -1\n".encode("ascii"))
+                            return
                         if decisions >= 30 and top_share >= collapse_share:
                             reason = (f"action {top} chosen in {top_share:.0%} of greedy decisions "
                                       f"(limit {collapse_share:.0%}) after {len(during)} training rounds")
@@ -206,7 +215,8 @@ def run_duels(options):
                         np.save(directory / output_name, learned_table)
 
                 table = q_open if is_opening else q_defense
-                epsilon = max(0.1, 0.65 * (1 - len(during) / options.rounds)) if phase == "train" and is_learning_turn else 0.0
+                epsilon = (max(min(0.1, options.epsilon_start), options.epsilon_start * (1 - len(during) / options.rounds))
+                           if phase == "train" and is_learning_turn else 0.0)
                 action = choose_opening_action(table[row], mask, rng, epsilon)
                 if action is None:
                     raise RuntimeError("No allowed action")
@@ -236,6 +246,11 @@ if __name__ == "__main__":
                         help="Discount future opening value by actual Unreal seconds")
     parser.add_argument("--opening-recovery-cost", type=float, default=0.0,
                         help="Penalty per second after the final hit window (requires Unreal -OpeningTiming)")
+    parser.add_argument("--alpha-start", type=float, default=0.15, help="Initial learning rate")
+    parser.add_argument("--epsilon-start", type=float, default=0.65,
+                        help="Initial exploration rate (decays linearly to 0.1 or this value if lower)")
+    parser.add_argument("--target-win", type=float, default=0.0,
+                        help="Stop and save when a mid evaluation reaches this win rate (0 = never)")
     parser.add_argument("--alpha-final", type=float, default=0.0,
                         help="Linearly decay the learning rate from 0.15 to this value over the training rounds")
     parser.add_argument("--port", type=int, default=8765)
