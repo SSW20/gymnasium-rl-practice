@@ -86,6 +86,21 @@ private:
 	bool bRuleBoss = false;
 	// -RuleOpponent: the opponent chooses attacks like the combo-rusher rule boss (see StepOpponent).
 	bool bRuleOpponent = false;
+	// -OppOpeningTable=<bin> -OppDefenseTable=<bin>: the opponent plays a trained Q table (greedy) from its own
+	// point of view: same state rows, masks and chain/defense logic as the boss. Tables come from export_tables.py.
+	bool bTableOpponent = false;
+	TArray<float> OppOpening;
+	TArray<float> OppDefense;
+	double NextOppDecision = 0;
+	int32 OppMove = 0;
+	int32 BossCue = 0;
+	int32 OppChainNext = 0;
+	TArray<float> OppChainEnds;
+	float BossHpAtOppDecision = 0.f;
+	double OppThreatSeenAt = 0;
+	int32 OppThreatOrdinal = -1;
+	TWeakObjectPtr<UAnimMontage> OppThreatMontage;
+	void StepTableOpponent(float DeltaSeconds, float Distance, double Now);
 	double OpponentUsedAt[23] = {};
 	FRandomStream RuleRandom;
 	TArray<float> RuleReach;

@@ -9,6 +9,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 
 namespace
@@ -113,6 +114,27 @@ void ABossDuel::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("RuleDodge="), RuleDodge);
 	FParse::Value(FCommandLine::Get(), TEXT("RuleStyle="), RuleStyle);
 	bRuleOpponent = FParse::Param(FCommandLine::Get(), TEXT("RuleOpponent"));
+	{
+		FString OpeningPath, DefensePath;
+		TArray<uint8> OpeningBytes, DefenseBytes;
+		if (FParse::Value(FCommandLine::Get(), TEXT("OppOpeningTable="), OpeningPath)
+			&& FParse::Value(FCommandLine::Get(), TEXT("OppDefenseTable="), DefensePath)
+			&& FFileHelper::LoadFileToArray(OpeningBytes, *OpeningPath)
+			&& FFileHelper::LoadFileToArray(DefenseBytes, *DefensePath)
+			&& OpeningBytes.Num() == 4 * 4 * 10 * 2 * 23 * 4 && DefenseBytes.Num() == 4 * 3 * 3 * 2 * 5 * 4)
+		{
+			OppOpening.SetNumUninitialized(OpeningBytes.Num() / 4);
+			FMemory::Memcpy(OppOpening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
+			OppDefense.SetNumUninitialized(DefenseBytes.Num() / 4);
+			FMemory::Memcpy(OppDefense.GetData(), DefenseBytes.GetData(), DefenseBytes.Num());
+			bTableOpponent = true;
+			UE_LOG(LogTemp, Display, TEXT("TableOpponent loaded: %s | %s"), *OpeningPath, *DefensePath);
+		}
+		else if (FParse::Param(FCommandLine::Get(), TEXT("OppOpeningTable")) || FParse::Value(FCommandLine::Get(), TEXT("OppOpeningTable="), OpeningPath))
+		{
+			UE_LOG(LogTemp, Error, TEXT("TableOpponent tables could not be loaded"));
+		}
+	}
 	if (bRuleBoss || bRuleOpponent)
 	{
 		// Reach of each opening attack: root-motion travel until its first hit window ends, plus melee radius.
@@ -226,7 +248,7 @@ void ABossDuel::ResetRound()
 	Boss->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountBossParry);
 	Opponent->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountOpponentParry);
 	// -ArmorBoth: both fighters keep attacking when hit (hit reaction only when groggy), like the boss.
-	Opponent->bInterruptOnHitInDuel = !bArmorBoth;
+	Opponent->bInterruptOnHitInDuel = !(bArmorBoth || bTableOpponent);
 	for (ACombatCharacter* Character : {Boss.Get(), Opponent.Get()})
 	{
 		Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
@@ -235,6 +257,14 @@ void ABossDuel::ResetRound()
 	}
 	if (auto* PC = GetWorld()->GetFirstPlayerController()) PC->SetViewTarget(this);
 	RoundStart = GetWorld()->GetTimeSeconds();
+	NextOppDecision = RoundStart;
+	OppMove = 0;
+	BossCue = 0;
+	OppChainEnds.Reset();
+	OppChainNext = 0;
+	OppThreatMontage.Reset();
+	OppThreatOrdinal = -1;
+	BossHpAtOppDecision = Boss->GetHealthForShowcase();
 	NextDecision = bOpponentFirst ? RoundStart + 0.10 : RoundStart;
 	NextOpponentAttack = bOpponentFirst ? RoundStart
 		: RoundStart + (bDefenseStudy || bSplitScenarios ? StudyAttackDelay : 0.35);
@@ -266,6 +296,15 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			Anim->Montage_SetNextSection(Montage->GetSectionName(Section), NAME_None, Montage);
 	}
 	(Character.GetUniqueID() == Boss->GetUniqueID() ? BossAttack : OpponentAttack) = Montage;
+	if (bChainDecisions && bTableOpponent && &Character == Opponent.Get())
+	{
+		OppChainEnds.Reset();
+		OppChainNext = 0;
+		for (const FAnimNotifyEvent& Event : Montage->Notifies)
+			if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass))
+				OppChainEnds.Add(Event.GetTriggerTime() + Event.GetDuration());
+		OppChainEnds.Sort();
+	}
 	if (bChainDecisions && &Character == Boss.Get())
 	{
 		// Ends of every hit window, in time order; the last one is not a decision point (nothing left to chain).
@@ -286,8 +325,126 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 	}
 }
 
+void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now)
+{
+	// The opponent plays like the boss does: decisions every 0.28 s, defense when a hit is coming, chain
+	// decisions after each hit window. Greedy over the loaded tables, from the opponent's point of view.
+	auto* OppAnim = Animation(*Opponent);
+	auto* BossAnim = Animation(*Boss);
+	const FVector Toward = (Boss->GetActorLocation() - Opponent->GetActorLocation()).GetSafeNormal2D();
+	if (!Toward.IsNearlyZero()) Opponent->SetActorRotation(Toward.Rotation());
+	if (GuardUntil >= 0 && Now >= GuardUntil)
+	{
+		Opponent->ReleaseDefense();
+		GuardUntil = -1;
+	}
+	if (Opponent->bGroggy) return;
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	const int32 Low = int32(Opponent->Posture <= 2.f);
+	const auto OpeningBest = [this](int32 B, int32 S, int32 P, int32 L, const TArray<bool>& Mask)
+	{
+		const int32 Base = ((((B * 4 + S) * 10 + P) * 2 + L) * 23);
+		int32 Best = INDEX_NONE;
+		for (int32 A = 0; A < 23; ++A)
+			if (Mask[A] && (Best == INDEX_NONE || OppOpening[Base + A] > OppOpening[Base + Best])) Best = A;
+		return Best;
+	};
+	const UAnimMontage* Active = OppAnim->GetCurrentActiveMontage();
+
+	// Chain decision after a finished hit window of its own multi-hit attack.
+	if (Active && Active == OpponentAttack.Get() && OppChainEnds.Num() > 1 && OppChainNext < OppChainEnds.Num() - 1
+		&& OppAnim->Montage_GetPosition(Active) >= OppChainEnds[OppChainNext])
+	{
+		const int32 Steps = ++OppChainNext;
+		const bool bLanded = Boss->GetHealthForShowcase() < BossHpAtOppDecision;
+		TArray<bool> Mask;
+		Mask.Init(false, 23);
+		for (int32 i = 0; i < 5; ++i) Mask[i] = true;
+		const int32 Action = OpeningBest(Band, FMath::Clamp(Steps - 1, 0, 3), bLanded ? 3 : 2, Low, Mask);
+		BossHpAtOppDecision = Boss->GetHealthForShowcase();
+		if (Action != 0)
+		{
+			OppAnim->Montage_Stop(0.30f, OpponentAttack.Get());
+			OppChainEnds.Reset();
+			OppMove = Action >= 2 ? Action : 0;
+			NextOppDecision = Now + 0.28;
+		}
+		return;
+	}
+	if (Active) return; // attacking, dodging or reacting
+
+	if (Now < NextOppDecision)
+	{
+		if (OppMove != 0)
+		{
+			const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward);
+			const FVector Direction = OppMove == 1 ? Toward : OppMove == 2 ? -Toward : OppMove == 3 ? -Side : Side;
+			MoveFighter(*Opponent, Direction, 260.f * DeltaSeconds);
+		}
+		return;
+	}
+	Opponent->ReleaseDefense();
+
+	// Is a boss hit about to land on us?
+	const UAnimMontage* BossActive = BossAnim->GetCurrentActiveMontage();
+	const bool bBossAttack = BossActive && BossActive == BossAttack.Get();
+	const float BossPosition = bBossAttack ? BossAnim->Montage_GetPosition(BossActive) : 0.f;
+	int32 Ordinal = 0;
+	const float Hit = bBossAttack ? UpcomingHit(BossActive, BossPosition, &Ordinal) : 0.f;
+	const bool bThreat = bBossAttack && Hit > 0.f && Distance < 225.f && BossPosition < Hit + 0.04f
+		&& Hit - BossPosition <= 0.45f && SectorOf(*Boss, *Opponent) == 0;
+	if (bThreat)
+	{
+		if (OppThreatMontage.Get() != BossActive || OppThreatOrdinal != Ordinal)
+		{
+			OppThreatMontage = const_cast<UAnimMontage*>(BossActive);
+			OppThreatOrdinal = Ordinal;
+			OppThreatSeenAt = Now;
+		}
+		if (bDefenseV2 && Now - OppThreatSeenAt < DefenseReaction) return;
+		const float Remaining = Hit - BossPosition;
+		const int32 Step = FMath::Clamp(Ordinal, 0, 2);
+		const int32 Bucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
+		const int32 Base = ((((Band * 3 + Step) * 3 + Bucket) * 2 + Low) * 5);
+		int32 Action = 0;
+		for (int32 A = 1; A < 5; ++A)
+			if (OppDefense[Base + A] > OppDefense[Base + Action]) Action = A;
+		NextOppDecision = Now + 0.28;
+		OppMove = 0;
+		OpponentCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // what the boss sees of our reaction
+		if (Action == 1) Opponent->PressDefense();
+		else if (Action >= 2)
+		{
+			static const TCHAR* Directions[] = {TEXT("B"), TEXT("L"), TEXT("R")};
+			const FString Path = FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Dodge/GhostSamurai_APose_Dodge_%s_Root"), Directions[Action - 2]);
+			Opponent->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path));
+		}
+		return;
+	}
+	OppThreatMontage.Reset();
+	OppThreatOrdinal = -1;
+
+	// Opening decision: row {band, cue of the boss's last reaction, phase, low}.
+	const int32 Phase = bBossAttack ? (BossPosition < Hit ? 5 : BossPosition < Hit + 0.10f ? 6 : 7)
+		: Boss->bGroggy ? 9 : GuardUntil >= 0 ? 4 : Distance > 150.f ? 1 : 0;
+	TArray<bool> Mask;
+	Mask.Init(true, 23);
+	for (int32 i = 5; i < 23; ++i) Mask[i] = OpeningAttacks[i] != nullptr;
+	const int32 Action = OpeningBest(Band, FMath::Clamp(BossCue, 0, 3), Phase, Low, Mask);
+	BossHpAtOppDecision = Boss->GetHealthForShowcase();
+	NextOppDecision = Now + 0.28;
+	OppMove = 0;
+	if (Action < 5) OppMove = Action;
+	else if (OpeningAttacks[Action]) PlayAttack(*Opponent, OpeningAttacks[Action]);
+}
+
 void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 {
+	if (bTableOpponent)
+	{
+		StepTableOpponent(DeltaSeconds, Distance, Now);
+		return;
+	}
 	// Counter-attackers punish the moment the boss finishes (or whiffs) an attack in range.
 	const auto* BossMontage = Animation(*Boss)->GetCurrentActiveMontage();
 	const bool bBossAttackingNow = BossMontage && BossMontage == BossAttack.Get();
@@ -723,6 +880,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	}
 	if (bDefenseRequest)
 	{
+		BossCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // how the boss answered the opponent's attack
 		if (Action == 1) Boss->PressDefense();
 		else if (Action >= 2)
 		{
@@ -769,6 +927,7 @@ void ABossDuel::CountBossParry(AActor* Attacker)
 		// The boss parried the opponent: cut the opponent's combo and stagger it.
 		Animation(*Opponent)->Montage_Stop(0.10f, OpponentAttack.Get());
 		NextOpponentAttack = FMath::Max(NextOpponentAttack, GetWorld()->GetTimeSeconds() + 0.8);
+		NextOppDecision = FMath::Max(NextOppDecision, GetWorld()->GetTimeSeconds() + 0.7);
 	}
 }
 
