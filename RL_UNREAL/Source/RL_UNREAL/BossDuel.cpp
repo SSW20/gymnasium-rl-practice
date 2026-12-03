@@ -629,6 +629,10 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 {
 	PreviousDecision = DecisionId;
 	bWaiting = false;
+	// One line per boss decision so that behavior can be tallied per opponent archetype afterwards.
+	// kind: 0 opening, 1 defense, 2 chain.
+	UE_LOG(LogTemp, Display, TEXT("BossAction round=%d archetype=%d kind=%d action=%d"),
+		Round + 1, OpponentArchetype, bChainRequest ? 2 : bDefenseRequest ? 1 : 0, Action);
 	if (bChainRequest)
 	{
 		bChainRequest = false;

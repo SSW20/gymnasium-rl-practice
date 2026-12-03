@@ -120,7 +120,11 @@ def run_duels(options):
                                  if options.train_defense or options.opening_time_discount else gamma)
                     if terminal or is_learning_turn:
                         future = 0.0 if terminal else float(learned_table[row][mask].max())
-                        learned_table[learning_key] += alpha * (accumulated + discount * future - learned_table[learning_key])
+                        step = alpha
+                        if options.alpha_final:
+                            # 학습률을 학습 진행에 따라 alpha -> alpha_final 로 줄여 후반의 흔들림을 막는다.
+                            step = alpha + (options.alpha_final - alpha) * min(1.0, len(during) / options.rounds)
+                        learned_table[learning_key] += step * (accumulated + discount * future - learned_table[learning_key])
                         learning_key = None
 
                 if terminal:
@@ -232,6 +236,8 @@ if __name__ == "__main__":
                         help="Discount future opening value by actual Unreal seconds")
     parser.add_argument("--opening-recovery-cost", type=float, default=0.0,
                         help="Penalty per second after the final hit window (requires Unreal -OpeningTiming)")
+    parser.add_argument("--alpha-final", type=float, default=0.0,
+                        help="Linearly decay the learning rate from 0.15 to this value over the training rounds")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--seed", type=int, default=0, help="Offset for exploration and tie-breaking randomness")
     parser.add_argument("--styles", action="store_true", help="Report results per opponent style (3-way split)")
