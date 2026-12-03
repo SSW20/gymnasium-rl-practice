@@ -118,6 +118,7 @@ void ABossDuel::BeginPlay()
 	bChainDecisions = FParse::Param(FCommandLine::Get(), TEXT("ChainDecisions"));
 	bOpponentFirst = FParse::Param(FCommandLine::Get(), TEXT("OpponentFirst"));
 	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
+	bOpponentHabit = FParse::Param(FCommandLine::Get(), TEXT("OpponentHabit"));
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
@@ -144,12 +145,13 @@ void ABossDuel::BeginPlay()
 		{
 			TArray<uint8> OpeningBytes, DefenseBytes;
 			if (!FFileHelper::LoadFileToArray(OpeningBytes, *Pair.Key) || !FFileHelper::LoadFileToArray(DefenseBytes, *Pair.Value)
-				|| OpeningBytes.Num() != 4 * 4 * 10 * 2 * 23 * 4 || DefenseBytes.Num() != 4 * 9 * 3 * 9 * 5 * 4)
+				|| (OpeningBytes.Num() != 4 * 4 * 10 * 2 * 23 * 4 && OpeningBytes.Num() != 4 * 4 * 10 * 6 * 23 * 4) || DefenseBytes.Num() != 4 * 9 * 3 * 9 * 5 * 4)
 			{
 				UE_LOG(LogTemp, Error, TEXT("TableOpponent tables could not be loaded: %s | %s"), *Pair.Key, *Pair.Value);
 				bAllLoaded = false;
 				break;
 			}
+			OppOpeningLows = OpeningBytes.Num() == 4 * 4 * 10 * 6 * 23 * 4 ? 6 : 2;
 			TArray<float>& Opening = OppOpeningPool.AddDefaulted_GetRef();
 			Opening.SetNumUninitialized(OpeningBytes.Num() / 4);
 			FMemory::Memcpy(Opening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
@@ -218,6 +220,7 @@ void ABossDuel::ResetRound()
 	OpponentParryHits = 0;
 	OpponentDodges = 0;
 	OpponentCue = 0;
+	FMemory::Memzero(OppReaction, sizeof(OppReaction));
 	LastDefense = 0;
 	OppLastDefense = 0;
 	FlankPending = 0.f;
@@ -404,7 +407,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 	const int32 Low = int32(Opponent->Posture <= 2.f);
 	const auto OpeningBest = [this](int32 B, int32 S, int32 P, int32 L, const TArray<bool>& Mask)
 	{
-		const int32 Base = ((((B * 4 + S) * 10 + P) * 2 + L) * 23);
+		const int32 Base = ((((B * 4 + S) * 10 + P) * OppOpeningLows + L) * 23);
 		// Greedy with random tie-breaking, like choose_opening_action in Python (unvisited rows are all zero).
 		float BestValue = -FLT_MAX;
 		for (int32 A = 0; A < 23; ++A)
@@ -490,6 +493,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		NextOppDecision = Now + 0.28;
 		OppMove = 0;
 		OpponentCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // what the boss sees of our reaction
+		++OppReaction[OpponentCue];
 		OppLastDefense = Action == 1 ? 1 : Action >= 2 ? 2 : 0;
 		UE_LOG(LogTemp, Display, TEXT("OppAction round=%d kind=1 action=%d"), Round + 1, Action);
 		if (Action == 1) Opponent->PressDefense();
@@ -584,6 +588,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			{
 				++OpponentParryAttempts;
 				OpponentCue = 1;
+				++OppReaction[1];
 				GuardUntil = Now + 0.45;
 			}
 			return;
@@ -608,6 +613,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 				{
 					Opponent->PressGuardOnly();
 					OpponentCue = 1;
+					++OppReaction[1];
 					GuardUntil = Now + 0.72;
 					return;
 				}
@@ -621,6 +627,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 					{
 						++OpponentDodges;
 						OpponentCue = 2;
+						++OppReaction[2];
 						NextOpponentAttack = bDodgeCounter ? Now : FMath::Min(NextOpponentAttack, Now + 0.55);
 						// A sideways dodge is followed by circling around the boss before the counter lands.
 						if (bDodgeCounter && Dir[0] != TEXT('B'))
@@ -634,6 +641,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 				else
 				{
 					OpponentCue = 3; // took the boss attack without any reaction
+					++OppReaction[3];
 				}
 			}
 		}
@@ -873,6 +881,15 @@ void ABossDuel::RuleDecide(bool bDefense, bool bChain, float Distance, bool bLan
 	ApplyAction(PreviousDecision + 1, Action);
 }
 
+int32 ABossDuel::OpponentHabit() const
+{
+	// -OpponentHabit: what the opponent has done against the boss's attacks so far this round.
+	// 1 = mostly guards or parries, 2 = mostly dodges, 0 = unclear.
+	if (!bOpponentHabit) return 0;
+	const int32 Guards = OppReaction[1], Dodges = OppReaction[2];
+	return Guards >= 2 && Guards > Dodges ? 1 : Dodges >= 2 && Dodges > Guards ? 2 : 0;
+}
+
 void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLanded)
 {
 	if (bRuleBoss) { RuleDecide(false, true, Distance, bLanded); return; }
@@ -891,7 +908,7 @@ void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLand
 	TArray<bool> Mask;
 	Mask.Init(false, 23);
 	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
-	const int32 Low = int32(Boss->Posture <= 2.f);
+	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit();
 	// Phase 3 = previous hit landed, 2 = it did not; Sector carries the number of hits already thrown.
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(StepsDone - 1, 0, 3), bLanded ? 3 : 2, Low}, Mask, Result)) Stop(0);
 }
@@ -921,7 +938,7 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	if (!bDefense)
 		for (int32 i = 5; i < Mask.Num(); ++i)
 			Mask[i] = OpeningAttacks[i] != nullptr && !(bNoFullCombo && i >= 20);
-	const int32 Low = int32(Boss->Posture <= 2.f);
+	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit();
 	const bool bSent = bDefense && bDefenseV2
 		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense}, Mask, Result)
 		: Link->RequestDuelAction({Band, Sector, Phase, Low}, Mask, Result);

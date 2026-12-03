@@ -25,6 +25,7 @@ LOG = TRAINING / "selfplay_pool_log.md"
 
 PREFIX = "pv"   # model name prefix of this chain
 SOURCE = None   # prefix whose models 0..BASE seed this chain (None: v0..v5 of the first chain)
+HABIT = False  # -OpponentHabit: opening state carries what the opponent did against recent attacks
 DIVERSITY = 0.0  # learner --diversity-bonus for opening training
 DUEL_HP = 0.0  # -DuelHP for every game (0: blueprint default 5)
 RAMP = False  # -ComboRamp: combo hits deal 0.6, 0.7, 0.8, 0.9, 1.0
@@ -38,7 +39,7 @@ EVAL_ROUNDS = 144
 WORKERS = 4  # parallel Unreal instances per training run (must divide the round counts)
 
 sys.path.insert(0, str(ROOT))
-from export_tables import main as export_tables, expand_defense  # noqa: E402
+from export_tables import main as export_tables, expand_defense, expand_opening  # noqa: E402
 
 _port = [9300]
 _ROUND = re.compile(r"Duel round=(\d+) result=(\d) boss=([\d.]+) opponent=([\d.]+)")
@@ -72,7 +73,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=
             f"-SplitEval={EVAL_ROUNDS // workers}", f"-SplitTrain={split_train // workers}",
             f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
-            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
+            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
             "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
@@ -153,7 +154,7 @@ def train_step(version, opponent):
 
 
 def install(version, opening, defense):
-    np.save(MODELS / f"{PREFIX}{version}_opening_q.npy", np.load(opening))
+    np.save(MODELS / f"{PREFIX}{version}_opening_q.npy", expand_opening(np.load(opening)))
     np.save(MODELS / f"{PREFIX}{version}_defense_q.npy", expand_defense(np.load(defense)))
     export_tables(str(MODELS / f"{PREFIX}{version}_opening_q.npy"), str(MODELS / f"{PREFIX}{version}_defense_q.npy"),
                   str(MODELS / f"{PREFIX}{version}"))
@@ -200,7 +201,7 @@ def prepare_base():
 
 def main(last):
     P = PREFIX
-    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE}, combo scale {COMBO_SCALE}, ramp {RAMP}, HP {DUEL_HP}, diversity {DIVERSITY})")
+    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE}, combo scale {COMBO_SCALE}, ramp {RAMP}, HP {DUEL_HP}, diversity {DIVERSITY}, habit {HABIT})")
     prepare_base()
     for version in range(BASE, last):
         pool = ",".join(f"{P}{i}" for i in range(version + 1))
@@ -245,4 +246,6 @@ if __name__ == "__main__":
         DUEL_HP = float(argv[7])
     if len(argv) > 8:
         DIVERSITY = float(argv[8])
+    if len(argv) > 9:
+        HABIT = argv[9] == "habit"
     main(last)

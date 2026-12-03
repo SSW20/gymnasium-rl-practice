@@ -100,6 +100,10 @@ private:
 	int32 OppMove = 0;
 	int32 BossCue = 0;
 	// Defense state: what this fighter did against the previous hit of the round (0 none/wait, 1 guard, 2 dodge).
+	int32 OppReaction[4] = {}; // opponent reactions to boss attacks this round: 1 guard/parry, 2 dodge, 3 none
+	bool bOpponentHabit = false;
+	int32 OppOpeningLows = 2;
+	int32 OpponentHabit() const;
 	int32 LastDefense = 0;
 	int32 OppLastDefense = 0;
 	int32 OppChainNext = 0;
