@@ -21,7 +21,7 @@ MODELS = TRAINING / "models"
 PROJECT = ROOT / "RL_UNREAL" / "Saved" / "HeadlessSmoke" / "ParryVerification" / "RL_UNREAL.uproject"
 ENGINE = Path(r"E:\Relocated\Engines\Epic\UE_5.7")
 UNREAL = ENGINE / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
-LOG = TRAINING / "selfplay_log.md"
+LOG = TRAINING / "selfplay_log_noFirst.md"
 
 OPENING_ROUNDS = 1500
 DEFENSE_ROUNDS = 1500
@@ -54,7 +54,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0):
     args = [str(UNREAL), str(PROJECT), "/Game/CombatSandbox/Lvl_BossDuel", "-game", f"-BossLockstepPort={port}",
             f"-SplitEval={EVAL_ROUNDS}", f"-SplitTrain={split_train}",
             f"-OppOpeningTable={MODELS / (opp + '_opening.bin')}", f"-OppDefenseTable={MODELS / (opp + '_defense.bin')}",
-            "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentFirst", "-OpponentCue",
+            "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
             "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + name + '.log')}"]

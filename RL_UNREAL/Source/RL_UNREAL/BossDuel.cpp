@@ -223,6 +223,7 @@ void ABossDuel::ResetRound()
 	OpponentRandom.Initialize(Seed + 17);
 	RuleRandom.Initialize(Seed + 31);
 	OppTieRandom.Initialize(Seed + 47);
+	FParse::Value(FCommandLine::Get(), TEXT("OppEpsilon="), OppEpsilon);
 	RuleLastUsed.Reset();
 	RuleLastAttack = -1;
 	RuleLastAttackTime = -100.0;
@@ -352,6 +353,14 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		TArray<int32, TInlineAllocator<23>> Ties;
 		for (int32 A = 0; A < 23; ++A)
 			if (Mask[A] && OppOpening[Base + A] == BestValue) Ties.Add(A);
+		if (OppEpsilon > 0.f && OppTieRandom.FRand() < OppEpsilon)
+		{
+			// Exploration like the learner's epsilon: a random legal action instead of the greedy one.
+			TArray<int32, TInlineAllocator<23>> Legal;
+			for (int32 A = 0; A < 23; ++A)
+				if (Mask[A]) Legal.Add(A);
+			if (Legal.Num()) return Legal[OppTieRandom.RandRange(0, Legal.Num() - 1)];
+		}
 		return Ties.Num() ? Ties[OppTieRandom.RandRange(0, Ties.Num() - 1)] : INDEX_NONE;
 	};
 	const UAnimMontage* Active = OppAnim->GetCurrentActiveMontage();
@@ -416,7 +425,8 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		TArray<int32, TInlineAllocator<5>> DefenseTies;
 		for (int32 A = 0; A < 5; ++A)
 			if (OppDefense[Base + A] == BestDefense) DefenseTies.Add(A);
-		const int32 Action = DefenseTies[OppTieRandom.RandRange(0, DefenseTies.Num() - 1)];
+		int32 Action = DefenseTies[OppTieRandom.RandRange(0, DefenseTies.Num() - 1)];
+		if (OppEpsilon > 0.f && OppTieRandom.FRand() < OppEpsilon) Action = OppTieRandom.RandRange(0, 4);
 		NextOppDecision = Now + 0.28;
 		OppMove = 0;
 		OpponentCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // what the boss sees of our reaction

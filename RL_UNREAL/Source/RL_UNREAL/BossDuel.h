@@ -90,6 +90,8 @@ private:
 	// point of view: same state rows, masks and chain/defense logic as the boss. Tables come from export_tables.py.
 	bool bTableOpponent = false;
 	FRandomStream OppTieRandom;
+	// -OppEpsilon=<p>: chance per table-opponent decision to pick a random legal action instead of the greedy one.
+	float OppEpsilon = 0.f;
 	TArray<float> OppOpening;
 	TArray<float> OppDefense;
 	double NextOppDecision = 0;
