@@ -80,6 +80,13 @@ private:
 	// -OpponentCue: opening state exposes the opponent's last reaction to a boss attack (see RequestDecision).
 	bool bOpponentCue = false;
 	bool bHardOpponents = false;
+	// -RuleBoss: the boss is driven by a hand-written rule policy (no Python link) on the withheld scenarios.
+	// Attack choice: an attack is usable when the opponent is inside its reach (root-motion travel to the end of
+	// its first hit window plus melee radius); otherwise approach. Defense is probabilistic.
+	bool bRuleBoss = false;
+	FRandomStream RuleRandom;
+	TArray<float> RuleReach;
+	void RuleDecide(bool bDefense, bool bChain, float Distance, bool bLanded);
 	float FlankPending = 0.f;
 	double FlankUntil = 0.0;
 	float FlankSign = 1.f;

@@ -108,6 +108,32 @@ void ABossDuel::BeginPlay()
 	bOpponentFirst = FParse::Param(FCommandLine::Get(), TEXT("OpponentFirst"));
 	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
+	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
+	if (bRuleBoss)
+	{
+		// Reach of each opening attack: root-motion travel until its first hit window ends, plus melee radius.
+		RuleReach.Init(0.f, 23);
+		for (int32 i = 5; i < 23; ++i)
+		{
+			auto* Montage = LoadObject<UAnimMontage>(nullptr, *FString::Printf(TEXT("/Game/CombatSandbox/AM_Boss_%s"), OpeningAttacks[i]));
+			if (!Montage) continue;
+			float End = Montage->GetPlayLength();
+			for (const FAnimNotifyEvent& Event : Montage->Notifies)
+				if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass))
+				{
+					End = FMath::Min(End, Event.GetTriggerTime() + Event.GetDuration());
+					break;
+				}
+			float First = TNumericLimits<float>::Max();
+			for (const FAnimNotifyEvent& Event : Montage->Notifies)
+				if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass))
+					First = FMath::Min(First, Event.GetTriggerTime() + Event.GetDuration());
+			if (First < TNumericLimits<float>::Max()) End = First;
+			const FVector Travel = Montage->ExtractRootMotionFromTrackRange(0.f, End).GetTranslation();
+			RuleReach[i] = FVector(Travel.X, Travel.Y, 0.f).Size() + 110.f;
+			UE_LOG(LogTemp, Display, TEXT("RuleBoss reach %d %s = %.1f"), i, OpeningAttacks[i], RuleReach[i]);
+		}
+	}
 	bDefenseV2 = FParse::Param(FCommandLine::Get(), TEXT("DefenseStateV2"));
 	FParse::Value(FCommandLine::Get(), TEXT("DefenseReaction="), DefenseReaction);
 	Link = NewObject<UBossLockstepComponent>(this);
@@ -165,6 +191,7 @@ void ABossDuel::ResetRound()
 		if (bOpponentArchetypes) OpponentArchetype = (Index / 3) % 4;
 	}
 	OpponentRandom.Initialize(Seed + 17);
+	RuleRandom.Initialize(Seed + 31);
 	FRandomStream ScenarioRandom(Seed);
 	float StartDistance = bDefenseStudy ? ScenarioRandom.FRandRange(100.f, 640.f) : ScenarioRandom.FRandRange(145.f, 515.f);
 	// -OpponentFirst: start inside the opponent's attack range so it strikes at once; the boss answers after a delay.
@@ -510,8 +537,38 @@ void ABossDuel::Tick(float DeltaSeconds)
 	RequestDecision(bThreat, Phase, Distance);
 }
 
+void ABossDuel::RuleDecide(bool bDefense, bool bChain, float Distance, bool bLanded)
+{
+	bWaiting = true;
+	bDefenseRequest = bDefense;
+	bChainRequest = bChain;
+	int32 Action = 0;
+	if (bChain)
+	{
+		// Keep chaining after a landed hit; after a miss, cut and back off 60% of the time.
+		Action = bLanded ? 0 : (RuleRandom.FRand() < 0.6f ? 2 : 0);
+	}
+	else if (bDefense)
+	{
+		// The rule boss has no defense of its own, so give it fixed odds: guard/parry 30%, dodge 25%, else take it.
+		const float Roll = RuleRandom.FRand();
+		Action = Roll < 0.30f ? 1 : Roll < 0.55f ? 2 + RuleRandom.RandRange(0, 2) : 0;
+	}
+	else
+	{
+		TArray<int32> Usable;
+		for (int32 i = 5; i < 23; ++i)
+			if (RuleReach[i] > 0.f && Distance <= RuleReach[i]) Usable.Add(i);
+		Action = Usable.Num() ? Usable[RuleRandom.RandRange(0, Usable.Num() - 1)] : 1; // otherwise approach
+	}
+	BossHpAtDecision = Boss->GetHealthForShowcase();
+	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
+	ApplyAction(PreviousDecision + 1, Action);
+}
+
 void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLanded)
 {
+	if (bRuleBoss) { RuleDecide(false, true, Distance, bLanded); return; }
 	bWaiting = true;
 	bDefenseRequest = false;
 	bChainRequest = true;
@@ -534,6 +591,7 @@ void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLand
 
 void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 {
+	if (bRuleBoss) { RuleDecide(bDefense, false, Distance, false); return; }
 	bWaiting = true;
 	bChainRequest = false;
 	bDefenseRequest = bDefense;
@@ -612,6 +670,12 @@ void ABossDuel::FinishRound()
 	TerminalTransition = Outcome(Result);
 	UE_LOG(LogTemp, Display, TEXT("Duel round=%d result=%d boss=%.2f opponent=%.2f decisions=%d archetype=%d oppParryTries=%d oppParryHits=%d oppDodges=%d"),
 		Round + 1, Result, BossHP, OpponentHP, PreviousDecision, OpponentArchetype, OpponentParryAttempts, OpponentParryHits, OpponentDodges);
+	if (bRuleBoss && Round + 1 >= StudyEvaluationRounds)
+	{
+		bRoundEnded = true;
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
 	ResetRound();
 }
 
