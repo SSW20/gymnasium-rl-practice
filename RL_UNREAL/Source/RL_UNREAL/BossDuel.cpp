@@ -340,6 +340,12 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			Anim->Montage_SetNextSection(Montage->GetSectionName(Section), NAME_None, Montage);
 	}
 	(Character.GetUniqueID() == Boss->GetUniqueID() ? BossAttack : OpponentAttack) = Montage;
+	// -SingleDamageScale=<x>: the single-hit SPAttack montages deal x times the damage and posture loss.
+	{
+		float SingleScale = 1.f;
+		FParse::Value(FCommandLine::Get(), TEXT("SingleDamageScale="), SingleScale);
+		Character.AttackDamageScale = Montage->GetName().Contains(TEXT("SPAttack")) ? SingleScale : 1.f;
+	}
 	if (bChainDecisions && bTableOpponent && &Character == Opponent.Get())
 	{
 		OppChainEnds.Reset();

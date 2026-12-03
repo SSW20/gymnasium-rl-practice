@@ -15,8 +15,11 @@ class UInputAction;
 struct FInputActionValue;
 class UCombatLifeBar;
 class UWidgetComponent;
+class UAnimNotifyState;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogCombatCharacter, Log, All);
+class UNiagaraSystem;
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FCombatParrySucceeded, AActor*, Attacker);
 
 /**
  *  An enhanced Third Person Character with melee combat capabilities:
@@ -122,6 +125,9 @@ protected:
 	/** Amount of damage a melee attack will deal */
 	UPROPERTY(EditAnywhere, Category="Melee Attack|Damage", meta = (ClampMin = 0, ClampMax = 100))
 	float MeleeDamage = 1.0f;
+
+	/** Duel experiments: multiplier on damage and posture loss of the attack being played (BossDuel -SingleDamageScale). */
+	float AttackDamageScale = 1.0f;
 
 	/** Amount of knockback impulse a melee attack will apply */
 	UPROPERTY(EditAnywhere, Category="Melee Attack|Damage", meta = (ClampMin = 0, ClampMax = 1000, Units = "cm/s"))
@@ -297,6 +303,109 @@ public:
 	/** Overrides the default TakeDamage functionality */
 	virtual float TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
+	/** Play a dodge on DefaultSlot and use its position for the invulnerability window. */
+	UFUNCTION(BlueprintCallable, Category="Combat|Dodge")
+	UAnimMontage* PlayDodge(UAnimSequenceBase* Sequence);
+
+	UFUNCTION(BlueprintPure, Category="Combat|Dodge")
+	bool IsDodgeInvulnerable() const;
+
+	/** Call once per defense press. Success is decided when a melee trace reaches this actor. */
+	UFUNCTION(BlueprintCallable, Category="Combat|Parry")
+	bool TryStartParry();
+
+	UFUNCTION(BlueprintCallable, Category="Combat|Defense")
+	bool PressDefense();
+	UFUNCTION(BlueprintCallable, Category="Combat|Defense")
+	void ReleaseDefense();
+
+	UPROPERTY(BlueprintReadOnly, Category="Combat|Posture")
+	float Posture = 10.f;
+	UPROPERTY(BlueprintReadOnly, Category="Combat|Posture")
+	bool bGroggy = false;
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="1"))
+	float MaxPosture = 10.f;
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="0"))
+	float GuardPostureLoss = 2.f;
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="0"))
+	float HitPostureLoss = 5.f;
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="0"))
+	float ParriedPostureLoss = 5.f;
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="0.01"))
+	float GroggySeconds = 2.f;
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Defense", meta=(ClampMin="0"))
+	float GuardStartupSeconds = 0.25f;
+
+	bool TryDefendContact(AActor* Attacker, const FHitResult& Hit);
+
+	UPROPERTY(BlueprintAssignable, Category="Combat|Parry")
+	FCombatParrySucceeded OnParrySucceeded;
+
+	// The showcase selects each successful reaction explicitly; gameplay samples both.
+	TOptional<bool> DeflectOverride;
+	void PressGuardOnly();
+	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr);
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> ParryReactionOverride;
+	float ParryReactionStart = 0.f;
+	bool PressAttackParry();
+	float GetHealthForShowcase() const { return CurrentHP; }
+	bool bInterruptOnHitInDuel = false;
+	// Set by the current move when its attacker and defender reactions have been paired.
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectedAttackerReaction;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectDefenderReaction;
+	float DeflectedAttackerStart = 0.f;
+
+	void BeginAttackTraceWindow(const UAnimNotifyState* Window, FName SourceBone);
+	void TickAttackTraceWindow(const UAnimNotifyState* Window, FName SourceBone);
+	void EndAttackTraceWindow(const UAnimNotifyState* Window);
+
+private:
+	bool TryGuardContact(AActor* Attacker);
+	bool TryParryMeleeContact(AActor* Attacker);
+	bool UsesLeftGuard() const;
+	void ReturnToGuardAfter(UAnimInstance& Anim, UAnimMontage* Montage);
+	UPROPERTY() TArray<TObjectPtr<UAnimSequenceBase>> GuardHits;
+	UPROPERTY() TArray<TObjectPtr<UAnimSequenceBase>> BasicParries;
+	TWeakObjectPtr<UAnimMontage> GuardHitMontage;
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Defense")
+	TObjectPtr<UNiagaraSystem> DefenseContactEffect;
+	void PlayHitReaction(AActor* Source);
+	UPROPERTY()
+	TArray<TObjectPtr<UAnimSequenceBase>> DirectionalHits;
+
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Hit Reaction")
+	TObjectPtr<UAnimSequenceBase> HitReaction;
+
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Parry", meta=(ClampMin="0.0"))
+	float ParryWindowSeconds = 0.10f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Parry")
+	TObjectPtr<UAnimSequenceBase> ParrySuccessSequence;
+
+	double ParryDeadline = -1.0;
+	double DefensePressedAt = -1.0;
+	TWeakObjectPtr<UAnimMontage> GuardPoseMontage;
+	TWeakObjectPtr<UAnimMontage> AttackParryAttempt;
+	FTimerHandle AttackParryTimeout;
+	FTimerHandle GroggyTimer;
+	void LosePosture(float Amount);
+	void RecoverPosture();
+	bool bParryArmed = false;
+
+	// Initial tuning values in montage seconds. The start is inclusive and the end is exclusive.
+	UPROPERTY(EditAnywhere, Category="Combat|Dodge", meta=(ClampMin="0.0"))
+	float DodgeInvulnerabilityStart = 0.15f;
+
+	UPROPERTY(EditAnywhere, Category="Combat|Dodge", meta=(ClampMin="0.0"))
+	float DodgeInvulnerabilityEnd = 0.40f;
+
+	TWeakObjectPtr<UAnimMontage> ActiveDodge;
+	TWeakObjectPtr<const UAnimNotifyState> ActiveAttackTraceWindow;
+	TSet<TWeakObjectPtr<AActor>> ResolvedInAttackWindow;
+
+public:
 	/** Overrides landing to reset damage ragdoll physics */
 	virtual void Landed(const FHitResult& Hit) override;
 
