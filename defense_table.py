@@ -1,6 +1,7 @@
 """방어 판단 한 번에 읽는 NumPy 표. 거리 단위는 두 캐릭터의 좌표와 같다."""
 import numpy as np
 
+from fighter_state import relative_position_bins
 from opening_table import DISTANCE_BANDS, SECTORS, movement_decision
 
 
@@ -13,25 +14,21 @@ def create_defense_table():
                      2, len(DEFENSE_ACTIONS)), dtype=np.float32)
 
 
+COMBO_STEPS = 3      # 이미 지나간 타격 수: 0, 1, 2 이상
+TIME_BUCKETS = 3     # 명중까지 남은 시간: 임박, 보통, 여유. 정확한 프레임은 숨긴다.
+
+
+def create_defense_table_v2():
+    """Unreal -DefenseStateV2 용 표: 거리 × 콤보 단계 × 명중까지 시간 × 체간 낮음 × 행동."""
+    return np.zeros((len(DISTANCE_BANDS), COMBO_STEPS, TIME_BUCKETS, 2, len(DEFENSE_ACTIONS)), dtype=np.float32)
+
+
 def defense_state(boss, player, limits, visible_phase, guard_cost):
     """실제로 보이는 자세와 기준 가드 비용을 받는다. 명중 예정 프레임은 받지 않는다."""
-    limits = np.asarray(limits, dtype=float)
-    if (limits.shape != (3,) or not np.isfinite(limits).all()
-            or not 0 < limits[0] < limits[1] < limits[2]):
-        raise ValueError("거리 경계 세 개를 양수로 오름차순 지정하세요.")
+    band, sector = relative_position_bins(boss, player, limits)
     if not np.isfinite(guard_cost) or guard_cost <= 0 or boss.posture <= 0:
         raise ValueError("체간과 기준 가드 비용은 양수여야 합니다.")
-    dx, dy = np.subtract(player.position, boss.position)
-    distance = np.hypot(dx, dy)
-    angle = (np.degrees(np.arctan2(dy, dx)) - boss.facing + 180) % 360 - 180
-    if distance == 0 or abs(angle) <= 45:
-        sector = 0
-    elif abs(angle) >= 135:
-        sector = 3
-    else:
-        sector = 1 if angle > 0 else 2
-    return (int(np.searchsorted(limits, distance)), sector,
-            VISIBLE_PHASES.index(visible_phase), int(boss.posture <= guard_cost))
+    return band, sector, VISIBLE_PHASES.index(visible_phase), int(boss.posture <= guard_cost)
 
 
 def defense_action_mask(boss, player, visible_threat, enabled=DEFENSE_ACTIONS):

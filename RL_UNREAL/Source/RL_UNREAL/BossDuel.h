@@ -1,0 +1,84 @@
+#pragma once
+
+#include "Camera/CameraActor.h"
+#include "BossDuel.generated.h"
+
+class ACombatCharacter;
+class UBossLockstepComponent;
+class UAnimMontage;
+
+UCLASS()
+class ABossDuel : public ACameraActor
+{
+	GENERATED_BODY()
+public:
+	ABossDuel();
+protected:
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+private:
+	void ResetRound();
+	void StepOpponent(float DeltaSeconds, float Distance, double Now);
+	void RequestDecision(bool bDefense, int32 Phase, float Distance);
+	void FinishRound();
+	void PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float Rate = 1.f);
+	FString Outcome(int32 Result) const;
+	UFUNCTION() void ApplyAction(int32 DecisionId, int32 Action);
+	UFUNCTION() void Stop(int32 DecisionId);
+	UFUNCTION() void CountBossParry(AActor* Attacker);
+
+	UPROPERTY() TObjectPtr<ACombatCharacter> Boss;
+	UPROPERTY() TObjectPtr<ACombatCharacter> Opponent;
+	UPROPERTY() TObjectPtr<UBossLockstepComponent> Link;
+	TWeakObjectPtr<UAnimMontage> OpponentAttack;
+	TWeakObjectPtr<UAnimMontage> BossAttack;
+	TWeakObjectPtr<UAnimMontage> LastGuarded;
+	double RoundStart = 0;
+	double NextDecision = 0;
+	double NextOpponentAttack = 0;
+	double GuardUntil = 0;
+	double DecisionStarted = 0;
+	float BossHpAtDecision = 0;
+	float OpponentHpAtDecision = 0;
+	float BossPostureAtDecision = 0;
+	bool bRoundEnded = false;
+	bool bWaiting = false;
+	bool bDefenseRequest = false;
+	int32 PreviousDecision = 0;
+	int32 Round = -1;
+	int32 Move = 0;
+	int32 RuleAttacks = 0;
+	int32 StudyStyle = 0;
+	int32 ParryCount = 0;
+	int32 StudyEvaluationRounds = 0;
+	int32 StudyTrainingRounds = 0;
+	bool bDefenseStudy = false;
+	bool bSplitScenarios = false;
+	// -OpponentArchetypes: 0 aggressor, 1 turtle, 2 dodger, 3 punisher; chosen per scenario so that no single
+	// boss move beats every opponent.
+	bool bOpponentArchetypes = false;
+	int32 OpponentArchetype = 0;
+	bool bBossWasAttacking = false;
+	// -OpponentParry: the opponent presses defense timed to the boss's next hit, so a real parry (which
+	// costs the boss posture and can break its combo) is possible. Counters are logged per round.
+	bool bOpponentParry = false;
+	float OpponentParryPressAt = -1.f;
+	int32 OpponentDecidedOrdinal = -1;
+	int32 OpponentParryAttempts = 0;
+	int32 OpponentParryHits = 0;
+	UFUNCTION() void CountOpponentParry(AActor* Attacker);
+	FRandomStream OpponentRandom;
+	int32 MidEvalEvery = 0;
+	int32 MidEvalRounds = 0;
+	float StudyChaseSpeed = 220.f;
+	float StudyAttackDelay = 0.f;
+	float StudyRate = 1.f;
+	FString TerminalTransition;
+	bool bDefenseV2 = false;
+	float DefenseReaction = 0.f;
+	double ThreatSeenAt = 0;
+	int32 ThreatHitOrdinal = -1;
+	int32 DefenseHitStep = 0;
+	int32 DefenseTimeBucket = 0;
+	TWeakObjectPtr<UAnimMontage> ThreatMontage;
+};
