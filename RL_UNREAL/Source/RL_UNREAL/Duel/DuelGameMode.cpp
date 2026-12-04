@@ -25,6 +25,26 @@ static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 75.f, TEX
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
 
+// duel.DumpAttacks: length, blends, rate and hit windows of every /Game/DuelPlay attack montage (Python cannot read notifies).
+static FAutoConsoleCommand CmdDuelDumpAttacks(TEXT("duel.DumpAttacks"), TEXT("Log timing of the DuelPlay attack montages."),
+	FConsoleCommandDelegate::CreateLambda([]
+	{
+		static const TCHAR* Names[] = {TEXT("Attack01_1_ALL"), TEXT("Attack02_1_ALL"), TEXT("Attack03_1_ALL"), TEXT("Attack04"), TEXT("Attack05"),
+			TEXT("Attack06"), TEXT("Attack07"), TEXT("SPAttack01"), TEXT("SPAttack02"), TEXT("SPAttack03"), TEXT("SPAttack04"), TEXT("SPAttack05"),
+			TEXT("SPAttack06"), TEXT("Dodge_Attack_B"), TEXT("Dodge_Attack_F"), TEXT("Attack01_4_ALL"), TEXT("Attack02_6_ALL"), TEXT("Attack03_5_ALL")};
+		for (const TCHAR* Name : Names)
+		{
+			const UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, *FString::Printf(TEXT("/Game/DuelPlay/AM_Boss_%s"), Name));
+			if (!Montage) continue;
+			FString Hits;
+			for (const FAnimNotifyEvent& Event : Montage->Notifies)
+				if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass))
+					Hits += FString::Printf(TEXT(" %.2f-%.2f"), Event.GetTriggerTime(), Event.GetTriggerTime() + Event.GetDuration());
+			UE_LOG(LogTemp, Display, TEXT("DuelAttack %s len=%.2f rate=%.2f in=%.2f out=%.2f trig=%.2f hits:%s"), Name, Montage->GetPlayLength(),
+				Montage->RateScale, Montage->BlendIn.GetBlendTime(), Montage->BlendOut.GetBlendTime(), Montage->BlendOutTriggerTime, *Hits);
+		}
+	}));
+
 namespace
 {
 // Fighters start 260 cm apart on the X axis of the arena, facing each other.
@@ -181,14 +201,21 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 	UAnimInstance* Instance = Attacker.GetMesh()->GetAnimInstance();
 	UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
 	int32 Window = -1;
+	float WindowEnd = 0.f;
+	float Position = 0.f;
 	if (Active && Active == Log.Attack.Get())
 	{
-		const float Position = Instance->Montage_GetPosition(Active);
+		Position = Instance->Montage_GetPosition(Active);
 		int32 Ordinal = 0;
 		for (const FAnimNotifyEvent& Event : Active->Notifies)
 		{
 			if (!Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass)) continue;
-			if (Position >= Event.GetTriggerTime() && Position <= Event.GetTriggerTime() + Event.GetDuration()) { Window = Ordinal; break; }
+			if (Position >= Event.GetTriggerTime() && Position <= Event.GetTriggerTime() + Event.GetDuration())
+			{
+				Window = Ordinal;
+				WindowEnd = Event.GetTriggerTime() + Event.GetDuration();
+				break;
+			}
 			++Ordinal;
 		}
 	}
@@ -199,9 +226,12 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 		// The window closed: what did it do to the target?
 		const bool bHit = Target.GetHealthForShowcase() < Track.TargetHp - 1e-3f;
 		const bool bGuard = !bHit && Target.Posture < Track.TargetPosture - 1e-3f;
-		const TCHAR* Outcome = bHit ? TEXT("hit") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : TEXT("whiff");
+		// "cut": the montage stopped (parried, staggered, combo cut) before the window ran to its end.
+		const bool bRanOut = Active == Track.Montage.Get() && Position >= Track.WindowEnd - 0.01f;
+		const bool bCut = !bHit && !bGuard && !Track.bTargetDodging && !bRanOut && Track.LastPosition < Track.WindowEnd - 0.01f;
+		const TCHAR* Outcome = bHit ? TEXT("hit") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : bCut ? TEXT("cut") : TEXT("whiff");
 		++Windows[Who];
-		(bHit ? Hits[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : Whiffs[Who])++;
+		(bHit ? Hits[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : bCut ? Cut[Who] : Whiffs[Who])++;
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric window who=%s attack=%s idx=%d outcome=%s mindist=%.0f"),
 			Who == 0 ? TEXT("boss") : TEXT("player"), *GetNameSafe(Track.Montage.Get()), Track.Window, Outcome, Track.MinDistance);
 		Track.Window = -1;
@@ -213,10 +243,12 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 		Track.TargetHp = Target.GetHealthForShowcase();
 		Track.TargetPosture = Target.Posture;
 		Track.MinDistance = Distance;
+		Track.WindowEnd = WindowEnd;
 		Track.bTargetDodging = false;
 	}
 	if (Track.Window >= 0)
 	{
+		if (bSame || Window >= 0) Track.LastPosition = Position;
 		Track.MinDistance = FMath::Min(Track.MinDistance, Distance);
 		if (UAnimInstance* TargetAnim = Target.GetMesh()->GetAnimInstance())
 		{
@@ -245,7 +277,7 @@ void ADuelGameMode::LogSummary()
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d whiff=%d turnpops=%d maxturnstep=%.1f"),
-			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep);
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f"),
+			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep);
 	}
 }

@@ -31,6 +31,8 @@ public:
 
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
+	/** Refreshes every frame (facing, attack tempo) even while the tree waits on a montage. */
+	virtual void Tick(float DeltaSeconds) override;
 
 	/** Table pair to play; defaults to DuelAI/tk23_*.bin in the project folder, -BossTable=<path prefix> overrides. */
 	bool LoadTables();
@@ -104,4 +106,9 @@ private:
 	TWeakObjectPtr<UAnimMontage> SampledMontage;
 	int32 SampledOrdinal = -1;
 	int32 DecisionCount = 0;
+	int32 TempoInstance = -1; // montage instance whose tempo is being shaped
+	double TempoStart = 0.0;
+	bool bTempoLogged = false;
+	int32 AssistInstance = -1, AssistOrdinal = -1; // hit window the reach assist is working on
+	float AssistUsed = 0.f;
 };

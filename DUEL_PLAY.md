@@ -7,15 +7,17 @@
 
 | 입력 | 동작 |
 |---|---|
-| W A S D | 이동 (카메라 기준) |
+| W A S D | 8방향 걷기 (락온 중에는 보스를 보며 옆걸음/뒷걸음) |
+| Shift (누르고 있기) | 달리기 |
+| Ctrl 또는 C (누르고 있기) | 앉아 걷기 / 앉기 |
 | 마우스 | 시점 (락온을 끄면) |
-| Tab / 마우스 휠 클릭 | 보스 락온 켜기/끄기 (기본 켜짐) |
+| Tab / 마우스 휠 클릭 | 보스 락온 켜기/끄기 (기본 켜짐, 화면 위 표시와 보스 머리 위 빨간 마름모) |
 | 왼쪽 클릭 | 약공격: Attack04→05→06→07 순환 (행동 8~11) |
 | E | 강공격: SPAttack01~06 순환 (행동 12~17) |
 | Q | 긴 콤보: Attack01_4 / 02_6 / 03_5 순환 (행동 20~22) |
 | 1 2 3 | 콤보 시작기 Attack01_1 / 02_1 / 03_1 (행동 5~7) |
 | R / F | 회피 반격 Dodge_Attack_B / F (행동 18, 19) |
-| 오른쪽 클릭 (누르고 있기) | 가드. 맞기 직전에 누르면 패리 (0.1초 창) |
+| 오른쪽 클릭 (누르고 있기) | 가드 (가드 중 WASD는 가드 걸음). 맞기 직전에 누르면 패리 (플레이어는 0.3초 창) |
 | Space | 회피 (A: 왼쪽, D: 오른쪽, 그 외: 뒤) |
 | Enter | 다시 시작 |
 
@@ -56,6 +58,27 @@ Selector "Boss (tk23 Q-table policy)"
 
 - `-BossTable=<경로 접두사>`: 다른 모델 사용. 예: `-BossTable=E:/EL/RL_UNREAL/Saved/Training/models/xk25` (`_opening.bin`, `_defense.bin`이 필요)
 - `-BossDelta=0.5`: 비슷한 Q값 사이에서 섞어 고르기 (공격이 더 고르게 나옵니다. 0.6 이상은 승률이 떨어졌습니다)
+
+## 콘솔 변수 (에디터 콘솔 `~`)
+
+| 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `duel.BossTempo` | 1 | 보스 공격 속도를 구간별로 (0이면 `-BossRate=`의 고정 배속, 기본 0.75) |
+| `duel.BossWindupRate` / `SwingRate` / `RecoverRate` | 0.70 / 0.95 / 0.85 | 예비동작 / 타격 직전~타격 / 마지막 타격 이후 재생 속도 |
+| `duel.BossSwingLead` | 0.12 | 타격 구간 몇 초 전부터 휘두름 속도로 바꿀지 |
+| `duel.BossMinReact` | 0.45 | 보스 공격 시작부터 첫 타격까지 최소 시간(초). 빠른 시작기의 예비동작을 늘려 맞춤 |
+| `duel.BossReachAssist` | 1 | 타격 직전 보스가 플레이어 쪽으로 붙고 방향을 트는 보정 (0이면 학습 때처럼 없음) |
+| `duel.BossReach` / `BossAssistSpeed` / `BossAssistMax` / `BossAssistLead` / `BossTrackTurn` | 160 / 240 / 80 / 0.35 / 180 | 보정 목표 거리(cm), 속도(cm/s), 타격 구간당 최대 이동(cm), 시작 시점(타격 몇 초 전), 회전 속도(°/s) |
+| `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
+| `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 480 / 35 / 60 / -34 | 3인칭 카메라 |
+| `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
+| `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
+| `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~4와 슬로모 배율 (`Tools/duel_scenario.py`) |
+| `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |
+| `duel.DumpAttacks` | (명령) | DuelPlay 공격 몽타주 길이·블렌드·타격 구간을 로그로 출력 |
+
+애니메이션 수정 기록은 `RL_UNREAL/DUEL_ANIM_LOG.md`에 있습니다. 보스와 플레이어 공격은 `/Game/DuelPlay`의 몽타주 사본을 씁니다
+(학습용 원본 `/Game/CombatSandbox`는 그대로).
 
 ## 알려진 한계
 

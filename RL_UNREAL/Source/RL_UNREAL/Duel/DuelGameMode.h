@@ -51,6 +51,8 @@ private:
 		float TargetHp = 0.f;
 		float TargetPosture = 0.f;
 		float MinDistance = 0.f;
+		float WindowEnd = 0.f;
+		float LastPosition = 0.f;
 		bool bTargetDodging = false;
 	};
 	struct FTurnTrack
@@ -62,7 +64,7 @@ private:
 	};
 	FWindowTrack BossWindow, PlayerWindow;
 	FTurnTrack BossTurn, PlayerTurn;
-	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {};
+	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {}, Cut[2] = {};
 	double NextSummary = 0.0;
 	void TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& Target, const DuelRules::FFighterLog& Log, FWindowTrack& Track, int32 Who);
 	void TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds);

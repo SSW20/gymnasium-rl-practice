@@ -22,6 +22,21 @@
 static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
 static TAutoConsoleVariable<float> CVarDuelBossTurnRate(TEXT("duel.BossTurnRate"), 480.f, TEXT("Degrees per second the boss turns toward the player when free (0 = snap)."));
+// Attack tempo by phase instead of one slow-motion rate: a slow, readable wind-up, a crisp swing, a moderate recovery.
+static TAutoConsoleVariable<int32> CVarDuelBossTempo(TEXT("duel.BossTempo"), 1, TEXT("1: boss attack play rate follows the phase (WindupRate / SwingRate / RecoverRate); 0: constant AttackRate."));
+static TAutoConsoleVariable<float> CVarDuelBossWindupRate(TEXT("duel.BossWindupRate"), 0.70f, TEXT("Boss attack play rate until SwingLead seconds before a hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossSwingRate(TEXT("duel.BossSwingRate"), 0.95f, TEXT("Boss attack play rate from SwingLead before a hit window to its end."));
+static TAutoConsoleVariable<float> CVarDuelBossRecoverRate(TEXT("duel.BossRecoverRate"), 0.85f, TEXT("Boss attack play rate after the last hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLead"), 0.12f, TEXT("Montage seconds before a hit window where the swing tempo starts."));
+// Reach assist (tracking): shortly before and during each hit window the boss closes in on the player and keeps turning toward them,
+// like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.
+static TAutoConsoleVariable<int32> CVarDuelBossReachAssist(TEXT("duel.BossReachAssist"), 1, TEXT("1: boss attacks track the player before each hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160.f, TEXT("Distance (cm) the reach assist closes in to."));
+static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 240.f, TEXT("Reach assist slide speed (cm per second of montage time)."));
+static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
+static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
+static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 180.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
+static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.45f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
 using namespace DuelRules;
 
@@ -119,6 +134,12 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	BuildTree();
 }
 
+void ADuelBossController::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bTablesLoaded && Boss.IsValid()) Refresh();
+}
+
 void ADuelBossController::OnUnPossess()
 {
 	if (ACombatCharacter* Fighter = Boss.Get()) Fighter->OnParrySucceeded.RemoveDynamic(this, &ADuelBossController::OnBossParried);
@@ -210,6 +231,58 @@ void ADuelBossController::Refresh()
 	Phase = bThreat ? int32(PlayerPosition >= PlayerHit - 0.09f)
 		: bPlayerAttack ? (PlayerPosition < PlayerHit ? 5 : PlayerPosition < PlayerHit + 0.10f ? 6 : 7)
 		: P.bGroggy ? 9 : bPlayerGuard ? 4 : Distance > 150.f ? 1 : 0;
+
+	// Attack tempo by phase (play rate eased so the change never pops); the first-hit delay is logged either way.
+	if (UAnimInstance* BossAnim = Anim(B))
+	{
+		UAnimMontage* Attack = BossAnim->GetCurrentActiveMontage();
+		if (Attack && Attack == Gm->BossLog.Attack.Get())
+		{
+			const bool bTempo = CVarDuelBossTempo.GetValueOnGameThread() != 0;
+			const FAnimMontageInstance* Playing = BossAnim->GetActiveInstanceForMontage(Attack);
+			const int32 InstanceId = Playing ? Playing->GetInstanceID() : -1;
+			if (InstanceId != TempoInstance) { TempoInstance = InstanceId; TempoStart = Now; bTempoLogged = false; }
+			const float Position = BossAnim->Montage_GetPosition(Attack);
+			int32 Ordinal = 0;
+			const float Hit = UpcomingHit(Attack, Position, &Ordinal);
+			if (!bTempoLogged && Hit > 0.f && Ordinal == 0 && Position >= Hit)
+			{
+				bTempoLogged = true;
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric tempo attack=%s firsthit=%.2fs tempo=%d"), *Attack->GetName(), float(Now - TempoStart), int32(bTempo));
+			}
+			if (CVarDuelBossReachAssist.GetValueOnGameThread() != 0 && Hit > 0.f && !B.bGroggy && !Toward.IsNearlyZero())
+			{
+				// Track from AssistLead before the hit window until it closes (UpcomingHit keeps returning the open window).
+				if (Ordinal != AssistOrdinal || InstanceId != AssistInstance) { AssistOrdinal = Ordinal; AssistInstance = InstanceId; AssistUsed = 0.f; }
+				if (Position >= Hit - CVarDuelBossAssistLead.GetValueOnGameThread())
+				{
+					const float MontageDelta = GetWorld()->GetDeltaSeconds() * BossAnim->Montage_GetPlayRate(Attack) * Attack->RateScale;
+					const float Step = FMath::Min3(CVarDuelBossAssistSpeed.GetValueOnGameThread() * MontageDelta,
+						Distance - CVarDuelBossReach.GetValueOnGameThread(), CVarDuelBossAssistMax.GetValueOnGameThread() - AssistUsed);
+					if (Step > 0.f) { MoveFighter(B, Toward, Step); AssistUsed += Step; }
+					if (Position < Hit)
+						B.SetActorRotation(FMath::RInterpConstantTo(B.GetActorRotation(), Toward.Rotation(), GetWorld()->GetDeltaSeconds(), CVarDuelBossTrackTurn.GetValueOnGameThread()));
+				}
+			}
+			const float Lead = CVarDuelBossSwingLead.GetValueOnGameThread();
+			const float Swing = FMath::Max(0.1f, CVarDuelBossSwingRate.GetValueOnGameThread());
+			float Target = Hit <= 0.f ? CVarDuelBossRecoverRate.GetValueOnGameThread() : Position < Hit - Lead ? CVarDuelBossWindupRate.GetValueOnGameThread() : Swing;
+			if (!bTempo) {}
+			else if (Hit > 0.f && Ordinal == 0 && Position < Hit - Lead)
+			{
+				// Stretch the wind-up so the first hit never lands sooner than BossMinReact after the attack started.
+				const float WindupLeft = Hit - Lead - Position;
+				const float TimeLeft = CVarDuelBossMinReact.GetValueOnGameThread() - Lead / Swing - float(Now - TempoStart);
+				if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, 0.25f, Target);
+				BossAnim->Montage_SetPlayRate(Attack, Target); // exact while stretching
+			}
+			else
+			{
+				const float Current = BossAnim->Montage_GetPlayRate(Attack);
+				BossAnim->Montage_SetPlayRate(Attack, FMath::FInterpTo(Current, Target, GetWorld()->GetDeltaSeconds(), 25.f));
+			}
+		}
+	}
 
 	// Face the player whenever the boss is free to act.
 	if (!IsBlocked() && !Toward.IsNearlyZero())
