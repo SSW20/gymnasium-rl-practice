@@ -27,6 +27,7 @@ static TAutoConsoleVariable<float> CVarDuelCamHeight(TEXT("duel.CamHeight"), 35.
 static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, TEXT("Camera socket shoulder offset."));
 static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -34.f, TEXT("Lock-on camera pitch."));
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
+static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
 ADuelGameMode* ADuelPlayerController::Mode() const
@@ -512,10 +513,13 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::Tab) || KeyPressed(EKeys::MiddleMouseButton)) bLockOn = !bLockOn;
 	if (bLockOn && Gm->Boss)
 	{
-		const FVector Direction = (Gm->Boss->GetActorLocation() - Fighter->GetActorLocation()).GetSafeNormal2D();
-		FRotator Target = Direction.Rotation();
+		const FVector Delta = Gm->Boss->GetActorLocation() - Fighter->GetActorLocation();
+		FRotator Target = Delta.GetSafeNormal2D().Rotation();
 		Target.Pitch = CVarDuelCamPitch.GetValueOnGameThread();
-		SetControlRotation(FMath::RInterpTo(GetControlRotation(), Target, DeltaSeconds, 7.f));
+		// When the boss is right on top of the player (dash-through attacks pass through), the lock direction flips by up
+		// to 180 degrees in a few frames; follow slowly there so the camera does not whip around.
+		const float Follow = FMath::GetMappedRangeValueClamped(FVector2f(80.f, 160.f), FVector2f(CVarDuelCamCloseFollow.GetValueOnGameThread(), 7.f), float(Delta.Size2D()));
+		SetControlRotation(FMath::RInterpTo(GetControlRotation(), Target, DeltaSeconds, Follow));
 	}
 	else
 	{
