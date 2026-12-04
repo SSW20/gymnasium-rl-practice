@@ -71,9 +71,10 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossReach` / `BossAssistSpeed` / `BossAssistMax` / `BossAssistLead` / `BossTrackTurn` | 160 / 240 / 80 / 0.35 / 180 | 보정 목표 거리(cm), 속도(cm/s), 타격 구간당 최대 이동(cm), 시작 시점(타격 몇 초 전), 회전 속도(°/s) |
 | `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
 | `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 480 / 35 / 60 / -34 | 3인칭 카메라 |
+| `duel.ParryRecoil` | 0.7 | 패리당한 쪽이 튕겨나는 반동 모션 유지 시간(초), 0이면 예전처럼 바로 멈춤 |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
-| `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~4와 슬로모 배율 (`Tools/duel_scenario.py`) |
+| `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~5 (5: 패리)와 슬로모 배율 (`Tools/duel_scenario.py`) |
 | `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |
 | `duel.DumpAttacks` | (명령) | DuelPlay 공격 몽타주 길이·블렌드·타격 구간을 로그로 출력 |
 

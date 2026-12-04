@@ -12,6 +12,7 @@
 #include "Duel/DuelGameMode.h"
 #include "Duel/DuelPlayerController.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -36,6 +37,7 @@ static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssist
 static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
 static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 180.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
+static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"), 0.7f, TEXT("Seconds a parried attacker plays its recoil clip before blending out (0 = just stop the attack)."));
 static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.45f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
 using namespace DuelRules;
@@ -146,20 +148,45 @@ void ADuelBossController::OnUnPossess()
 	Super::OnUnPossess();
 }
 
+namespace
+{
+// A parried attack used to stop in 0.1 s and pop back to idle. Instead the attacker recoils with the deflect-fail clip of the
+// side its sword is on (the attacker half of the bundle's deflect pairs, from the contact frame), held for ParryRecoil seconds.
+void CutParriedAttack(UWorld& World, ACombatCharacter& Attacker, UAnimMontage* Attack, FTimerHandle& Timer)
+{
+	UAnimInstance* Instance = Anim(Attacker);
+	if (!Instance || !Attack || Instance->GetCurrentActiveMontage() != Attack) return;
+	const float Hold = CVarDuelParryRecoil.GetValueOnGameThread();
+	const FVector Weapon = Attacker.GetMesh()->GetSocketLocation(TEXT("weapon_r"));
+	const bool bRight = Attacker.GetActorTransform().InverseTransformPositionNoScale(Weapon).Y >= 0.0;
+	static const TCHAR* Clips[2] = {TEXT("LAttack_RFail"), TEXT("RAttack_LFail")};
+	static const float Contacts[2] = {10.f / 30.f, 5.f / 30.f}; // contact frames of the deflect pairs (CombatShowcase)
+	UAnimSequenceBase* Recoil = Hold > 0.f ? LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/CombatSandbox/AS_Deflect_Attacker_%s"), Clips[bRight])) : nullptr;
+	UAnimMontage* Playing = Recoil ? Instance->PlaySlotAnimationAsDynamicMontage(Recoil, TEXT("DefaultSlot"), 0.08f, 0.30f, 1.f, 1, -1.f, Contacts[bRight]) : nullptr;
+	if (!Playing) { Instance->Montage_Stop(0.10f, Attack); return; }
+	TWeakObjectPtr<UAnimInstance> WeakInstance = Instance;
+	TWeakObjectPtr<UAnimMontage> WeakMontage = Playing;
+	World.GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateLambda([WeakInstance, WeakMontage]
+	{
+		if (WeakInstance.IsValid() && WeakMontage.IsValid()) WeakInstance->Montage_Stop(0.30f, WeakMontage.Get());
+	}), Hold, false);
+	UE_LOG(LogTemp, Display, TEXT("DuelParryRecoil %s clip=%s"), *Attacker.GetName(), *Recoil->GetName());
+}
+}
+
 void ADuelBossController::OnBossParried(AActor* Attacker)
 {
-	// The boss parried the player: cut the player's combo.
+	// The boss parried the player: the player's attack recoils.
 	ADuelGameMode* Gm = Mode();
-	if (Gm && Player.IsValid())
-		if (UAnimInstance* Instance = Anim(*Player.Get())) Instance->Montage_Stop(0.10f, Gm->PlayerLog.Attack.Get());
+	if (Gm && Player.IsValid()) CutParriedAttack(*GetWorld(), *Player.Get(), Gm->PlayerLog.Attack.Get(), PlayerRecoilTimer);
 }
 
 void ADuelBossController::OnPlayerParried(AActor* Attacker)
 {
-	// The player parried the boss: cut the boss combo, then block its next decision for a stagger.
+	// The player parried the boss: the boss's attack recoils, then its next decision waits for the stagger.
 	ADuelGameMode* Gm = Mode();
-	if (Gm && Boss.IsValid())
-		if (UAnimInstance* Instance = Anim(*Boss.Get())) Instance->Montage_Stop(0.10f, Gm->BossLog.Attack.Get());
+	if (Gm && Boss.IsValid()) CutParriedAttack(*GetWorld(), *Boss.Get(), Gm->BossLog.Attack.Get(), BossRecoilTimer);
 	NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
 }
 

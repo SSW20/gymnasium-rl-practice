@@ -1,6 +1,6 @@
 """Run one animation test scenario in PIE and build contact sheets from the screenshots it requests.
-usage: python duel_scenario.py <scenario 1-4> <seconds> [cvar=value ...]
-  1 guard up/down   2 locomotion 8 dirs x walk/run/crouch/guard   3 player's 18 attacks   4 boss's attacks"""
+usage: python duel_scenario.py <scenario 1-5> <seconds> [cvar=value ...]
+  1 guard up/down   2 locomotion 8 dirs x walk/run/crouch/guard   3 player's 18 attacks   4 boss's attacks   5 parries of the boss's attacks"""
 import glob, os, re, shutil, sys, time, collections
 sys.path.insert(0, os.path.dirname(__file__))
 from duel_session import call, py  # noqa: E402
@@ -32,26 +32,36 @@ def sheets(prefix_re, tag, cols=7, scale=0.55, crop=(0.30, 0.22, 0.70, 0.92)):
         made.append(out)
     return made
 
+def retry(fn, tries=4):
+    # The editor can be slow to answer while it flushes queued screenshots at the end of a run.
+    for i in range(tries):
+        try:
+            return fn()
+        except (TimeoutError, OSError) as e:
+            print("retry after", type(e).__name__)
+            time.sleep(5)
+    return fn()
+
 def main():
     scenario = int(sys.argv[1])
     seconds = float(sys.argv[2])
     extra = sys.argv[3:]
     tag = next((e.split("=", 1)[1] for e in extra if e.startswith("tag=")), "s%d" % scenario)
     extra = [e for e in extra if not e.startswith("tag=")]
-    base = {1: ["duel.BossIdle=1"], 2: ["duel.BossIdle=1"], 3: ["duel.BossIdle=1"], 4: ["duel.BossCycle=1"]}[scenario]
+    base = {1: ["duel.BossIdle=1"], 2: ["duel.BossIdle=1"], 3: ["duel.BossIdle=1"], 4: ["duel.BossCycle=1"], 5: ["duel.BossCycle=1"]}[scenario]
     cvars = ["duel.AutoPlayer=0", "duel.God=1", "duel.Scenario=%d" % scenario] + base + extra
     shutil.rmtree(AUTO, ignore_errors=True)
     os.makedirs(AUTO, exist_ok=True)
     py("import unreal\n" + "\n".join("unreal.SystemLibrary.execute_console_command(None, %r)" % c.replace("=", " ") for c in cvars))
     call("pie_start")
     time.sleep(seconds)
-    call("pie_stop")
+    retry(lambda: call("pie_stop", timeout=90))
     time.sleep(2)
     # reset test CVars so a normal Play is unaffected
-    py("import unreal\n" + "\n".join("unreal.SystemLibrary.execute_console_command(None, %r)" % c for c in
-       ["duel.Scenario 0", "duel.God 0", "duel.BossIdle 0", "duel.BossCycle 0"]))
+    retry(lambda: py("import unreal\n" + "\n".join("unreal.SystemLibrary.execute_console_command(None, %r)" % c for c in
+       ["duel.Scenario 0", "duel.God 0", "duel.BossIdle 0", "duel.BossCycle 0"])))
     n = len(glob.glob(os.path.join(AUTO, "*.png")))
-    pattern = {1: r"(guard_(?:up|down))_", 2: r"(loco_[a-z]+)_", 3: r"(patk_AM_Boss_[A-Za-z0-9_]+?)_\d\d", 4: r"(batk_AM_Boss_[A-Za-z0-9_]+?)_\d\d"}[scenario]
+    pattern = {1: r"(guard_(?:up|down))_", 2: r"(loco_[a-z]+)_", 3: r"(patk_AM_Boss_[A-Za-z0-9_]+?)_\d\d", 4: r"(batk_AM_Boss_[A-Za-z0-9_]+?)_\d\d", 5: r"(parry_\d\d_.+)_\d{3}$"}[scenario]
     for f in sheets(pattern, tag):
         print(f)
     print("shots", n)

@@ -111,4 +111,5 @@ private:
 	bool bTempoLogged = false;
 	int32 AssistInstance = -1, AssistOrdinal = -1; // hit window the reach assist is working on
 	float AssistUsed = 0.f;
+	FTimerHandle BossRecoilTimer, PlayerRecoilTimer;
 };

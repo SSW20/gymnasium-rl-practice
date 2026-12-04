@@ -214,6 +214,34 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 		}
 		return;
 	}
+	if (Scenario == 5)
+	{
+		// Parry: the boss cycles its attacks; the player taps the defense 0.10 s before each first hit and the shots follow
+		// the press for 1.3 s (the boss's recoil and the player's parry reaction).
+		ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
+		UAnimInstance* Instance = Boss ? Anim(*Boss) : nullptr;
+		UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+		if (Active && Active == Gm->BossLog.Attack.Get() && Active != WatchedMontage.Get())
+		{
+			const float Position = Instance->Montage_GetPosition(Active);
+			const float Rate = FMath::Max(0.05f, Instance->Montage_GetPlayRate(Active) * Active->RateScale);
+			const float Hit = UpcomingHit(Active, Position);
+			if (Hit > 0.f && (Hit - Position) / Rate <= 0.10f)
+			{
+				WatchedMontage = Active;
+				++ScenarioStep;
+				StepT0 = Now;
+				SnapOrigin = Now;
+				FaceBoss(Fighter);
+				AutoPressed.Add(EKeys::RightMouseButton);
+				AutoDown.Add(EKeys::RightMouseButton);
+			}
+		}
+		if (StepT0 > 0.0 && Now - StepT0 < 0.35) AutoDown.Add(EKeys::RightMouseButton);
+		if (StepT0 > 0.0 && Now - StepT0 < 1.3 && SnapQueue.Num() == 0 && WatchedMontage.IsValid())
+			Snap(FString::Printf(TEXT("parry_%02d_%s_{t}"), ScenarioStep, *WatchedMontage->GetName().RightChop(8)));
+		return;
+	}
 }
 
 void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
