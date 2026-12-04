@@ -53,6 +53,8 @@ public:
 	float TableDelta = 0.f;
 	/** The boss does nothing for this long after spawning, so the player can get ready. */
 	float StartFreezeSeconds = 5.f;
+	/** Play rate of the boss's attack montages (1 = the speed the tables were trained at). -BossRate= overrides. */
+	float AttackRate = 0.75f;
 	double FrozenUntil = 0.0;
 
 	UFUNCTION() void OnBossParried(AActor* Attacker);

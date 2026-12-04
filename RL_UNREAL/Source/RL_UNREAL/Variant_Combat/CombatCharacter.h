@@ -356,7 +356,14 @@ public:
 	/** Playable duel: is a defense press currently held, and is this montage the guard pose or a guard hit reaction. */
 	bool IsDefending() const { return DefensePressedAt >= 0.; }
 	bool IsGuardMontage(const UAnimMontage* Montage) const { return Montage && (Montage == GuardPoseMontage.Get() || Montage == GuardHitMontage.Get()); }
+	bool IsGuardPoseMontage(const UAnimMontage* Montage) const { return Montage && Montage == GuardPoseMontage.Get(); }
 	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr);
+	/** Playable duel: looping walk/run/crouch montage. It never counts as an action in progress. */
+	TWeakObjectPtr<UAnimMontage> LocomotionMontage;
+	const UAnimMontage* ActionMontage(const UAnimInstance* Instance) const;
+	/** Playable duel: slower guard raise / lower. */
+	float GuardBlendIn = 0.f;
+	float GuardBlendOut = 0.10f;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> ParryReactionOverride;

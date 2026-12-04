@@ -6,6 +6,7 @@
 
 class ACombatCharacter;
 class ADuelGameMode;
+class UAnimSequenceBase;
 
 /**
  * Keyboard and mouse controls for the player's fighter. The player has the boss's moves:
@@ -15,6 +16,7 @@ class ADuelGameMode;
  *   E                heavy attack, cycles SPAttack01..06  Right mouse      hold: guard (tap just before a hit: parry)
  *   Q                full combo, cycles the 3 long combos Space            dodge (A left, D right, otherwise back)
  *   1 2 3            combo starters Attack01_1/02_1/03_1  R / F            counter strike after a dodge (B / F)
+ *   Shift            run                                  Ctrl / C         crouch (hold)
  *   Enter            restart the fight
  *
  * A guard, parry or dodge can also cancel a multi-hit attack after its first hit window, like the boss's combo cuts.
@@ -33,8 +35,11 @@ public:
 	double LastDodgeAt = -100.0;
 	bool bLockOn = true;
 
-	/** HUD: last action name. */
+	/** HUD: last action name and the current movement state (walk, run, crouch, guard walk). */
 	FString LastActionText;
+	FString StateText;
+	/** Parry window the player gets: wider than the default 0.10 s so a human can time it. */
+	float PlayerParryWindow = 0.30f;
 
 private:
 	ADuelGameMode* Mode() const;
@@ -44,6 +49,11 @@ private:
 	void Attack(ACombatCharacter& Fighter, int32 Action);
 	void Guard(ACombatCharacter& Fighter);
 	void Dodge(ACombatCharacter& Fighter);
+	/** Plays the looping 8-direction walk / run / crouch / guard-walk montage. True when the animation's root motion moves the fighter. */
+	bool UpdateLocomotion(ACombatCharacter& Fighter, float Forward, float Right);
+
+	int32 LocoKey = -1;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardLoop;
 
 	int32 LightIndex = 0;
 	int32 HeavyIndex = 0;

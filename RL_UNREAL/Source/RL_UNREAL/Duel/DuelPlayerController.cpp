@@ -1,6 +1,7 @@
 #include "Duel/DuelPlayerController.h"
 
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
 #include "CombatCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -31,6 +32,11 @@ void ADuelPlayerController::OnPossess(APawn* InPawn)
 		Fighter->GetCharacterMovement()->bOrientRotationToMovement = false;
 		Fighter->GetCharacterMovement()->bUseControllerDesiredRotation = false;
 		SetControlRotation(FRotator(-12.0, 180.0, 0.0));
+		// Lenient parry and a slower guard raise / lower for the human player.
+		Fighter->ParryWindowSeconds = PlayerParryWindow;
+		Fighter->GuardBlendIn = 0.22f;
+		Fighter->GuardBlendOut = 0.30f;
+		GuardLoop = Fighter->GuardPose;
 	}
 }
 
@@ -38,7 +44,7 @@ bool ADuelPlayerController::CanAct(ACombatCharacter& Fighter) const
 {
 	if (Fighter.GetHealthForShowcase() <= 0.f || Fighter.bGroggy) return false;
 	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
-	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	const UAnimMontage* Active = Fighter.ActionMontage(Instance);
 	return !Active || Fighter.IsGuardMontage(Active);
 }
 
@@ -112,6 +118,98 @@ void ADuelPlayerController::Dodge(ACombatCharacter& Fighter)
 	}
 }
 
+namespace
+{
+const TCHAR* DirName[8] = {TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL")};
+
+UAnimSequenceBase* LoadMove(int32 Mode, int32 Dir)
+{
+	// Mode: 1 walk, 2 run, 3 crouch walk, 4 crouch idle, 5 guard walk.
+	const FString Root = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/");
+	const FString Loop = Dir == 0 ? FString(TEXT("F_Loop")) : FString(DirName[Dir]);
+	FString Folder, Name;
+	switch (Mode)
+	{
+	case 1: Folder = Root + TEXT("Movement/Walk/"); Name = FString(TEXT("GhostSamurai_APose_Strafe_Walk_")) + Loop + TEXT("_Root"); break;
+	case 2: Folder = Root + TEXT("Movement/Run/"); Name = FString(TEXT("GhostSamurai_APose_Strafe_Run_")) + Loop + TEXT("_Root"); break;
+	case 3: Folder = Root + TEXT("Movement/Crouch/"); Name = FString(TEXT("GhostSamurai_Crouch_Walk_")) + Loop + TEXT("_Root"); break;
+	case 4: Folder = Root + TEXT("Movement/Crouch/"); Name = TEXT("GhostSamurai_Crouch_Loop_Root"); break;
+	case 5: Folder = Root + TEXT("Defense/DefenseR/"); Name = FString(TEXT("GhostSamurai_DefenseR_Walk_")) + DirName[Dir] + TEXT("_Root"); break;
+	default: return nullptr;
+	}
+	return LoadObject<UAnimSequenceBase>(nullptr, *(Folder + Name + TEXT(".") + Name));
+}
+}
+
+bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Forward, float Right)
+{
+	UAnimInstance* Instance = Anim(Fighter);
+	if (!Instance) return false;
+	const bool bMoving = Forward != 0.f || Right != 0.f;
+	const bool bDefending = Fighter.IsDefending();
+	const bool bCrouch = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::C);
+	const bool bRun = IsInputKeyDown(EKeys::LeftShift) && !bCrouch && !bDefending;
+
+	// Direction of the input relative to the way the fighter faces: 0 F, 1 FR, 2 R, 3 BR, 4 B, 5 BL, 6 L, 7 FL.
+	int32 Dir = 0;
+	if (bMoving)
+	{
+		const float InputYaw = FMath::RadiansToDegrees(FMath::Atan2(Right, Forward));
+		if (bLockOn)
+		{
+			const float Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw - Fighter.GetActorRotation().Yaw);
+			Dir = (FMath::RoundToInt(Relative / 45.f) + 8) % 8;
+		}
+		else
+		{
+			// Free camera: turn toward the movement direction and run forward.
+			const FRotator Target(0.f, GetControlRotation().Yaw + InputYaw, 0.f);
+			if (!bDefending) Fighter.SetActorRotation(FMath::RInterpTo(Fighter.GetActorRotation(), Target, GetWorld()->GetDeltaSeconds(), 12.f));
+		}
+	}
+
+	int32 Mode = 0;
+	if (bDefending) Mode = bMoving ? 5 : 0;
+	else if (bCrouch) Mode = bMoving ? 3 : 4;
+	else if (bMoving) Mode = bRun ? 2 : 1;
+	StateText = bDefending ? (bMoving ? TEXT("Guard walk") : TEXT("Guard")) : bCrouch ? (bMoving ? TEXT("Crouch walk") : TEXT("Crouch")) : bMoving ? (bRun ? TEXT("Run") : TEXT("Walk")) : TEXT("");
+	const int32 Key = Mode * 10 + Dir;
+
+	UAnimMontage* Current = Instance->GetCurrentActiveMontage();
+	if (bDefending)
+	{
+		// The guard pose montage itself changes between the held guard and the 8 guard-walk loops.
+		if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current))
+		{
+			UAnimSequenceBase* Pose = Mode == 5 ? LoadMove(5, Dir) : GuardLoop.Get();
+			if (Pose)
+			{
+				Fighter.GuardPose = Pose;
+				Fighter.PlayGuardPose(0.2f, Current);
+			}
+		}
+		LocoKey = Key;
+		return Mode == 5;
+	}
+	if (Fighter.GuardPose != GuardLoop && GuardLoop) Fighter.GuardPose = GuardLoop;
+	if (Mode == 0)
+	{
+		if (UAnimMontage* Loco = Fighter.LocomotionMontage.Get()) { Instance->Montage_Stop(0.22f, Loco); Fighter.LocomotionMontage.Reset(); }
+		LocoKey = Key;
+		return false;
+	}
+	const bool bStillPlaying = Fighter.LocomotionMontage.IsValid() && Instance->Montage_IsPlaying(Fighter.LocomotionMontage.Get());
+	if (Key != LocoKey || !bStillPlaying)
+	{
+		if (UAnimSequenceBase* Sequence = LoadMove(Mode, Dir))
+		{
+			Fighter.LocomotionMontage = Instance->PlaySlotAnimationAsDynamicMontage(Sequence, TEXT("DefaultSlot"), 0.2f, 0.22f, 1.f, 100000);
+			LocoKey = Key;
+		}
+	}
+	return Mode != 4 && Fighter.LocomotionMontage.IsValid();
+}
+
 void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 {
 	Super::PlayerTick(DeltaSeconds);
@@ -146,14 +244,21 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		AddPitchInput(-DeltaY * 0.12f);
 	}
 
-	// Movement (idle only; attacks and dodges move the fighter with root motion).
-	if (CanAct(*Fighter) && !Fighter->IsDefending())
+	// Movement (idle only; attacks and dodges move the fighter with root motion). Walk / run / crouch / guard-walk
+	// montages carry their own root motion, so the capsule is only pushed by input when no animation is available.
+	if (CanAct(*Fighter))
 	{
 		const float Forward = (IsInputKeyDown(EKeys::W) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::S) ? 1.f : 0.f);
 		const float Right = (IsInputKeyDown(EKeys::D) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::A) ? 1.f : 0.f);
-		if (Forward != 0.f || Right != 0.f) Fighter->DoMove(Right, Forward);
 		if (bLockOn) FaceBoss(*Fighter);
+		const bool bAnimated = UpdateLocomotion(*Fighter, Forward, Right);
+		if (!bAnimated && !Fighter->IsDefending() && (Forward != 0.f || Right != 0.f)) Fighter->DoMove(Right, Forward);
+		FVector Location = Fighter->GetActorLocation();
+		Location.X = FMath::Clamp(Location.X, -1050., 1050.);
+		Location.Y = FMath::Clamp(Location.Y, -850., 850.);
+		if (!Location.Equals(Fighter->GetActorLocation(), 0.1)) Fighter->SetActorLocation(Location);
 	}
+	else StateText.Reset();
 
 	// Guard: hold the right mouse button; pressing it again after a hit or an attack re-enters the guard.
 	if (WasInputKeyJustPressed(EKeys::RightMouseButton)) { bGuardHeld = true; Guard(*Fighter); }

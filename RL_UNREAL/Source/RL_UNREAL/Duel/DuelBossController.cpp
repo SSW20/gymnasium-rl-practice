@@ -106,6 +106,7 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	Fighter->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnBossParried);
 	if (ACombatCharacter* Opponent = Mode() ? Mode()->PlayerCharacter() : nullptr)
 		Opponent->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnPlayerParried);
+	FParse::Value(FCommandLine::Get(), TEXT("BossRate="), AttackRate);
 	bTablesLoaded = LoadTables();
 	if (!bTablesLoaded) return;
 	FrozenUntil = GetWorld()->GetTimeSeconds() + StartFreezeSeconds;
@@ -335,7 +336,7 @@ void ADuelBossController::DoOpening()
 	LastDecision = FString::Printf(TEXT("opening: %s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action]);
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=0 action=%d (%s) band=%d cue=%d phase=%d low=%d"), Action, *LastDecision, Band, OpponentCue, Phase, BossLow());
 	if (Action < 5) Move = Action;
-	else PlayAttack(*Boss.Get(), Action, Gm->BossLog);
+	else PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate);
 }
 
 bool ADuelBossController::DoHold(float DeltaSeconds)

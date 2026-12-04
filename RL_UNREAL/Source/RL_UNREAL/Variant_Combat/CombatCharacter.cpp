@@ -624,7 +624,7 @@ bool ACombatCharacter::TryStartParry()
 	const double Now = GetWorld()->GetTimeSeconds();
 	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	if (bGroggy || DefensePressedAt >= 0 || CurrentHP <= 0.0f || ParryWindowSeconds <= 0.0f || Now < ParryDeadline
-		|| bIsAttacking || !Anim || (Anim->GetCurrentActiveMontage() && Anim->GetCurrentActiveMontage() != GuardPoseMontage.Get()))
+		|| bIsAttacking || !Anim || (ActionMontage(Anim) && ActionMontage(Anim) != GuardPoseMontage.Get()))
 	{
 		return false;
 	}
@@ -673,7 +673,7 @@ void ACombatCharacter::ReleaseDefense()
 	}
 	if (auto* Montage = GuardPoseMontage.Get())
 	{
-		if (auto* Anim = GetMesh()->GetAnimInstance()) Anim->Montage_Stop(0.10f, Montage);
+		if (auto* Anim = GetMesh()->GetAnimInstance()) Anim->Montage_Stop(GuardBlendOut, Montage);
 		GuardPoseMontage.Reset();
 	}
 }
@@ -687,9 +687,9 @@ void ACombatCharacter::PressGuardOnly()
 void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* Outgoing)
 {
 	if (auto* Anim = GetMesh()->GetAnimInstance(); Anim && GuardPose &&
-		(!Anim->GetCurrentActiveMontage() || Anim->GetCurrentActiveMontage() == Outgoing))
+		(!ActionMontage(Anim) || ActionMontage(Anim) == Outgoing))
 	{
-		GuardPoseMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardPose, TEXT("DefaultSlot"), BlendInSeconds, 0.10f, 1.f, 100);
+		GuardPoseMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardPose, TEXT("DefaultSlot"), FMath::Max(BlendInSeconds, GuardBlendIn), GuardBlendOut, 1.f, 100);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Guard pose started: %s"), *GuardPose->GetName());
 	}
 }
@@ -710,7 +710,7 @@ bool ACombatCharacter::TryDefendContact(AActor* Attacker, const FHitResult& Hit)
 bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 {
 	auto* Anim = GetMesh()->GetAnimInstance();
-	const auto* Active = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+	const auto* Active = ActionMontage(Anim);
 	if (!Attacker || bGroggy || CurrentHP <= 0 || DefensePressedAt < 0 || bIsAttacking ||
 		(Active && Active != GuardPoseMontage.Get() && Active != GuardHitMontage.Get()) ||
 		GetWorld()->GetTimeSeconds() - DefensePressedAt < FMath::Max(GuardStartupSeconds, ParryWindowSeconds) ||
@@ -733,6 +733,12 @@ bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 	UE_LOG(LogCombatCharacter, Display, TEXT("Guard contact: %s pose=%s holding=%d posture=%.1f hp=%.2f"),
 		*GetName(), *GetNameSafe(GuardPose.Get()), Anim && GuardPoseMontage.IsValid() && Anim->Montage_IsPlaying(GuardPoseMontage.Get()), Posture, CurrentHP);
 	return true;
+}
+
+const UAnimMontage* ACombatCharacter::ActionMontage(const UAnimInstance* Instance) const
+{
+	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	return Active && Active == LocomotionMontage.Get() ? nullptr : Active;
 }
 
 bool ACombatCharacter::UsesLeftGuard() const
@@ -784,8 +790,8 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	if (!bParryArmed || GetWorld()->GetTimeSeconds() >= ParryDeadline || CurrentHP <= 0.0f
 		|| bIsAttacking || !Anim || !Attacker
-		|| (Anim->GetCurrentActiveMontage() && Anim->GetCurrentActiveMontage() != GuardPoseMontage.Get()
-			&& Anim->GetCurrentActiveMontage() != AttackParryAttempt.Get()))
+		|| (ActionMontage(Anim) && ActionMontage(Anim) != GuardPoseMontage.Get()
+			&& ActionMontage(Anim) != AttackParryAttempt.Get()))
 	{
 		return false;
 	}

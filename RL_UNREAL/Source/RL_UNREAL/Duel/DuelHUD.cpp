@@ -20,6 +20,8 @@ void ADuelHUD::DrawHUD()
 	if (!Gm || !Canvas) return;
 	const ACombatCharacter* Player = Gm->PlayerCharacter();
 	const ACombatCharacter* Boss = Gm->Boss;
+	const ADuelPlayerController* Controller_ = Cast<ADuelPlayerController>(PlayerOwner);
+	const ADuelPlayerController* Controller = Controller_;
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
 	const float BarWidth = FMath::Min(420.f, W * 0.38f);
 
@@ -31,17 +33,35 @@ void ADuelHUD::DrawHUD()
 		if (Gm->BossBrain)
 			DrawText(Gm->BossBrain->LastDecision, FLinearColor(1.f, 0.9f, 0.4f), W * 0.5f - BarWidth * 0.5f, 82.f, nullptr, 1.0f);
 	}
+	if (Controller_ && Boss)
+	{
+		// Lock-on indicator: a label under the boss bars, and a diamond over the boss while the lock is on.
+		const bool bOn = Controller_->bLockOn;
+		DrawText(bOn ? TEXT("LOCK-ON  [Tab]") : TEXT("FREE CAMERA  [Tab]"), bOn ? FLinearColor(1.f, 0.3f, 0.3f) : FLinearColor(0.8f, 0.8f, 0.8f),
+			W * 0.5f - BarWidth * 0.5f, 102.f, nullptr, 1.0f);
+		if (bOn)
+		{
+			const FVector2D At(Project(Boss->GetActorLocation() + FVector(0.f, 0.f, 110.f)));
+			const FLinearColor Red(1.f, 0.25f, 0.25f);
+			const float R = 16.f;
+			DrawLine(At.X, At.Y - R, At.X + R, At.Y, Red, 3.f);
+			DrawLine(At.X + R, At.Y, At.X, At.Y + R, Red, 3.f);
+			DrawLine(At.X, At.Y + R, At.X - R, At.Y, Red, 3.f);
+			DrawLine(At.X - R, At.Y, At.X, At.Y - R, Red, 3.f);
+		}
+	}
 	if (Player)
 	{
 		DrawText(TEXT("PLAYER"), FLinearColor::White, 30.f, H - 90.f, nullptr, 1.1f);
 		Bar(30.f, H - 62.f, BarWidth, Player->GetHealthForShowcase() / 5.f, FLinearColor(0.15f, 0.75f, 0.2f));
 		Bar(30.f, H - 44.f, BarWidth, Player->Posture / FMath::Max(1.f, Player->MaxPosture), FLinearColor(0.95f, 0.7f, 0.1f));
 	}
-	const ADuelPlayerController* Controller = Cast<ADuelPlayerController>(PlayerOwner);
-	DrawText(TEXT("WASD move | LMB light | E heavy | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | Enter restart"),
+	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB light | E heavy | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | Enter restart"),
 		FLinearColor(1.f, 1.f, 1.f, 0.75f), 30.f, H - 20.f, nullptr, 0.85f);
 	if (Controller && !Controller->LastActionText.IsEmpty())
 		DrawText(FString(TEXT("You: ")) + Controller->LastActionText, FLinearColor(0.6f, 1.f, 0.6f), 30.f, H - 112.f, nullptr, 1.0f);
+	if (Controller && !Controller->StateText.IsEmpty())
+		DrawText(Controller->StateText, FLinearColor(0.7f, 0.85f, 1.f), 30.f, H - 134.f, nullptr, 1.0f);
 	if (!Gm->Banner.IsEmpty())
 		DrawText(Gm->Banner, Gm->Banner == TEXT("VICTORY") ? FLinearColor(1.f, 0.85f, 0.2f) : FLinearColor(0.9f, 0.1f, 0.1f),
 			W * 0.5f - 130.f, H * 0.4f, nullptr, 4.f);
