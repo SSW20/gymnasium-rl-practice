@@ -62,3 +62,41 @@ def register_project_tools(mcp: FastMCP):
             return {"success": False, "message": error_msg}
     
     logger.info("Project tools registered successfully") 
+
+    def _send(command: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        from unreal_mcp_server import get_unreal_connection
+        try:
+            unreal = get_unreal_connection()
+            if not unreal:
+                return {"success": False, "message": "Failed to connect to Unreal Engine"}
+            response = unreal.send_command(command, params)
+            return response or {"success": False, "message": "No response from Unreal Engine"}
+        except Exception as e:
+            return {"success": False, "message": f"{command} failed: {e}"}
+
+    @mcp.tool()
+    def run_python(ctx: Context, code: str) -> Dict[str, Any]:
+        """
+        Run Python code inside the running Unreal editor (unreal module available) and return the captured output.
+        Multi-line scripts are fine. Runs on the editor's game thread, so keep it short; use pie_start/pie_status
+        to run Play In Editor instead of waiting inside a script.
+
+        Args:
+            code: Python source to execute.
+        """
+        return _send("run_python", {"code": code})
+
+    @mcp.tool()
+    def pie_start(ctx: Context) -> Dict[str, Any]:
+        """Start Play In Editor. It begins on the next editor tick; poll pie_status."""
+        return _send("pie_start", {})
+
+    @mcp.tool()
+    def pie_stop(ctx: Context) -> Dict[str, Any]:
+        """Stop Play In Editor."""
+        return _send("pie_stop", {})
+
+    @mcp.tool()
+    def pie_status(ctx: Context) -> Dict[str, Any]:
+        """Whether Play In Editor is currently running."""
+        return _send("pie_status", {})

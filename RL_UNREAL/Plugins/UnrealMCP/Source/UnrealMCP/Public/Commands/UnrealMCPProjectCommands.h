@@ -17,4 +17,8 @@ public:
 private:
     // Specific project command handlers
     TSharedPtr<FJsonObject> HandleCreateInputMapping(const TSharedPtr<FJsonObject>& Params);
+    TSharedPtr<FJsonObject> HandleRunPython(const TSharedPtr<FJsonObject>& Params);
+    TSharedPtr<FJsonObject> HandlePieStart(const TSharedPtr<FJsonObject>& Params);
+    TSharedPtr<FJsonObject> HandlePieStop();
+    TSharedPtr<FJsonObject> HandlePieStatus();
 }; 
