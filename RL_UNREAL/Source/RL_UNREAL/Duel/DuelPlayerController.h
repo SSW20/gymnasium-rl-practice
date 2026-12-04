@@ -51,6 +51,21 @@ private:
 	bool KeyPressed(const FKey& Key) const;
 	/** Test player: approaches, strafes, attacks, guards or dodges the boss's attacks with a human-like delay. */
 	void RunAutoPilot(ACombatCharacter& Fighter);
+	/** Deterministic test scenarios (duel.Scenario): 1 guard up/down, 2 locomotion 8 directions x walk/run/crouch/guard,
+	 *  3 the player's 18 attacks, 4 watch the boss's attacks. Each one requests named screenshots at fixed moments. */
+	void RunScenario(ACombatCharacter& Fighter, int32 Scenario);
+	void Snap(const FString& Name);
+	void FlushSnaps();
+	int32 ScenarioActive = 0;
+	double ScenarioT0 = 0.0;
+	int32 ScenarioStep = -1;
+	double StepT0 = 0.0;
+	int32 StepShots = 0;
+	TWeakObjectPtr<UAnimMontage> WatchedMontage;
+	int32 WatchedShots = 0;
+	double WatchedEndAt = -1.0;
+	TArray<FString> SnapQueue;
+	uint64 LastSnapFrame = 0;
 	bool bAuto = false;
 	TSet<FKey> AutoDown;
 	TSet<FKey> AutoPressed;

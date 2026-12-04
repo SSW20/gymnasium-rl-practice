@@ -19,6 +19,8 @@
 #include "Misc/Parse.h"
 #include "HAL/IConsoleManager.h"
 
+static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
+static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
 static TAutoConsoleVariable<float> CVarDuelBossTurnRate(TEXT("duel.BossTurnRate"), 480.f, TEXT("Degrees per second the boss turns toward the player when free (0 = snap)."));
 
 using namespace DuelRules;
@@ -222,7 +224,7 @@ bool ADuelBossController::IsBlocked()
 	Refresh();
 	if (!bValid) return true;
 	UAnimInstance* Instance = Anim(*Boss.Get());
-	if (Now < FrozenUntil) return true; // the boss stands still for the first seconds of the fight
+	if (Now < FrozenUntil || CVarDuelBossIdle.GetValueOnGameThread() != 0) return true; // the boss stands still for the first seconds of the fight
 	return Boss->bGroggy || (Instance && Instance->GetCurrentActiveMontage());
 }
 
@@ -289,7 +291,8 @@ void ADuelBossController::DoChain()
 	Mask.Init(false, 23);
 	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
 	const int32 Row = (((Band * 4 + FMath::Clamp(Steps - 1, 0, 3)) * 10 + (bLanded ? 3 : 2)) * OpeningLows + BossLow()) * 23;
-	const int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	if (CVarDuelBossCycle.GetValueOnGameThread() != 0) Action = 0; // watch whole combos
 	PlayerHpAtDecision = Player->GetHealthForShowcase();
 	static const TCHAR* Names[] = {TEXT("keep combo"), TEXT("cut combo"), TEXT("cut + retreat"), TEXT("cut + strafe left"), TEXT("cut + strafe right")};
 	LastDecision = FString::Printf(TEXT("chain %d: %s"), Steps, Names[Action]);
@@ -334,7 +337,12 @@ void ADuelBossController::DoOpening()
 	TArray<bool> Mask;
 	Mask.Init(true, 23);
 	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
-	const int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	if (CVarDuelBossCycle.GetValueOnGameThread() != 0)
+	{
+		static int32 CycleIndex = 0;
+		Action = Distance > 200.f ? 1 : 5 + (CycleIndex++ % 18);
+	}
 	PlayerHpAtDecision = Player->GetHealthForShowcase();
 	Move = 0;
 	NextDecision = Now + DecisionInterval;

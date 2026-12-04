@@ -20,6 +20,7 @@
 #include "AnimNotifyState_AttackTrace.h"
 #include "HAL/IConsoleManager.h"
 
+static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
 static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 75.f, TEXT("Minimum distance kept between the two fighters (cm, 0 = off)."));
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
@@ -123,6 +124,12 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		return;
 	}
 	if (!Player) return;
+	if (CVarDuelGod.GetValueOnGameThread() != 0)
+		for (ACombatCharacter* Fighter : {Player, Boss.Get()})
+		{
+			if (Fighter->GetHealthForShowcase() < 5.f) Fighter->SetDuelHP(5.f);
+			if (!Fighter->bGroggy) Fighter->Posture = Fighter->MaxPosture;
+		}
 	// Keep both fighters on the training arena (root-motion attacks, dodges and retreats can carry them off the floor).
 	for (ACombatCharacter* Fighter : {Player, Boss.Get()})
 	{

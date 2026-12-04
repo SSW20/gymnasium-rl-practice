@@ -12,11 +12,16 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
 #include "HAL/IConsoleManager.h"
+#include "UnrealClient.h"
+#include "Misc/Paths.h"
+#include "GameFramework/WorldSettings.h"
 #include "Animation/AnimMontage.h"
 
 using namespace DuelRules;
 
 static TAutoConsoleVariable<int32> CVarDuelAutoPlayer(TEXT("duel.AutoPlayer"), 0, TEXT("1: a scripted test player drives the player's fighter in the playable duel."));
+static TAutoConsoleVariable<int32> CVarDuelScenario(TEXT("duel.Scenario"), 0, TEXT("Test scenario for the playable duel (see ADuelPlayerController::RunScenario)."));
+static TAutoConsoleVariable<float> CVarDuelScenarioSlomo(TEXT("duel.ScenarioSlomo"), 0.25f, TEXT("Time dilation while a test scenario runs (slow motion for frame-by-frame screenshots)."));
 static TAutoConsoleVariable<float> CVarDuelCamArm(TEXT("duel.CamArm"), 480.f, TEXT("Camera boom length."));
 static TAutoConsoleVariable<float> CVarDuelCamHeight(TEXT("duel.CamHeight"), 35.f, TEXT("Camera socket height offset."));
 static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, TEXT("Camera socket shoulder offset."));
@@ -91,6 +96,120 @@ bool ADuelPlayerController::KeyDown(const FKey& Key) const
 bool ADuelPlayerController::KeyPressed(const FKey& Key) const
 {
 	return bAuto ? AutoPressed.Contains(Key) : WasInputKeyJustPressed(Key);
+}
+
+void ADuelPlayerController::Snap(const FString& Name)
+{
+	SnapQueue.Add(Name);
+}
+
+void ADuelPlayerController::FlushSnaps()
+{
+	// One screenshot request per few frames; the file lands in Saved/DuelShots/auto/<name>.png.
+	if (SnapQueue.Num() == 0 || GFrameCounter < LastSnapFrame + 3) return;
+	const FString File = FPaths::ProjectSavedDir() / TEXT("DuelShots/auto") / (SnapQueue[0] + TEXT(".png"));
+	FScreenshotRequest::RequestScreenshot(File, false, false);
+	UE_LOG(LogTemp, Display, TEXT("DuelSnap %s"), *SnapQueue[0]);
+	SnapQueue.RemoveAt(0);
+	LastSnapFrame = GFrameCounter;
+}
+
+void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenario)
+{
+	AutoDown.Reset();
+	AutoPressed.Reset();
+	ADuelGameMode* Gm = Mode();
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (ScenarioActive != Scenario) { ScenarioActive = Scenario; ScenarioT0 = Now; ScenarioStep = -1; }
+	const double T = Now - ScenarioT0 - 6.0; // let the boss's start freeze pass
+	if (T < 0.0) return;
+	if (AWorldSettings* Settings = GetWorld()->GetWorldSettings())
+	{
+		const float Dilation = FMath::Clamp(CVarDuelScenarioSlomo.GetValueOnGameThread(), 0.05f, 1.f);
+		if (!FMath::IsNearlyEqual(Settings->TimeDilation, Dilation)) Settings->SetTimeDilation(Dilation);
+	}
+	static const TCHAR* Dirs[8] = {TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL")};
+
+	if (Scenario == 1)
+	{
+		// Guard: hold 1.6 s, release 1.4 s; shots right after the press and the release.
+		const int32 Cycle = int32(T / 3.0);
+		if (Cycle >= 2) return;
+		const double Phase = T - Cycle * 3.0;
+		if (Phase < 1.6) { AutoDown.Add(EKeys::RightMouseButton); if (Phase < 0.05) AutoPressed.Add(EKeys::RightMouseButton); }
+		const int32 Step = Cycle * 100 + (Phase < 1.6 ? 0 : 1);
+		if (Step != ScenarioStep) { ScenarioStep = Step; StepT0 = Now; StepShots = 0; }
+		static const float Marks[] = {0.02f, 0.06f, 0.10f, 0.16f, 0.24f, 0.34f, 0.5f};
+		while (StepShots < 7 && Now - StepT0 >= Marks[StepShots])
+		{
+			Snap(FString::Printf(TEXT("guard_%s_c%d_%02d"), Phase < 1.6 ? TEXT("up") : TEXT("down"), Cycle, int32(Marks[StepShots] * 100)));
+			++StepShots;
+		}
+		return;
+	}
+	if (Scenario == 2)
+	{
+		// Locomotion: 8 directions x walk / run / crouch / guard, 1.4 s each.
+		const int32 Step = int32(T / 1.4);
+		if (Step >= 32) return;
+		const int32 ModeIndex = Step / 8, Dir = Step % 8;
+		static const TCHAR* Modes[4] = {TEXT("walk"), TEXT("run"), TEXT("crouch"), TEXT("guard")};
+		const bool bF = Dir == 0 || Dir == 1 || Dir == 7, bB = Dir >= 3 && Dir <= 5, bR = Dir >= 1 && Dir <= 3, bL = Dir >= 5;
+		if (bF) AutoDown.Add(EKeys::W);
+		if (bB) AutoDown.Add(EKeys::S);
+		if (bR) AutoDown.Add(EKeys::D);
+		if (bL) AutoDown.Add(EKeys::A);
+		if (ModeIndex == 1) AutoDown.Add(EKeys::LeftShift);
+		if (ModeIndex == 2) AutoDown.Add(EKeys::LeftControl);
+		if (ModeIndex == 3) { AutoDown.Add(EKeys::RightMouseButton); if (Step != ScenarioStep) AutoPressed.Add(EKeys::RightMouseButton); }
+		if (Step != ScenarioStep) { ScenarioStep = Step; StepT0 = Now; StepShots = 0; }
+		static const float Marks[] = {0.05f, 0.15f, 0.8f, 1.0f, 1.2f};
+		while (StepShots < 5 && Now - StepT0 >= Marks[StepShots])
+		{
+			Snap(FString::Printf(TEXT("loco_%s_%s_%03d"), Modes[ModeIndex], Dirs[Dir], int32(Marks[StepShots] * 100)));
+			++StepShots;
+		}
+		return;
+	}
+	if (Scenario == 3 || Scenario == 4)
+	{
+		// Attacks: the player plays 5..22 in order (3), or the player stands still while the boss cycles its attacks (4).
+		ACombatCharacter* Attacker = Scenario == 3 ? &Fighter : (Gm ? Gm->Boss.Get() : nullptr);
+		if (!Attacker) return;
+		UAnimInstance* Instance = Anim(*Attacker);
+		UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+		const FFighterLog& Log = Scenario == 3 ? Gm->PlayerLog : Gm->BossLog;
+		if (Active && Active == Log.Attack.Get())
+		{
+			if (Active != WatchedMontage.Get()) { WatchedMontage = Active; WatchedShots = 0; WatchedEndAt = -1.0; }
+			static const float Fractions[] = {0.0f, 0.15f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f};
+			const float Fraction = Instance->Montage_GetPosition(Active) / FMath::Max(0.01f, Active->GetPlayLength());
+			while (WatchedShots < 7 && Fraction >= Fractions[WatchedShots])
+			{
+				Snap(FString::Printf(TEXT("%s_%s_%02d"), Scenario == 3 ? TEXT("patk") : TEXT("batk"), *Active->GetName(), int32(Fractions[WatchedShots] * 100)));
+				++WatchedShots;
+			}
+		}
+		else if (WatchedMontage.IsValid())
+		{
+			if (WatchedEndAt < 0.0) WatchedEndAt = Now;
+			if (Now - WatchedEndAt >= 0.12 && WatchedShots < 8)
+			{
+				Snap(FString::Printf(TEXT("%s_%s_99end"), Scenario == 3 ? TEXT("patk") : TEXT("batk"), *WatchedMontage->GetName()));
+				WatchedShots = 8;
+			}
+		}
+		if (Scenario == 3 && CanAct(Fighter) && (!WatchedMontage.IsValid() || (WatchedEndAt > 0.0 && Now - WatchedEndAt > 0.9)))
+		{
+			const int32 Index = ScenarioStep < 0 ? 0 : ScenarioStep + 1;
+			if (Index >= 18) return;
+			ScenarioStep = Index;
+			FaceBoss(Fighter);
+			if (PlayAttack(Fighter, 5 + Index, Gm->PlayerLog)) UE_LOG(LogTemp, Display, TEXT("DuelScenario player attack %d"), 5 + Index);
+			WatchedMontage.Reset();
+		}
+		return;
+	}
 }
 
 void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
@@ -341,8 +460,11 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	ADuelGameMode* Gm = Mode();
 	if (!Fighter || !Gm) return;
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
-	bAuto = CVarDuelAutoPlayer.GetValueOnGameThread() != 0;
-	if (bAuto) RunAutoPilot(*Fighter);
+	const int32 Scenario = CVarDuelScenario.GetValueOnGameThread();
+	bAuto = Scenario != 0 || CVarDuelAutoPlayer.GetValueOnGameThread() != 0;
+	if (Scenario != 0) RunScenario(*Fighter, Scenario);
+	else if (bAuto) RunAutoPilot(*Fighter);
+	FlushSnaps();
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
 	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
 	{

@@ -90,4 +90,5 @@ def main():
     print(json.dumps({k: report[k] for k in ("windows", "last_summary", "results", "boss_decisions", "errors")}, ensure_ascii=False))
     print(out)
 
-main()
+if __name__ == "__main__":
+    main()
