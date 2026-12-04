@@ -33,7 +33,7 @@ void ADuelPlayerController::OnPossess(APawn* InPawn)
 		Fighter->GetCharacterMovement()->bUseControllerDesiredRotation = false;
 		SetControlRotation(FRotator(-12.0, 180.0, 0.0));
 		// Lenient parry and a slower guard raise / lower for the human player.
-		Fighter->ParryWindowSeconds = PlayerParryWindow;
+		Fighter->SetParryWindow(PlayerParryWindow);
 		Fighter->GuardBlendIn = 0.22f;
 		Fighter->GuardBlendOut = 0.30f;
 		GuardLoop = Fighter->GuardPose;

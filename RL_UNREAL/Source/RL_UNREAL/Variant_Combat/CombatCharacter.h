@@ -362,6 +362,7 @@ public:
 	TWeakObjectPtr<UAnimMontage> LocomotionMontage;
 	const UAnimMontage* ActionMontage(const UAnimInstance* Instance) const;
 	/** Playable duel: slower guard raise / lower. */
+	void SetParryWindow(float Seconds) { ParryWindowSeconds = Seconds; }
 	float GuardBlendIn = 0.f;
 	float GuardBlendOut = 0.10f;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
