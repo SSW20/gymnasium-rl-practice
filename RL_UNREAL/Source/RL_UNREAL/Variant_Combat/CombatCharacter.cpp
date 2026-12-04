@@ -673,8 +673,13 @@ void ACombatCharacter::ReleaseDefense()
 	}
 	if (auto* Montage = GuardPoseMontage.Get())
 	{
-		if (auto* Anim = GetMesh()->GetAnimInstance()) Anim->Montage_Stop(GuardBlendOut, Montage);
+		auto* Anim = GetMesh()->GetAnimInstance();
+		// Lower the sword with the transition clip when one is set; it never blocks actions (see ActionMontage).
+		if (Anim && GuardExit && !bGroggy && CurrentHP > 0.f && !UsesLeftGuard() && Anim->Montage_IsActive(Montage))
+			GuardExitMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardExit, TEXT("DefaultSlot"), GuardExitBlendIn, 0.2f, 1.f, 1);
+		else if (Anim) Anim->Montage_Stop(GuardBlendOut, Montage);
 		GuardPoseMontage.Reset();
+		GuardEnterMontage.Reset();
 	}
 }
 
@@ -689,6 +694,26 @@ void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* O
 	if (auto* Anim = GetMesh()->GetAnimInstance(); Anim && GuardPose &&
 		(!ActionMontage(Anim) || ActionMontage(Anim) == Outgoing))
 	{
+		// A fresh raise (no crossfade requested) plays the raise clip once, then crossfades into the loop.
+		if (GuardEnter && BlendInSeconds <= 0.f && !UsesLeftGuard())
+		{
+			// The raise clip's blend-out and the loop's blend-in must be equally long, or the base pose shows through mid-crossfade.
+			const float Handover = FMath::Max(GuardBlendIn, 0.12f);
+			GuardPoseMontage = GuardEnterMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardEnter, TEXT("DefaultSlot"), GuardEnterBlendIn, Handover, 1.f, 1);
+			if (UAnimMontage* Enter = GuardEnterMontage.Get())
+			{
+				FOnMontageBlendingOutStarted BlendingOut;
+				BlendingOut.BindWeakLambda(this, [this, Handover](UAnimMontage* Outgoing, bool bInterrupted)
+				{
+					if (!bInterrupted && Outgoing == GuardPoseMontage.Get() && DefensePressedAt >= 0. && !bGroggy && CurrentHP > 0.f)
+						PlayGuardPose(Handover, Outgoing);
+				});
+				Anim->Montage_SetBlendingOutDelegate(BlendingOut, Enter);
+				UE_LOG(LogCombatCharacter, Display, TEXT("Guard raise started: %s"), *GuardEnter->GetName());
+				return;
+			}
+		}
+		GuardEnterMontage.Reset();
 		GuardPoseMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardPose, TEXT("DefaultSlot"), FMath::Max(BlendInSeconds, GuardBlendIn), GuardBlendOut, 1.f, 100);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Guard pose started: %s"), *GuardPose->GetName());
 	}
@@ -738,7 +763,7 @@ bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 const UAnimMontage* ACombatCharacter::ActionMontage(const UAnimInstance* Instance) const
 {
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
-	return Active && Active == LocomotionMontage.Get() ? nullptr : Active;
+	return Active && (Active == LocomotionMontage.Get() || Active == GuardExitMontage.Get()) ? nullptr : Active;
 }
 
 bool ACombatCharacter::UsesLeftGuard() const

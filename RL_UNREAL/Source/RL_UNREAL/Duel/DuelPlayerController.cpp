@@ -51,6 +51,10 @@ void ADuelPlayerController::OnPossess(APawn* InPawn)
 		Fighter->SetParryWindow(PlayerParryWindow);
 		Fighter->GuardBlendIn = 0.22f;
 		Fighter->GuardBlendOut = 0.30f;
+		// Raise / lower the sword with the bundle's transition clips instead of a plain crossfade.
+		const FString DefenseRoot = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/");
+		Fighter->GuardEnter = LoadObject<UAnimSequenceBase>(nullptr, *(DefenseRoot + TEXT("GhostSamurai_APose2DefenseR_Root.GhostSamurai_APose2DefenseR_Root")));
+		Fighter->GuardExit = LoadObject<UAnimSequenceBase>(nullptr, *(DefenseRoot + TEXT("GhostSamurai_DefenseR2APose_Root.GhostSamurai_DefenseR2APose_Root")));
 		GuardLoop = Fighter->GuardPose;
 	}
 }
@@ -107,6 +111,9 @@ void ADuelPlayerController::FlushSnaps()
 {
 	// One screenshot request per few frames; the file lands in Saved/DuelShots/auto/<name>.png.
 	if (SnapQueue.Num() == 0 || GFrameCounter < LastSnapFrame + 3) return;
+	// "{t}" in a name becomes the game time since SnapOrigin in centiseconds, measured when the shot is actually taken.
+	const FString Stamp = FString::Printf(TEXT("%03d"), FMath::Clamp(int32((GetWorld()->GetTimeSeconds() - SnapOrigin) * 100.0), 0, 999));
+	SnapQueue[0].ReplaceInline(TEXT("{t}"), *Stamp);
 	const FString File = FPaths::ProjectSavedDir() / TEXT("DuelShots/auto") / (SnapQueue[0] + TEXT(".png"));
 	FScreenshotRequest::RequestScreenshot(File, false, false);
 	UE_LOG(LogTemp, Display, TEXT("DuelSnap %s"), *SnapQueue[0]);
@@ -138,13 +145,10 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 		const double Phase = T - Cycle * 3.0;
 		if (Phase < 1.6) { AutoDown.Add(EKeys::RightMouseButton); if (Phase < 0.05) AutoPressed.Add(EKeys::RightMouseButton); }
 		const int32 Step = Cycle * 100 + (Phase < 1.6 ? 0 : 1);
-		if (Step != ScenarioStep) { ScenarioStep = Step; StepT0 = Now; StepShots = 0; }
-		static const float Marks[] = {0.02f, 0.06f, 0.10f, 0.16f, 0.24f, 0.34f, 0.5f};
-		while (StepShots < 7 && Now - StepT0 >= Marks[StepShots])
-		{
-			Snap(FString::Printf(TEXT("guard_%s_c%d_%02d"), Phase < 1.6 ? TEXT("up") : TEXT("down"), Cycle, int32(Marks[StepShots] * 100)));
-			++StepShots;
-		}
+		if (Step != ScenarioStep) { ScenarioStep = Step; StepT0 = Now; StepShots = 0; SnapOrigin = Now; }
+		// As many shots as the capture rate allows during the first 0.8 s, stamped with their real game time.
+		if (Now - StepT0 < 0.8 && SnapQueue.Num() == 0)
+			Snap(FString::Printf(TEXT("guard_%s_c%d_{t}"), Phase < 1.6 ? TEXT("up") : TEXT("down"), Cycle));
 		return;
 	}
 	if (Scenario == 2)
@@ -422,7 +426,8 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	if (bDefending)
 	{
 		// The guard pose montage itself changes between the held guard and the 8 guard-walk loops.
-		if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current))
+		// While the raise clip plays and the fighter stands still, let it finish; it hands over to the loop by itself.
+		if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current) && !(Mode == 0 && Fighter.IsGuardEntering()))
 		{
 			UAnimSequenceBase* Pose = Mode == 5 ? LoadMove(5, Dir) : GuardLoop.Get();
 			if (Pose)

@@ -365,6 +365,12 @@ public:
 	void SetParryWindow(float Seconds) { ParryWindowSeconds = Seconds; }
 	float GuardBlendIn = 0.f;
 	float GuardBlendOut = 0.10f;
+	/** Playable duel: optional raise / lower transition clips played around the guard loop (purely visual; guard timing is unchanged). */
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardEnter;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardExit;
+	float GuardEnterBlendIn = 0.12f;
+	float GuardExitBlendIn = 0.12f;
+	bool IsGuardEntering() const { return GuardEnterMontage.IsValid() && GuardEnterMontage == GuardPoseMontage; }
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> ParryReactionOverride;
@@ -408,6 +414,8 @@ private:
 	double ParryDeadline = -1.0;
 	double DefensePressedAt = -1.0;
 	TWeakObjectPtr<UAnimMontage> GuardPoseMontage;
+	TWeakObjectPtr<UAnimMontage> GuardEnterMontage;
+	TWeakObjectPtr<UAnimMontage> GuardExitMontage;
 	TWeakObjectPtr<UAnimMontage> AttackParryAttempt;
 	FTimerHandle AttackParryTimeout;
 	FTimerHandle GroggyTimer;

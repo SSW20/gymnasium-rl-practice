@@ -66,6 +66,7 @@ private:
 	double WatchedEndAt = -1.0;
 	TArray<FString> SnapQueue;
 	uint64 LastSnapFrame = 0;
+	double SnapOrigin = 0.0;
 	bool bAuto = false;
 	TSet<FKey> AutoDown;
 	TSet<FKey> AutoPressed;
