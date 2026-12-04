@@ -1,0 +1,46 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class ACombatCharacter;
+class UAnimMontage;
+class UAnimInstance;
+
+/**
+ * Combat rules and state helpers shared by the playable duel (player and boss). They repeat, bit for bit, what the
+ * training harness (BossDuel.cpp) does, so that the exported Q tables see the same state and the same damage rules
+ * they were trained on: single big attacks x1.3, combo ramp 0.6..1.0 with a total cap of 2.0, repeating the same
+ * attack group deals x0.5, guarded big attacks cost 3x posture, a dodged attacker loses 4 posture (2 for singles).
+ */
+namespace DuelRules
+{
+	extern const TCHAR* OpeningAttacks[23];
+
+	/** What a fighter did with its attacks: current montage, hit-window ends (combo decision points), last group. */
+	struct FFighterLog
+	{
+		TWeakObjectPtr<UAnimMontage> Attack;
+		TArray<float> ChainEnds;
+		int32 ChainNext = 0;
+		int32 LastGroup = 0;
+	};
+
+	UAnimInstance* Anim(ACombatCharacter& Character);
+	int32 SectorOf(const ACombatCharacter& Origin, const ACombatCharacter& Other);
+	float UpcomingHit(const UAnimMontage* Montage, float Position, int32* HitOrdinal = nullptr, float* HitEnd = nullptr);
+	int32 AttackClass(const UAnimMontage* Montage);
+	void MoveFighter(ACombatCharacter& Character, FVector Direction, float Distance);
+	int32 GroupOf(int32 Action);
+
+	/** Root motion from montages only, animation always ticking. Call once after spawning a fighter. */
+	void Prepare(ACombatCharacter& Character);
+
+	/** Plays opening attack `Action` (5..22) with the training damage rules; returns the montage or null. */
+	UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate = 1.f);
+
+	/** Direction 0 back, 1 left, 2 right. */
+	bool PlayDodge(ACombatCharacter& Character, int32 Direction);
+
+	/** The attacker overextended into a dodge: it loses posture, more for a multi-hit attack. */
+	void PunishDodge(ACombatCharacter& Attacker);
+}

@@ -90,7 +90,17 @@ ABossDuel::ABossDuel()
 void ABossDuel::BeginPlay()
 {
 	Super::BeginPlay();
-	bDefenseStudy = FParse::Value(FCommandLine::Get(), TEXT("DefenseStudyEval="), StudyEvaluationRounds)
+	// Opened normally (editor Play): stay inert, the playable duel (ADuelGameMode) owns the level. The training
+	// harness always passes -BossLockstepPort (or -RuleBoss).
+	{
+		int32 HarnessPort = 0;
+		if (!FParse::Value(FCommandLine::Get(), TEXT("BossLockstepPort="), HarnessPort) && !FParse::Param(FCommandLine::Get(), TEXT("RuleBoss")))
+		{
+			SetActorTickEnabled(false);
+			return;
+		}
+	}
+	bDefenseStudy =FParse::Value(FCommandLine::Get(), TEXT("DefenseStudyEval="), StudyEvaluationRounds)
 		&& FParse::Value(FCommandLine::Get(), TEXT("DefenseStudyTrain="), StudyTrainingRounds)
 		&& StudyEvaluationRounds > 0 && StudyTrainingRounds > 0;
 	// -SplitEval=N -SplitTrain=M: opening-table runs. Rounds [0,N) and the last N rounds replay the same

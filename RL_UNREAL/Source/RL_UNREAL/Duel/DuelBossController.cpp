@@ -1,0 +1,350 @@
+#include "Duel/DuelBossController.h"
+
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "BehaviorTree/BehaviorTree.h"
+#include "BehaviorTree/BehaviorTreeComponent.h"
+#include "BehaviorTree/Composites/BTComposite_Selector.h"
+#include "BehaviorTree/Tasks/BTTask_Wait.h"
+#include "CombatCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Duel/DuelBTNodes.h"
+#include "Duel/DuelGameMode.h"
+#include "Duel/DuelPlayerController.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/Parse.h"
+
+using namespace DuelRules;
+
+namespace
+{
+constexpr float DecisionInterval = 0.28f;  // seconds between the boss's decisions
+constexpr float DefenseReaction = 0.15f;   // a threat must have been visible this long before the boss answers
+constexpr int32 OpeningLows = 48;
+}
+
+ADuelBossController::ADuelBossController()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	Random.Initialize(4242);
+}
+
+ADuelGameMode* ADuelBossController::Mode() const
+{
+	return GetWorld() ? Cast<ADuelGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+}
+
+bool ADuelBossController::LoadTables()
+{
+	FString Prefix;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("BossTable="), Prefix))
+		Prefix = FPaths::Combine(FPaths::ProjectDir(), TEXT("DuelAI"), TEXT("tk23"));
+	FParse::Value(FCommandLine::Get(), TEXT("BossDelta="), TableDelta);
+	TArray<uint8> OpeningBytes, DefenseBytes;
+	if (!FFileHelper::LoadFileToArray(OpeningBytes, *(Prefix + TEXT("_opening.bin")))
+		|| !FFileHelper::LoadFileToArray(DefenseBytes, *(Prefix + TEXT("_defense.bin")))
+		|| OpeningBytes.Num() != 4 * 4 * 10 * OpeningLows * 23 * 4 || DefenseBytes.Num() != 4 * 9 * 3 * 9 * 5 * 4)
+	{
+		UE_LOG(LogTemp, Error, TEXT("DuelBoss: Q tables could not be loaded from %s_opening.bin / _defense.bin"), *Prefix);
+		return false;
+	}
+	Opening.SetNumUninitialized(OpeningBytes.Num() / 4);
+	FMemory::Memcpy(Opening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
+	Defense.SetNumUninitialized(DefenseBytes.Num() / 4);
+	FMemory::Memcpy(Defense.GetData(), DefenseBytes.GetData(), DefenseBytes.Num());
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f)"), *Prefix, TableDelta);
+	return true;
+}
+
+void ADuelBossController::BuildTree()
+{
+	UBehaviorTree* Tree = NewObject<UBehaviorTree>(this, TEXT("BT_DuelBoss"));
+	UBTComposite_Selector* Root = NewObject<UBTComposite_Selector>(Tree, TEXT("Selector_Boss"));
+	Root->NodeName = TEXT("Boss (tk23 Q-table policy)");
+	Tree->RootNode = Root;
+
+	const auto AddChild = [Tree, Root](UBTTaskNode* Task, TOptional<EDuelCondition> Condition)
+	{
+		FBTCompositeChild& Child = Root->Children.AddDefaulted_GetRef();
+		Child.ChildTask = Task;
+		if (Condition.IsSet())
+		{
+			UBTDecorator_DuelCondition* Decorator = NewObject<UBTDecorator_DuelCondition>(Tree);
+			Decorator->Condition = Condition.GetValue();
+			Child.Decorators.Add(Decorator);
+			Child.DecoratorOps.Add(FBTDecoratorLogic(EBTDecoratorLogic::And, 1));
+			Child.DecoratorOps.Add(FBTDecoratorLogic(EBTDecoratorLogic::Test, 0));
+		}
+	};
+	const auto Act = [Tree](EDuelAct What)
+	{
+		UBTTask_DuelAct* Task = NewObject<UBTTask_DuelAct>(Tree);
+		Task->Act = What;
+		return Task;
+	};
+	UBTTask_Wait* Wait = NewObject<UBTTask_Wait>(Tree);
+	Wait->WaitTime = 0.02f;
+	Wait->RandomDeviation = 0.f;
+	AddChild(Act(EDuelAct::Chain), EDuelCondition::ChainPoint);
+	AddChild(Wait, EDuelCondition::Blocked);
+	AddChild(Act(EDuelAct::Hold), EDuelCondition::Cooldown);
+	AddChild(Act(EDuelAct::Defend), EDuelCondition::Threat);
+	AddChild(Act(EDuelAct::Opening), TOptional<EDuelCondition>());
+	RunBehaviorTree(Tree);
+}
+
+void ADuelBossController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	ACombatCharacter* Fighter = Cast<ACombatCharacter>(InPawn);
+	if (!Fighter) return;
+	Boss = Fighter;
+	Fighter->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnBossParried);
+	if (ACombatCharacter* Opponent = Mode() ? Mode()->PlayerCharacter() : nullptr)
+		Opponent->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnPlayerParried);
+	bTablesLoaded = LoadTables();
+	if (!bTablesLoaded) return;
+	NextDecision = GetWorld()->GetTimeSeconds() + 0.6;
+	BuildTree();
+}
+
+void ADuelBossController::OnUnPossess()
+{
+	if (ACombatCharacter* Fighter = Boss.Get()) Fighter->OnParrySucceeded.RemoveDynamic(this, &ADuelBossController::OnBossParried);
+	Super::OnUnPossess();
+}
+
+void ADuelBossController::OnBossParried(AActor* Attacker)
+{
+	// The boss parried the player: cut the player's combo.
+	ADuelGameMode* Gm = Mode();
+	if (Gm && Player.IsValid())
+		if (UAnimInstance* Instance = Anim(*Player.Get())) Instance->Montage_Stop(0.10f, Gm->PlayerLog.Attack.Get());
+}
+
+void ADuelBossController::OnPlayerParried(AActor* Attacker)
+{
+	// The player parried the boss: cut the boss combo, then block its next decision for a stagger.
+	ADuelGameMode* Gm = Mode();
+	if (Gm && Boss.IsValid())
+		if (UAnimInstance* Instance = Anim(*Boss.Get())) Instance->Montage_Stop(0.10f, Gm->BossLog.Attack.Get());
+	NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
+}
+
+int32 ADuelBossController::OpponentHabit() const
+{
+	// What the player has done against the boss's attacks so far: 1 mostly guards or parries, 2 mostly dodges.
+	const int32 Guards = OppReaction[1], Dodges = OppReaction[2];
+	return Guards >= 1 && Guards > Dodges ? 1 : Dodges >= 1 && Dodges > Guards ? 2 : 0;
+}
+
+int32 ADuelBossController::BossLow() const
+{
+	ADuelGameMode* Gm = Mode();
+	return int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + 6 * (Gm ? Gm->BossLog.LastGroup : 0);
+}
+
+void ADuelBossController::SampleReaction()
+{
+	// Once per boss hit, an instant before it lands: how does the player answer? (the opening table's cue slot)
+	ADuelGameMode* Gm = Mode();
+	ADuelPlayerController* PlayerController = Player.IsValid() ? Cast<ADuelPlayerController>(Player->GetController()) : nullptr;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (!Gm || !PlayerController || !Active || Active != Gm->BossLog.Attack.Get() || Distance >= 230.f) return;
+	int32 Ordinal = 0;
+	const float Position = Instance->Montage_GetPosition(Active);
+	const float Hit = UpcomingHit(Active, Position, &Ordinal);
+	const float Remaining = Hit - Position;
+	if (Hit <= 0.f || Remaining <= 0.f || Remaining > 0.06f) return;
+	if (SampledMontage.Get() == Active && SampledOrdinal == Ordinal) return;
+	SampledMontage = Active;
+	SampledOrdinal = Ordinal;
+	const bool bGuard = PlayerController->bGuardHeld || Now - PlayerController->LastGuardAt < 0.6;
+	const bool bDodge = Now - PlayerController->LastDodgeAt < 0.7;
+	OpponentCue = bGuard ? 1 : bDodge ? 2 : 3;
+	++OppReaction[OpponentCue];
+}
+
+void ADuelBossController::Refresh()
+{
+	if (RefreshedFrame == GFrameCounter) return;
+	RefreshedFrame = GFrameCounter;
+	bValid = false;
+	ADuelGameMode* Gm = Mode();
+	if (!Gm) return;
+	if (!Player.IsValid()) Player = Gm->PlayerCharacter();
+	if (!Boss.IsValid() || !Player.IsValid()) return;
+	ACombatCharacter& B = *Boss.Get();
+	ACombatCharacter& P = *Player.Get();
+	if (B.GetHealthForShowcase() <= 0.f || P.GetHealthForShowcase() <= 0.f) return;
+	bValid = true;
+	Now = GetWorld()->GetTimeSeconds();
+	const FVector Delta = P.GetActorLocation() - B.GetActorLocation();
+	Distance = Delta.Size2D();
+	Toward = Delta.GetSafeNormal2D();
+	SampleReaction();
+
+	// The player's attack as the boss sees it (training harness: Tick, boss branch).
+	UAnimInstance* PlayerAnim = Anim(P);
+	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
+	bPlayerAttack = Active && Active == Gm->PlayerLog.Attack.Get();
+	PlayerPosition = bPlayerAttack ? PlayerAnim->Montage_GetPosition(Active) : 0.f;
+	PlayerOrdinal = 0;
+	PlayerHit = bPlayerAttack ? UpcomingHit(Active, PlayerPosition, &PlayerOrdinal) : 0.f;
+	bThreat = bPlayerAttack && PlayerHit > 0.f && Distance < 225.f && PlayerPosition < PlayerHit + 0.04f
+		&& PlayerHit - PlayerPosition <= 0.45f && SectorOf(P, B) == 0;
+	const ADuelPlayerController* PlayerController = Cast<ADuelPlayerController>(P.GetController());
+	const bool bPlayerGuard = PlayerController && (PlayerController->bGuardHeld || P.IsDefending());
+	Phase = bThreat ? int32(PlayerPosition >= PlayerHit - 0.09f)
+		: bPlayerAttack ? (PlayerPosition < PlayerHit ? 5 : PlayerPosition < PlayerHit + 0.10f ? 6 : 7)
+		: P.bGroggy ? 9 : bPlayerGuard ? 4 : Distance > 150.f ? 1 : 0;
+
+	// Face the player whenever the boss is free to act.
+	if (!IsBlocked() && !Toward.IsNearlyZero()) B.SetActorRotation(Toward.Rotation());
+}
+
+bool ADuelBossController::IsBlocked()
+{
+	Refresh();
+	if (!bValid) return true;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	return Boss->bGroggy || (Instance && Instance->GetCurrentActiveMontage());
+}
+
+bool ADuelBossController::InCooldown()
+{
+	Refresh();
+	return bValid && Now < NextDecision;
+}
+
+bool ADuelBossController::IsChainPoint()
+{
+	Refresh();
+	ADuelGameMode* Gm = Mode();
+	if (!bValid || !Gm || Boss->bGroggy) return false;
+	DuelRules::FFighterLog& Log = Gm->BossLog;
+	if (Log.ChainEnds.Num() < 2 || Log.ChainNext >= Log.ChainEnds.Num() - 1) return false;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	const UAnimMontage* Playing = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	return Playing && Playing == Log.Attack.Get() && Instance->Montage_GetPosition(Playing) >= Log.ChainEnds[Log.ChainNext];
+}
+
+bool ADuelBossController::IsThreat()
+{
+	Refresh();
+	if (!bValid || !bThreat) { ThreatMontage.Reset(); ThreatOrdinal = -1; return false; }
+	ADuelGameMode* Gm = Mode();
+	UAnimInstance* PlayerAnim = Anim(*Player.Get());
+	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
+	if (ThreatMontage.Get() != Active || ThreatOrdinal != PlayerOrdinal)
+	{
+		ThreatMontage = const_cast<UAnimMontage*>(Active);
+		ThreatOrdinal = PlayerOrdinal;
+		ThreatSeenAt = Now;
+	}
+	const float Remaining = PlayerHit - PlayerPosition;
+	DefenseHitStep = FMath::Clamp(PlayerOrdinal, 0, 2) + 3 * AttackClass(Active);
+	DefenseTimeBucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
+	(void)Gm;
+	return true;
+}
+
+int32 ADuelBossController::Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta)
+{
+	// Same lookup as the Python learner's greedy choice, random among ties (unvisited rows are all zero).
+	float Best = -FLT_MAX;
+	for (int32 A = 0; A < Count; ++A)
+		if (Mask[A]) Best = FMath::Max(Best, Table[Base + A]);
+	TArray<int32, TInlineAllocator<23>> Ties;
+	for (int32 A = 0; A < Count; ++A)
+		if (Mask[A] && Table[Base + A] >= Best - Delta) Ties.Add(A);
+	return Ties.Num() ? Ties[Random.RandRange(0, Ties.Num() - 1)] : 0;
+}
+
+void ADuelBossController::DoChain()
+{
+	Refresh();
+	ADuelGameMode* Gm = Mode();
+	if (!bValid || !Gm || !bTablesLoaded) return;
+	DuelRules::FFighterLog& Log = Gm->BossLog;
+	const int32 Steps = ++Log.ChainNext;
+	const bool bLanded = Player->GetHealthForShowcase() < PlayerHpAtDecision;
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	TArray<bool> Mask;
+	Mask.Init(false, 23);
+	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
+	const int32 Row = (((Band * 4 + FMath::Clamp(Steps - 1, 0, 3)) * 10 + (bLanded ? 3 : 2)) * OpeningLows + BossLow()) * 23;
+	const int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	PlayerHpAtDecision = Player->GetHealthForShowcase();
+	static const TCHAR* Names[] = {TEXT("keep combo"), TEXT("cut combo"), TEXT("cut + retreat"), TEXT("cut + strafe left"), TEXT("cut + strafe right")};
+	LastDecision = FString::Printf(TEXT("chain %d: %s"), Steps, Names[Action]);
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=2 action=%d (%s)"), Action, *LastDecision);
+	if (Action == 0) return;
+	if (UAnimInstance* Instance = Anim(*Boss.Get())) Instance->Montage_Stop(0.30f, Log.Attack.Get());
+	Log.ChainEnds.Reset();
+	Move = Action >= 2 ? Action : 0;
+	NextDecision = Now + DecisionInterval;
+}
+
+void ADuelBossController::DoDefend()
+{
+	Refresh();
+	if (!bValid || !bTablesLoaded) return;
+	Boss->ReleaseDefense();
+	if (Now - ThreatSeenAt < DefenseReaction) return; // human-like reaction time
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	const int32 Level = Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2;
+	const int32 Row = ((((Band * 9 + DefenseHitStep) * 3 + DefenseTimeBucket) * 9) + Level * 3 + LastDefense) * 5;
+	TArray<bool> Mask;
+	Mask.Init(true, 5);
+	const int32 Action = Choose(Defense, Row, 5, Mask, 0.f);
+	PlayerHpAtDecision = Player->GetHealthForShowcase();
+	Move = 0;
+	NextDecision = Now + DecisionInterval;
+	LastDefense = Action == 1 ? 1 : Action >= 2 ? 2 : 0;
+	static const TCHAR* Names[] = {TEXT("take it"), TEXT("guard / parry"), TEXT("back dodge"), TEXT("left dodge"), TEXT("right dodge")};
+	LastDecision = FString::Printf(TEXT("defense: %s"), Names[Action]);
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=1 action=%d (%s)"), Action, *LastDecision);
+	if (Action == 1) Boss->PressDefense();
+	else if (Action >= 2 && PlayDodge(*Boss.Get(), Action - 2)) PunishDodge(*Player.Get());
+}
+
+void ADuelBossController::DoOpening()
+{
+	Refresh();
+	ADuelGameMode* Gm = Mode();
+	if (!bValid || !Gm || !bTablesLoaded) return;
+	Boss->ReleaseDefense();
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	TArray<bool> Mask;
+	Mask.Init(true, 23);
+	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
+	const int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	PlayerHpAtDecision = Player->GetHealthForShowcase();
+	Move = 0;
+	NextDecision = Now + DecisionInterval;
+	++DecisionCount;
+	static const TCHAR* Moves[] = {TEXT("wait"), TEXT("approach"), TEXT("retreat"), TEXT("strafe left"), TEXT("strafe right")};
+	LastDecision = FString::Printf(TEXT("opening: %s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action]);
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=0 action=%d (%s) band=%d cue=%d phase=%d low=%d"), Action, *LastDecision, Band, OpponentCue, Phase, BossLow());
+	if (Action < 5) Move = Action;
+	else PlayAttack(*Boss.Get(), Action, Gm->BossLog);
+}
+
+bool ADuelBossController::DoHold(float DeltaSeconds)
+{
+	Refresh();
+	if (!bValid || Now >= NextDecision || IsBlocked()) return true;
+	if (Move != 0 && DeltaSeconds > 0.f)
+	{
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward);
+		const FVector Direction = Move == 1 ? Toward : Move == 2 ? -Toward : Move == 3 ? -Side : Side;
+		MoveFighter(*Boss.Get(), Direction, 260.f * DeltaSeconds);
+	}
+	return false;
+}

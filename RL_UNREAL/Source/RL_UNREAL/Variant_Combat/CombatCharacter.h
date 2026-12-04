@@ -353,6 +353,9 @@ public:
 	// The showcase selects each successful reaction explicitly; gameplay samples both.
 	TOptional<bool> DeflectOverride;
 	void PressGuardOnly();
+	/** Playable duel: is a defense press currently held, and is this montage the guard pose or a guard hit reaction. */
+	bool IsDefending() const { return DefensePressedAt >= 0.; }
+	bool IsGuardMontage(const UAnimMontage* Montage) const { return Montage && (Montage == GuardPoseMontage.Get() || Montage == GuardHitMontage.Get()); }
 	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr);
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
