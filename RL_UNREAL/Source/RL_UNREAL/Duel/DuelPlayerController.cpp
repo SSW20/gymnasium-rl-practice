@@ -300,6 +300,26 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 			StepT0 += 0.2;
 		}
 	}
+	if (Scenario == 8)
+	{
+		// Dodges: back, left, right in turn every 1.6 s (boss idle); shots every 0.1 s for 1.3 s.
+		const int32 Index = int32(T / 1.6);
+		if (Index >= 6) return;
+		static const FKey* Keys[3] = {nullptr, &EKeys::A, &EKeys::D};
+		static const TCHAR* Names[3] = {TEXT("B"), TEXT("L"), TEXT("R")};
+		if (Index > ScenarioStep && CanAct(Fighter))
+		{
+			ScenarioStep = Index;
+			SnapOrigin = StepT0 = Now;
+			AutoPressed.Add(EKeys::SpaceBar);
+		}
+		if (ScenarioStep >= 0 && Keys[ScenarioStep % 3] && Now - SnapOrigin < 0.2) AutoDown.Add(*Keys[ScenarioStep % 3]);
+		if (ScenarioStep >= 0 && Now >= StepT0 && Now - SnapOrigin < 1.3)
+		{
+			Snap(FString::Printf(TEXT("dodge_%d%s_{t}"), ScenarioStep, Names[ScenarioStep % 3]));
+			StepT0 += 0.1;
+		}
+	}
 	if (Scenario == 7)
 	{
 		// Posture break: every 4 s the boss (duel.DeathWho 0) or the player (1) loses all posture; shots every 0.15 s for 2.2 s.
