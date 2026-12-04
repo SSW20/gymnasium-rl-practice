@@ -11,8 +11,13 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
+#include "HAL/IConsoleManager.h"
+#include "Animation/AnimMontage.h"
 
 using namespace DuelRules;
+
+static TAutoConsoleVariable<int32> CVarDuelAutoPlayer(TEXT("duel.AutoPlayer"), 0, TEXT("1: a scripted test player drives the player's fighter in the playable duel."));
+static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
 ADuelGameMode* ADuelPlayerController::Mode() const
 {
@@ -61,12 +66,118 @@ bool ADuelPlayerController::CanCancel(ACombatCharacter& Fighter) const
 	return Position >= Log.ChainEnds[0] && Position < Log.ChainEnds.Last();
 }
 
-void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter)
+void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSeconds)
 {
+	// Snap when an action starts (DeltaSeconds < 0); otherwise turn at a limited rate so the body never pops around.
 	ADuelGameMode* Gm = Mode();
 	if (!Gm || !Gm->Boss) return;
 	const FVector Direction = (Gm->Boss->GetActorLocation() - Fighter.GetActorLocation()).GetSafeNormal2D();
-	if (!Direction.IsNearlyZero()) Fighter.SetActorRotation(Direction.Rotation());
+	if (Direction.IsNearlyZero()) return;
+	const float Rate = CVarDuelPlayerTurnRate.GetValueOnGameThread();
+	if (DeltaSeconds < 0.f || Rate <= 0.f) Fighter.SetActorRotation(Direction.Rotation());
+	else Fighter.SetActorRotation(FMath::RInterpConstantTo(Fighter.GetActorRotation(), Direction.Rotation(), DeltaSeconds, Rate));
+}
+
+bool ADuelPlayerController::KeyDown(const FKey& Key) const
+{
+	return bAuto ? AutoDown.Contains(Key) : IsInputKeyDown(Key);
+}
+
+bool ADuelPlayerController::KeyPressed(const FKey& Key) const
+{
+	return bAuto ? AutoPressed.Contains(Key) : WasInputKeyJustPressed(Key);
+}
+
+void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
+{
+	AutoDown.Reset();
+	AutoPressed.Reset();
+	ADuelGameMode* Gm = Mode();
+	ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
+	if (!Boss || Boss->GetHealthForShowcase() <= 0.f) return;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const float Distance = FVector::Dist2D(Boss->GetActorLocation(), Fighter.GetActorLocation());
+
+	// The boss's next hit, in seconds, like a player reading the wind-up.
+	float TimeToHit = 99.f, TimeToHitEnd = 0.f;
+	if (UAnimInstance* BossAnim = Anim(*Boss))
+	{
+		const UAnimMontage* Active = BossAnim->GetCurrentActiveMontage();
+		if (Active && Active == Gm->BossLog.Attack.Get())
+		{
+			const float Position = BossAnim->Montage_GetPosition(Active);
+			const float Rate = FMath::Max(0.05f, BossAnim->Montage_GetPlayRate(Active) * Active->RateScale);
+			float HitEnd = 0.f;
+			const float Hit = UpcomingHit(Active, Position, nullptr, &HitEnd);
+			if (Hit > 0.f)
+			{
+				TimeToHit = FMath::Max(0.f, Hit - Position) / Rate;
+				TimeToHitEnd = FMath::Max(0.f, HitEnd - Position) / Rate;
+			}
+		}
+	}
+
+	if (TimeToHit < 0.5f && Distance < 300.f && Now >= AutoGuardUntil)
+	{
+		if (AutoReactAt < 0.0)
+		{
+			AutoReactAt = Now + AutoRandom.FRandRange(0.10f, 0.22f);
+			const float Roll = AutoRandom.FRand();
+			AutoChoice = Roll < 0.55f ? 1 : Roll < 0.85f ? 2 : 0; // 1 guard, 2 dodge, 0 eat it
+		}
+		if (Now >= AutoReactAt)
+		{
+			if (AutoChoice == 1) { AutoGuardUntil = Now + TimeToHitEnd + AutoRandom.FRandRange(0.15f, 0.5f); AutoPressed.Add(EKeys::RightMouseButton); }
+			else if (AutoChoice == 2)
+			{
+				AutoPressed.Add(EKeys::SpaceBar);
+				const float Side = AutoRandom.FRand();
+				if (Side < 0.35f) AutoDown.Add(EKeys::A); else if (Side < 0.7f) AutoDown.Add(EKeys::D);
+			}
+			AutoChoice = 0;
+		}
+	}
+	else if (TimeToHit >= 0.5f) AutoReactAt = -1.0;
+
+	if (Now < AutoGuardUntil)
+	{
+		AutoDown.Add(EKeys::RightMouseButton);
+		// Sometimes step while guarding (guard walk).
+		for (const FKey& Key : AutoMoveKeys) if (Key == EKeys::A || Key == EKeys::D || Key == EKeys::S) AutoDown.Add(Key);
+		return;
+	}
+
+	if (Now >= AutoNextThink)
+	{
+		AutoNextThink = Now + AutoRandom.FRandRange(0.25f, 0.45f);
+		if (Now >= AutoMoveUntil) AutoMoveKeys.Reset();
+		const float Roll = AutoRandom.FRand();
+		if (Distance > 480.f) { AutoMoveKeys = {EKeys::W, EKeys::LeftShift}; AutoMoveUntil = Now + 0.6; }
+		else if (Distance > 230.f)
+		{
+			AutoMoveKeys = {EKeys::W};
+			if (Roll < 0.3f) AutoMoveKeys.Add(AutoRandom.FRand() < 0.5f ? EKeys::A : EKeys::D);
+			AutoMoveUntil = Now + 0.4;
+		}
+		else if (Distance < 110.f) { AutoMoveKeys = {EKeys::S}; AutoMoveUntil = Now + 0.4; }
+		else if (Roll < 0.42f)
+		{
+			const float Pick = AutoRandom.FRand();
+			const FKey Key = Pick < 0.45f ? EKeys::LeftMouseButton : Pick < 0.7f ? EKeys::E : Pick < 0.8f ? EKeys::One
+				: Pick < 0.87f ? EKeys::Two : Pick < 0.93f ? EKeys::Q : EKeys::R;
+			AutoPressed.Add(Key);
+			AutoMoveKeys.Reset();
+		}
+		else if (Roll < 0.75f)
+		{
+			AutoMoveKeys = {AutoRandom.FRand() < 0.5f ? EKeys::A : EKeys::D};
+			if (AutoRandom.FRand() < 0.3f) AutoMoveKeys.Add(AutoRandom.FRand() < 0.5f ? EKeys::W : EKeys::S);
+			if (AutoRandom.FRand() < 0.08f) AutoMoveKeys.Add(EKeys::LeftControl);
+			AutoMoveUntil = Now + AutoRandom.FRandRange(0.5f, 1.2f);
+		}
+		else if (Now >= AutoMoveUntil) AutoMoveKeys.Reset();
+	}
+	for (const FKey& Key : AutoMoveKeys) AutoDown.Add(Key);
 }
 
 void ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
@@ -109,7 +220,7 @@ void ADuelPlayerController::Dodge(ACombatCharacter& Fighter)
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
-	const int32 Direction = IsInputKeyDown(EKeys::A) ? 1 : IsInputKeyDown(EKeys::D) ? 2 : 0;
+	const int32 Direction = KeyDown(EKeys::A) ? 1 : KeyDown(EKeys::D) ? 2 : 0;
 	if (PlayDodge(Fighter, Direction))
 	{
 		LastDodgeAt = GetWorld()->GetTimeSeconds();
@@ -147,8 +258,8 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	if (!Instance) return false;
 	const bool bMoving = Forward != 0.f || Right != 0.f;
 	const bool bDefending = Fighter.IsDefending();
-	const bool bCrouch = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::C);
-	const bool bRun = IsInputKeyDown(EKeys::LeftShift) && !bCrouch && !bDefending;
+	const bool bCrouch = KeyDown(EKeys::LeftControl) || KeyDown(EKeys::C);
+	const bool bRun = KeyDown(EKeys::LeftShift) && !bCrouch && !bDefending;
 
 	// Direction of the input relative to the way the fighter faces: 0 F, 1 FR, 2 R, 3 BR, 4 B, 5 BL, 6 L, 7 FL.
 	int32 Dir = 0;
@@ -217,6 +328,8 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	ADuelGameMode* Gm = Mode();
 	if (!Fighter || !Gm) return;
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
+	bAuto = CVarDuelAutoPlayer.GetValueOnGameThread() != 0;
+	if (bAuto) RunAutoPilot(*Fighter);
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
 	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
 	{
@@ -228,7 +341,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (Fighter->GetHealthForShowcase() <= 0.f) return;
 
 	// Camera: locked on the boss, or free mouse look.
-	if (WasInputKeyJustPressed(EKeys::Tab) || WasInputKeyJustPressed(EKeys::MiddleMouseButton)) bLockOn = !bLockOn;
+	if (KeyPressed(EKeys::Tab) || KeyPressed(EKeys::MiddleMouseButton)) bLockOn = !bLockOn;
 	if (bLockOn && Gm->Boss)
 	{
 		const FVector Direction = (Gm->Boss->GetActorLocation() - Fighter->GetActorLocation()).GetSafeNormal2D();
@@ -248,9 +361,9 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	// montages carry their own root motion, so the capsule is only pushed by input when no animation is available.
 	if (CanAct(*Fighter))
 	{
-		const float Forward = (IsInputKeyDown(EKeys::W) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::S) ? 1.f : 0.f);
-		const float Right = (IsInputKeyDown(EKeys::D) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::A) ? 1.f : 0.f);
-		if (bLockOn) FaceBoss(*Fighter);
+		const float Forward = (KeyDown(EKeys::W) ? 1.f : 0.f) - (KeyDown(EKeys::S) ? 1.f : 0.f);
+		const float Right = (KeyDown(EKeys::D) ? 1.f : 0.f) - (KeyDown(EKeys::A) ? 1.f : 0.f);
+		if (bLockOn) FaceBoss(*Fighter, DeltaSeconds);
 		const bool bAnimated = UpdateLocomotion(*Fighter, Forward, Right);
 		if (!bAnimated && !Fighter->IsDefending() && (Forward != 0.f || Right != 0.f)) Fighter->DoMove(Right, Forward);
 		FVector Location = Fighter->GetActorLocation();
@@ -261,23 +374,23 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	else StateText.Reset();
 
 	// Guard: hold the right mouse button; pressing it again after a hit or an attack re-enters the guard.
-	if (WasInputKeyJustPressed(EKeys::RightMouseButton)) { bGuardHeld = true; Guard(*Fighter); }
-	else if (bGuardHeld && IsInputKeyDown(EKeys::RightMouseButton) && !Fighter->IsDefending() && CanAct(*Fighter)) Guard(*Fighter);
-	if (!IsInputKeyDown(EKeys::RightMouseButton) && bGuardHeld)
+	if (KeyPressed(EKeys::RightMouseButton)) { bGuardHeld = true; Guard(*Fighter); }
+	else if (bGuardHeld && KeyDown(EKeys::RightMouseButton) && !Fighter->IsDefending() && CanAct(*Fighter)) Guard(*Fighter);
+	if (!KeyDown(EKeys::RightMouseButton) && bGuardHeld)
 	{
 		bGuardHeld = false;
 		Fighter->ReleaseDefense();
 	}
 
-	if (WasInputKeyJustPressed(EKeys::SpaceBar)) Dodge(*Fighter);
+	if (KeyPressed(EKeys::SpaceBar)) Dodge(*Fighter);
 
 	// Attacks: the same 18 openers the boss picks from.
-	if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) { Attack(*Fighter, 8 + (LightIndex++ % 4)); }
-	if (WasInputKeyJustPressed(EKeys::E)) { Attack(*Fighter, 12 + (HeavyIndex++ % 6)); }
-	if (WasInputKeyJustPressed(EKeys::Q)) { Attack(*Fighter, 20 + (ComboIndex++ % 3)); }
-	if (WasInputKeyJustPressed(EKeys::One)) Attack(*Fighter, 5);
-	if (WasInputKeyJustPressed(EKeys::Two)) Attack(*Fighter, 6);
-	if (WasInputKeyJustPressed(EKeys::Three)) Attack(*Fighter, 7);
-	if (WasInputKeyJustPressed(EKeys::R)) Attack(*Fighter, 18);
-	if (WasInputKeyJustPressed(EKeys::F)) Attack(*Fighter, 19);
+	if (KeyPressed(EKeys::LeftMouseButton)) { Attack(*Fighter, 8 + (LightIndex++ % 4)); }
+	if (KeyPressed(EKeys::E)) { Attack(*Fighter, 12 + (HeavyIndex++ % 6)); }
+	if (KeyPressed(EKeys::Q)) { Attack(*Fighter, 20 + (ComboIndex++ % 3)); }
+	if (KeyPressed(EKeys::One)) Attack(*Fighter, 5);
+	if (KeyPressed(EKeys::Two)) Attack(*Fighter, 6);
+	if (KeyPressed(EKeys::Three)) Attack(*Fighter, 7);
+	if (KeyPressed(EKeys::R)) Attack(*Fighter, 18);
+	if (KeyPressed(EKeys::F)) Attack(*Fighter, 19);
 }

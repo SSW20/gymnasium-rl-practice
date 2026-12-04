@@ -7,6 +7,7 @@
 
 class ACombatCharacter;
 class ADuelBossController;
+class UAnimMontage;
 
 /**
  * Playable duel: you (third person, same moves as the boss) against the boss driven by the trained Q table through a
@@ -41,4 +42,29 @@ private:
 	double OverAt = 0.0;
 	void SpawnScenery();
 	void SpawnBoss();
+
+	/** Measurements for tuning the animations (logged as "DuelMetric ..."): hit windows that whiff, turning pops. */
+	struct FWindowTrack
+	{
+		TWeakObjectPtr<UAnimMontage> Montage;
+		int32 Window = -1;
+		float TargetHp = 0.f;
+		float TargetPosture = 0.f;
+		float MinDistance = 0.f;
+		bool bTargetDodging = false;
+	};
+	struct FTurnTrack
+	{
+		float LastYaw = 0.f;
+		bool bHasYaw = false;
+		float MaxStep = 0.f;
+		int32 Pops = 0;
+	};
+	FWindowTrack BossWindow, PlayerWindow;
+	FTurnTrack BossTurn, PlayerTurn;
+	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {};
+	double NextSummary = 0.0;
+	void TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& Target, const DuelRules::FFighterLog& Log, FWindowTrack& Track, int32 Who);
+	void TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds);
+	void LogSummary();
 };

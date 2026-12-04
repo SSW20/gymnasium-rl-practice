@@ -15,7 +15,7 @@ constexpr float RepeatScale = 0.5f;
 constexpr float GuardBreak = 3.0f;
 constexpr float DodgePunish = 4.0f;
 
-// Index = Python OPENING_ACTIONS number. Names resolve to /Game/CombatSandbox/AM_Boss_<name>.
+// Index = Python OPENING_ACTIONS number. Names resolve to /Game/DuelPlay/AM_Boss_<name> (copies of /Game/CombatSandbox; training uses the originals).
 const TCHAR* OpeningAttacks[23] = {
 	nullptr, nullptr, nullptr, nullptr, nullptr,
 	TEXT("Attack01_1_ALL"), TEXT("Attack02_1_ALL"), TEXT("Attack03_1_ALL"),
@@ -94,7 +94,7 @@ void Prepare(ACombatCharacter& Character)
 UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate)
 {
 	if (Action < 5 || Action > 22 || !OpeningAttacks[Action]) return nullptr;
-	const FString Path = FString::Printf(TEXT("/Game/CombatSandbox/AM_Boss_%s"), OpeningAttacks[Action]);
+	const FString Path = FString::Printf(TEXT("/Game/DuelPlay/AM_Boss_%s"), OpeningAttacks[Action]);
 	auto* Montage = LoadObject<UAnimMontage>(nullptr, *Path);
 	UAnimInstance* Instance = Anim(Character);
 	if (!Montage || !Instance || Instance->Montage_Play(Montage, Rate) <= 0.f) return nullptr;

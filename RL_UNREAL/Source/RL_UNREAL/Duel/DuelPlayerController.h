@@ -45,7 +45,23 @@ private:
 	ADuelGameMode* Mode() const;
 	bool CanAct(ACombatCharacter& Fighter) const;
 	bool CanCancel(ACombatCharacter& Fighter) const;
-	void FaceBoss(ACombatCharacter& Fighter);
+	void FaceBoss(ACombatCharacter& Fighter, float DeltaSeconds = -1.f);
+	/** Real keyboard / mouse, or the autopilot's virtual keys when duel.AutoPlayer is on. */
+	bool KeyDown(const FKey& Key) const;
+	bool KeyPressed(const FKey& Key) const;
+	/** Test player: approaches, strafes, attacks, guards or dodges the boss's attacks with a human-like delay. */
+	void RunAutoPilot(ACombatCharacter& Fighter);
+	bool bAuto = false;
+	TSet<FKey> AutoDown;
+	TSet<FKey> AutoPressed;
+	TSet<FKey> AutoHeldLast;
+	double AutoNextThink = 0.0;
+	double AutoReactAt = -1.0;
+	double AutoGuardUntil = -1.0;
+	double AutoMoveUntil = 0.0;
+	int32 AutoChoice = 0;
+	TArray<FKey> AutoMoveKeys;
+	FRandomStream AutoRandom{1234};
 	void Attack(ACombatCharacter& Fighter, int32 Action);
 	void Guard(ACombatCharacter& Fighter);
 	void Dodge(ACombatCharacter& Fighter);

@@ -17,6 +17,9 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "AnimNotifyState_AttackTrace.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimInstance.h"
 
 namespace
 {
@@ -117,6 +120,15 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		return;
 	}
 	if (!Player) return;
+	TrackWindows(*Boss, *Player, BossLog, BossWindow, 0);
+	TrackWindows(*Player, *Boss, PlayerLog, PlayerWindow, 1);
+	TrackTurn(*Boss, BossTurn, DeltaSeconds);
+	TrackTurn(*Player, PlayerTurn, DeltaSeconds);
+	if (GetWorld()->GetTimeSeconds() >= NextSummary)
+	{
+		if (NextSummary > 0.0) LogSummary();
+		NextSummary = GetWorld()->GetTimeSeconds() + 15.0;
+	}
 	const bool bBossDown = Boss->GetHealthForShowcase() <= 0.f;
 	const bool bPlayerDown = Player->GetHealthForShowcase() <= 0.f;
 	if (bBossDown || bPlayerDown)
@@ -131,4 +143,79 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 void ADuelGameMode::Restart()
 {
 	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
+}
+
+void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& Target, const DuelRules::FFighterLog& Log, FWindowTrack& Track, int32 Who)
+{
+	// Which hit window (attack trace notify) of the attacker's current attack montage is open right now.
+	UAnimInstance* Instance = Attacker.GetMesh()->GetAnimInstance();
+	UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	int32 Window = -1;
+	if (Active && Active == Log.Attack.Get())
+	{
+		const float Position = Instance->Montage_GetPosition(Active);
+		int32 Ordinal = 0;
+		for (const FAnimNotifyEvent& Event : Active->Notifies)
+		{
+			if (!Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass)) continue;
+			if (Position >= Event.GetTriggerTime() && Position <= Event.GetTriggerTime() + Event.GetDuration()) { Window = Ordinal; break; }
+			++Ordinal;
+		}
+	}
+	const float Distance = FVector::Dist2D(Attacker.GetActorLocation(), Target.GetActorLocation());
+	const bool bSame = Track.Window >= 0 && Window == Track.Window && Active == Track.Montage.Get();
+	if (Track.Window >= 0 && !bSame)
+	{
+		// The window closed: what did it do to the target?
+		const bool bHit = Target.GetHealthForShowcase() < Track.TargetHp - 1e-3f;
+		const bool bGuard = !bHit && Target.Posture < Track.TargetPosture - 1e-3f;
+		const TCHAR* Outcome = bHit ? TEXT("hit") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : TEXT("whiff");
+		++Windows[Who];
+		(bHit ? Hits[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : Whiffs[Who])++;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric window who=%s attack=%s idx=%d outcome=%s mindist=%.0f"),
+			Who == 0 ? TEXT("boss") : TEXT("player"), *GetNameSafe(Track.Montage.Get()), Track.Window, Outcome, Track.MinDistance);
+		Track.Window = -1;
+	}
+	if (Window >= 0 && !bSame)
+	{
+		Track.Montage = Active;
+		Track.Window = Window;
+		Track.TargetHp = Target.GetHealthForShowcase();
+		Track.TargetPosture = Target.Posture;
+		Track.MinDistance = Distance;
+		Track.bTargetDodging = false;
+	}
+	if (Track.Window >= 0)
+	{
+		Track.MinDistance = FMath::Min(Track.MinDistance, Distance);
+		if (UAnimInstance* TargetAnim = Target.GetMesh()->GetAnimInstance())
+		{
+			const UAnimMontage* TargetActive = TargetAnim->GetCurrentActiveMontage();
+			if (TargetActive && TargetActive->GetName().Contains(TEXT("Dodge"))) Track.bTargetDodging = true;
+		}
+	}
+}
+
+void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds)
+{
+	// A turn faster than 900 deg/s in a single frame reads as a pop.
+	const float Yaw = Fighter.GetActorRotation().Yaw;
+	if (Track.bHasYaw && DeltaSeconds > 0.f)
+	{
+		const float Step = FMath::Abs(FRotator::NormalizeAxis(Yaw - Track.LastYaw));
+		Track.MaxStep = FMath::Max(Track.MaxStep, Step);
+		if (Step / DeltaSeconds > 900.f && Step > 12.f) ++Track.Pops;
+	}
+	Track.LastYaw = Yaw;
+	Track.bHasYaw = true;
+}
+
+void ADuelGameMode::LogSummary()
+{
+	for (int32 Who = 0; Who < 2; ++Who)
+	{
+		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d whiff=%d turnpops=%d maxturnstep=%.1f"),
+			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep);
+	}
 }

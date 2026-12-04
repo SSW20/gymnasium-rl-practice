@@ -17,6 +17,9 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/Parse.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<float> CVarDuelBossTurnRate(TEXT("duel.BossTurnRate"), 480.f, TEXT("Degrees per second the boss turns toward the player when free (0 = snap)."));
 
 using namespace DuelRules;
 
@@ -207,7 +210,11 @@ void ADuelBossController::Refresh()
 		: P.bGroggy ? 9 : bPlayerGuard ? 4 : Distance > 150.f ? 1 : 0;
 
 	// Face the player whenever the boss is free to act.
-	if (!IsBlocked() && !Toward.IsNearlyZero()) B.SetActorRotation(Toward.Rotation());
+	if (!IsBlocked() && !Toward.IsNearlyZero())
+	{
+		const float Rate = CVarDuelBossTurnRate.GetValueOnGameThread();
+		B.SetActorRotation(Rate <= 0.f ? Toward.Rotation() : FMath::RInterpConstantTo(B.GetActorRotation(), Toward.Rotation(), GetWorld()->GetDeltaSeconds(), Rate));
+	}
 }
 
 bool ADuelBossController::IsBlocked()
