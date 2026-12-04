@@ -16,7 +16,9 @@ prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
 s._port[0] = 9800  # keep clear of the training run ports
-s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0), "wk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
+s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0), "wk": (0.5, 2.0), "xk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
+if prefix == "xk":
+    s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
 if prefix == "uk":
     s.GUARD_BREAK, s.DODGE_PUNISH = 3.0, 4.0
 if prefix == "wk":

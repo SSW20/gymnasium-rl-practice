@@ -30,6 +30,8 @@ GUARD_BREAK = 0.0  # -GuardBreak: SPAttack guarded hits cost x times the posture
 DODGE_PUNISH = 0.0  # -DodgePunish: dodged attacker loses x posture (combos), x/2 (singles)
 HARD = False  # -HardOpponents: scripted archetypes become extreme (turtle almost always guards, dodger almost always dodges)
 SCRIPTED_SHARE = 0.0  # -OppScriptedShare: fraction of training rounds against the scripted archetypes instead of pool tables
+OPP_POWER = 0.0  # -OppPower: scripted archetypes deal x times the damage
+TYPED = False  # -TypedCounter: fast type-specific counters, twice-as-fast aggressor
 COMBO_CAP = 0.0  # -ComboTotalCap: hit scales of a multi-hit montage sum to at most this (0: off)
 HABIT = False  # -OpponentHabit: opening state carries what the opponent did against recent attacks
 DIVERSITY = 0.0  # learner --diversity-bonus for opening training
@@ -81,7 +83,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=
             f"-SplitEval={EVAL_ROUNDS // workers}", f"-SplitTrain={split_train // workers}",
             f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
-            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), *(["-RepeatRead", f"-RepeatScale={REPEAT_SCALE}"] if REPEAT_SCALE else []), *([f"-ComboTotalCap={COMBO_CAP}"] if COMBO_CAP else []), *([f"-OppScriptedShare={SCRIPTED_SHARE}"] if SCRIPTED_SHARE and split_train > 1 else []), *(["-HardOpponents"] if HARD else []), *([f"-GuardBreak={GUARD_BREAK}"] if GUARD_BREAK else []), *([f"-DodgePunish={DODGE_PUNISH}"] if DODGE_PUNISH else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
+            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), *(["-RepeatRead", f"-RepeatScale={REPEAT_SCALE}"] if REPEAT_SCALE else []), *([f"-ComboTotalCap={COMBO_CAP}"] if COMBO_CAP else []), *([f"-OppScriptedShare={SCRIPTED_SHARE}"] if SCRIPTED_SHARE and split_train > 1 else []), *(["-HardOpponents"] if HARD else []), *([f"-OppPower={OPP_POWER}"] if OPP_POWER else []), *(["-TypedCounter"] if TYPED else []),*([f"-GuardBreak={GUARD_BREAK}"] if GUARD_BREAK else []), *([f"-DodgePunish={DODGE_PUNISH}"] if DODGE_PUNISH else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
             "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
