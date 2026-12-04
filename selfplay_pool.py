@@ -38,6 +38,8 @@ RAMP = False  # -ComboRamp: combo hits deal 0.6, 0.7, 0.8, 0.9, 1.0
 COMBO_SCALE = 1.0  # -ComboDamageScale for every game of this chain
 SP_SCALE = 1.0  # -SingleDamageScale for every game of this chain
 BASE = 5  # existing v0..v5 form the starting pool; v5 was trained under the evaluation conditions
+ALPHA_START, ALPHA_FINAL = 0.08, 0.02  # learner learning rate schedule
+SEED_OFFSET = 0  # added to the training seeds (retries after a bad version use another one)
 OPENING_ROUNDS = 3000
 DEFENSE_ROUNDS = 3000
 MID_EVERY = 500
@@ -133,14 +135,14 @@ def train_step(version, opponent):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     cur_open = MODELS / f"{PREFIX}{version}_opening_q.npy"
     cur_def = MODELS / f"{PREFIX}{version}_defense_q.npy"
-    seed = 100 + version
+    seed = 100 + version + SEED_OFFSET
     # 1. opening table
     name = f"pp-{PREFIX}{version + 1}-open"
     port = next_port(WORKERS)
     run = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run, cur_def, "--opening", cur_open, "--rounds", OPENING_ROUNDS, "--eval-rounds", EVAL_ROUNDS,
                "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS, "--collapse-share", 1.01,
-               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS,
+               "--alpha-start", ALPHA_START, "--alpha-final", ALPHA_FINAL, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS,
                "--diversity-bonus", DIVERSITY]
     finish([run_multi(name, learner, [unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
                                       for i in range(WORKERS)])])
@@ -151,7 +153,7 @@ def train_step(version, opponent):
     run2 = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run2, cur_def, "--opening", new_open, "--train-defense", "--rounds", DEFENSE_ROUNDS,
                "--eval-rounds", EVAL_ROUNDS, "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS,
-               "--collapse-share", 1.01, "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15,
+               "--collapse-share", 1.01, "--alpha-start", ALPHA_START, "--alpha-final", ALPHA_FINAL, "--epsilon-start", 0.25, "--optimistic", 0.15,
                "--seed", seed + 50, "--port", port, "--workers", WORKERS]
     finish([run_multi(name, learner, [unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
                                       for i in range(WORKERS)])])
