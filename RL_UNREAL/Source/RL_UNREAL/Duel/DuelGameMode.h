@@ -63,6 +63,8 @@ private:
 		bool bHasYaw = false;
 		float MaxStep = 0.f;
 		int32 Pops = 0;
+		float IdleTurn = 0.f; // degrees turned in the current in-place turn (no montage playing)
+		float IdleTurnTime = 0.f;
 	};
 	FWindowTrack BossWindow, PlayerWindow;
 	FTurnTrack BossTurn, PlayerTurn;

@@ -296,6 +296,16 @@ void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, floa
 		const float Step = FMath::Abs(FRotator::NormalizeAxis(Yaw - Track.LastYaw));
 		Track.MaxStep = FMath::Max(Track.MaxStep, Step);
 		if (Step / DeltaSeconds > 900.f && Step > 12.f) ++Track.Pops;
+		// In-place turns: rotation while no montage plays (the idle pose's feet do not step).
+		const UAnimInstance* Instance = Fighter.GetMesh() ? Fighter.GetMesh()->GetAnimInstance() : nullptr;
+		const bool bIdle = Instance && !Instance->GetCurrentActiveMontage() && Fighter.GetVelocity().Size2D() < 20.f;
+		if (bIdle && Step > 0.5f) { Track.IdleTurn += Step; Track.IdleTurnTime += DeltaSeconds; }
+		else if (Track.IdleTurn > 0.f)
+		{
+			if (Track.IdleTurn >= 30.f)
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric idleturn who=%s deg=%.0f time=%.2f"), &Track == &BossTurn ? TEXT("boss") : TEXT("player"), Track.IdleTurn, Track.IdleTurnTime);
+			Track.IdleTurn = Track.IdleTurnTime = 0.f;
+		}
 	}
 	Track.LastYaw = Yaw;
 	Track.bHasYaw = true;
