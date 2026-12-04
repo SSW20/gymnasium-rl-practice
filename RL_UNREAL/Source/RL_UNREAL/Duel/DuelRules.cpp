@@ -89,6 +89,22 @@ void Prepare(ACombatCharacter& Character)
 {
 	Character.GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	if (UAnimInstance* Instance = Anim(Character)) Instance->SetRootMotionMode(ERootMotionMode::RootMotionFromMontagesOnly);
+	// Death: the bundle's Die clips (falls in about 2.5 s, then lies still) instead of an instant ragdoll.
+	static IConsoleVariable* Clips = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeathClips"), 1,
+		TEXT("1: a fighter killed in the duel plays a Die clip (front hit: falls backward, Die04/Die09; from behind: falls forward, Die05/Die06); 0: ragdoll. Read at spawn."));
+	static IConsoleVariable* Pick = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeathClip"), -1,
+		TEXT("Death clip index within its pool (-1 random). Test only."));
+	Character.DeathFromFront.Reset();
+	Character.DeathFromBehind.Reset();
+	Character.DeathClipOverride = Pick->GetInt();
+	if (Clips->GetInt() == 0) return;
+	auto Load = [](int32 Index)
+	{
+		const FString Name = FString::Printf(TEXT("GhostSamurai_APose_Die%02d_Root"), Index);
+		return LoadObject<UAnimSequenceBase>(nullptr, *FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Die/%s.%s"), *Name, *Name));
+	};
+	for (int32 Index : {4, 9}) if (UAnimSequenceBase* Clip = Load(Index)) Character.DeathFromFront.Add(Clip);
+	for (int32 Index : {5, 6}) if (UAnimSequenceBase* Clip = Load(Index)) Character.DeathFromBehind.Add(Clip);
 }
 
 UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate)

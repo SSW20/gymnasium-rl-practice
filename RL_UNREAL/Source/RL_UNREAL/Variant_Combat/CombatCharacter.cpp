@@ -526,8 +526,38 @@ void ACombatCharacter::ApplyDamage(float Damage, AActor* DamageCauser, const FVe
 
 }
 
+bool ACombatCharacter::PlayDeathClip()
+{
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	const AActor* Source = LastDamageSource.Get();
+	const bool bBehind = Source && FVector::DotProduct(GetActorForwardVector(), (Source->GetActorLocation() - GetActorLocation()).GetSafeNormal2D()) < -0.3;
+	const TArray<TObjectPtr<UAnimSequenceBase>>& Pool = bBehind && DeathFromBehind.Num() ? DeathFromBehind : DeathFromFront;
+	if (!Anim || Pool.IsEmpty()) return false;
+	UAnimSequenceBase* Clip = Pool[DeathClipOverride >= 0 ? DeathClipOverride % Pool.Num() : FMath::RandRange(0, Pool.Num() - 1)];
+	UAnimMontage* Montage = Clip ? Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), 0.12f, 0.f, 1.f, 1) : nullptr;
+	if (!Montage) return false;
+	// Hold the last (lying) pose instead of blending back to idle.
+	if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage)) Instance->bEnableAutoBlendOut = false;
+	LocomotionMontage.Reset();
+	// Movement stays on while the fall's root motion carries the body; then the capsule is parked.
+	GetWorldTimerManager().SetTimer(DeathSettleTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		GetCharacterMovement()->StopMovementImmediately();
+		GetCharacterMovement()->DisableMovement();
+	}), DeathSettleSeconds, false);
+	UE_LOG(LogCombatCharacter, Display, TEXT("Death clip: %s %s (killer %s)"), *GetName(), *Clip->GetName(), bBehind ? TEXT("behind") : TEXT("front"));
+	return true;
+}
+
 void ACombatCharacter::HandleDeath()
 {
+	if (PlayDeathClip())
+	{
+		LifeBar->SetHiddenInGame(true);
+		// Keep the body on the floor well past the fall (the duel restarts the level 4 s after a death).
+		GetWorld()->GetTimerManager().SetTimer(RespawnTimer, this, &ACombatCharacter::RespawnCharacter, FMath::Max(RespawnTime, DeathSettleSeconds + 10.f), false);
+		return;
+	}
 	// disable movement while we're dead
 	GetCharacterMovement()->DisableMovement();
 
@@ -898,6 +928,7 @@ float ACombatCharacter::TakeDamage(float Damage, struct FDamageEvent const& Dama
 	// have we run out of HP?
 	if (CurrentHP <= 0.0f)
 	{
+		LastDamageSource = DamageCauser;
 		// die
 		HandleDeath();
 	}

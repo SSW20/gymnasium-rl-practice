@@ -371,6 +371,12 @@ public:
 	float GuardEnterBlendIn = 0.12f;
 	float GuardExitBlendIn = 0.12f;
 	bool IsGuardEntering() const { return GuardEnterMontage.IsValid() && GuardEnterMontage == GuardPoseMontage; }
+	/** Playable duel: death clips picked by where the killing blow came from (front → the body falls backward). The clip's
+	 *  root motion carries the fall and the last pose is held. Empty (training, default) = ragdoll as before. */
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeathFromFront;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeathFromBehind;
+	int32 DeathClipOverride = -1;
+	float DeathSettleSeconds = 2.7f;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> ParryReactionOverride;
@@ -389,6 +395,9 @@ public:
 	void EndAttackTraceWindow(const UAnimNotifyState* Window);
 
 private:
+	TWeakObjectPtr<AActor> LastDamageSource;
+	FTimerHandle DeathSettleTimer;
+	bool PlayDeathClip();
 	bool TryGuardContact(AActor* Attacker);
 	bool TryParryMeleeContact(AActor* Attacker);
 	bool UsesLeftGuard() const;

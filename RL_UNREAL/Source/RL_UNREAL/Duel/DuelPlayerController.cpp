@@ -28,6 +28,9 @@ static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, T
 static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -34.f, TEXT("Lock-on camera pitch."));
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
+static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
+static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitch"), -66.f, TEXT("Camera pitch after the player dies (looks down at the body)."));
+static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
 static TAutoConsoleVariable<float> CVarDuelPlayerSnapSmooth(TEXT("duel.PlayerSnapSmooth"), 0.18f, TEXT("Seconds the player's mesh takes to catch up with the instant turn toward the boss when an action starts (0 = the mesh snaps too)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
@@ -269,6 +272,28 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 		if (StepT0 > 0.0 && Now - StepT0 < 1.3 && SnapQueue.Num() == 0 && WatchedMontage.IsValid())
 			Snap(FString::Printf(TEXT("parry_%02d_%s_{t}"), ScenarioStep, *WatchedMontage->GetName().RightChop(8)));
 		return;
+	}
+	if (Scenario == 6)
+	{
+		// Death: half a second in, the boss (duel.DeathWho 0) or the player (1) takes a lethal blow from the other fighter;
+		// shots every 0.2 s of game time for 3.4 s (the fall and the held pose).
+		ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
+		if (!Boss) return;
+		ACombatCharacter* Victim = CVarDuelDeathWho.GetValueOnGameThread() ? &Fighter : Boss;
+		ACombatCharacter* Killer = Victim == Boss ? &Fighter : Boss;
+		if (ScenarioStep < 0 && T >= 0.5)
+		{
+			ScenarioStep = 0;
+			SnapOrigin = StepT0 = Now;
+			if (CVarDuelDeathWho.GetValueOnGameThread() == 2)
+				Victim->SetActorRotation((Victim->GetActorLocation() - Killer->GetActorLocation()).GetSafeNormal2D().Rotation());
+			Victim->ApplyDamage(10000.f, Killer, Victim->GetActorLocation(), FVector::ZeroVector);
+		}
+		if (ScenarioStep >= 0 && Now >= StepT0 && Now - SnapOrigin < 3.4)
+		{
+			Snap(TEXT("death_{t}"));
+			StepT0 += 0.2;
+		}
 	}
 }
 
@@ -528,14 +553,23 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	FlushSnaps();
 	SmoothMeshYaw(*Fighter, DeltaSeconds);
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
+	const bool bDead = Fighter->GetHealthForShowcase() <= 0.f;
 	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
 	{
-		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, CVarDuelCamArm.GetValueOnGameThread(), DeltaSeconds, 6.f);
+		// Dead: the camera rises and backs off so the body, which falls under the shoulder camera, stays in view.
+		const float Arm = bDead ? CVarDuelCamDeathArm.GetValueOnGameThread() : CVarDuelCamArm.GetValueOnGameThread();
+		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, Arm, DeltaSeconds, bDead ? 1.5f : 6.f);
 		Boom->SocketOffset = FVector(0.f, CVarDuelCamSide.GetValueOnGameThread(), CVarDuelCamHeight.GetValueOnGameThread());
 		Boom->bDoCollisionTest = false;
 		Boom->bEnableCameraRotationLag = false;
 	}
-	if (Fighter->GetHealthForShowcase() <= 0.f) return;
+	if (bDead)
+	{
+		FRotator View = GetControlRotation();
+		View.Pitch = FMath::FInterpTo(FRotator::NormalizeAxis(View.Pitch), CVarDuelCamDeathPitch.GetValueOnGameThread(), DeltaSeconds, 1.5f);
+		SetControlRotation(View);
+		return;
+	}
 
 	// Camera: locked on the boss, or free mouse look.
 	if (KeyPressed(EKeys::Tab) || KeyPressed(EKeys::MiddleMouseButton)) bLockOn = !bLockOn;
