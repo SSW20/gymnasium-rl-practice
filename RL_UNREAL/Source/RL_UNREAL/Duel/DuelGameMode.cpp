@@ -153,12 +153,12 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 			if (APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
 				Camera->StartCameraFade(0.f, 1.f, 0.55f, FLinearColor::Black, false, true);
 		}
-		// The winner sheathes the katana once it is free (1.0-2.0 s after the kill) and holds the sheathed pose.
-		if (!bSheathed && Since > 1.0 && Since < 2.0 && CVarDuelVictorySheath.GetValueOnGameThread() != 0)
+		// 1.2 s after the kill the winner sheathes the katana (a combo still running is blended out: the opponent is down) and holds the end pose.
+		if (!bSheathed && Since > 1.2 && Since < 2.6 && CVarDuelVictorySheath.GetValueOnGameThread() != 0)
 		{
 			ACombatCharacter* Winner = Player && Player->GetHealthForShowcase() > 0.f ? Player : Boss->GetHealthForShowcase() > 0.f ? Boss.Get() : nullptr;
 			UAnimInstance* Instance = Winner ? Winner->GetMesh()->GetAnimInstance() : nullptr;
-			if (Instance && !Winner->bGroggy && !Winner->ActionMontage(Instance))
+			if (Instance && !Winner->bGroggy)
 			{
 				bSheathed = true;
 				if (UAnimMontage* Loco = Winner->LocomotionMontage.Get()) Instance->Montage_Stop(0.3f, Loco);
