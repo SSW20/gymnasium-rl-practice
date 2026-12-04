@@ -41,6 +41,7 @@ private:
 	bool bOver = false;
 	double OverAt = 0.0;
 	bool bFadingOut = false;
+	bool bSheathed = false;
 	void SpawnScenery();
 	void SpawnBoss();
 

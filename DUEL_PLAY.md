@@ -78,6 +78,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ParryRecoil` | 0.7 | 패리당한 쪽이 튕겨나는 반동 모션 유지 시간(초), 0이면 예전처럼 바로 멈춤 |
 | `duel.DeathClips` | 1 | 사망 시 래그돌 대신 사망 모션(정면 피격: 뒤로, 등 뒤: 앞으로 쓰러짐) 후 누운 자세 유지 (생성 때 읽음) |
 | `duel.GroggyStagger` / `duel.GroggyRootScale` | 1 / 0.15 | 체간 붕괴(그로기) 때 가드 붕괴 모션 재생, 뒤로 밀리는 거리 배율 (학습처럼 응징 사거리 유지) |
+| `duel.VictorySheath` | 1 | 승자가 상대 사망 1초 뒤 칼을 거두는 동작 (Unarm_1) |
 | `duel.CamDeathArm` / `CamDeathPitch` | 760 / -66 | 플레이어 사망 후 카메라가 올라가 쓰러진 몸을 내려다봄 |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |

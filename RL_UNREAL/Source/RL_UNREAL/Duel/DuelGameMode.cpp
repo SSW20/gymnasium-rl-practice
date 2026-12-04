@@ -22,6 +22,7 @@
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
+static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 75.f, TEXT("Minimum distance kept between the two fighters (cm, 0 = off)."));
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
@@ -148,6 +149,25 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 			bFadingOut = true;
 			if (APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
 				Camera->StartCameraFade(0.f, 1.f, 0.55f, FLinearColor::Black, false, true);
+		}
+		// The winner sheathes the katana once it is free (1.0-2.0 s after the kill) and holds the sheathed pose.
+		if (!bSheathed && Since > 1.0 && Since < 2.0 && CVarDuelVictorySheath.GetValueOnGameThread() != 0)
+		{
+			ACombatCharacter* Winner = Player && Player->GetHealthForShowcase() > 0.f ? Player : Boss->GetHealthForShowcase() > 0.f ? Boss.Get() : nullptr;
+			UAnimInstance* Instance = Winner ? Winner->GetMesh()->GetAnimInstance() : nullptr;
+			if (Instance && !Winner->bGroggy && !Winner->ActionMontage(Instance))
+			{
+				bSheathed = true;
+				if (UAnimMontage* Loco = Winner->LocomotionMontage.Get()) Instance->Montage_Stop(0.3f, Loco);
+				Winner->ReleaseDefense();
+				static const TCHAR* Path = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Common/EquipAndUnarm/GhostSamurai_APose_Unarm_1_Root.GhostSamurai_APose_Unarm_1_Root");
+				UAnimSequenceBase* Clip = LoadObject<UAnimSequenceBase>(nullptr, Path);
+				if (UAnimMontage* Sheath = Clip ? Instance->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), 0.3f, 0.f) : nullptr)
+				{
+					if (FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Sheath)) Playing->bEnableAutoBlendOut = false;
+					UE_LOG(LogTemp, Display, TEXT("DuelVictory sheath %s"), *Winner->GetName());
+				}
+			}
 		}
 		if (Since > 4.0) Restart();
 		return;
