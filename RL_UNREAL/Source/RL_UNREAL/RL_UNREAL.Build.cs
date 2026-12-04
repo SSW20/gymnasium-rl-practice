@@ -8,6 +8,9 @@ public class RL_UNREAL : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+		// Duel/ files use `using namespace DuelRules`, which collides with same-named helpers in BossDuel.cpp when unity-merged.
+		bUseUnity = false;
+
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",
 			"CoreUObject",
