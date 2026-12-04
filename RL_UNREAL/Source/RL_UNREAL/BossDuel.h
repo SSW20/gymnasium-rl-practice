@@ -115,6 +115,11 @@ private:
 	int32 LastGroup[2] = {0, 0}; // 0 boss, 1 opponent
 	// -ComboTotalCap=<x>: the hit scales of a multi-hit montage are shrunk so that their sum is at most x.
 	float ComboTotalCap = 0.f;
+	// -GuardBreak=<x>: single big attacks (SPAttack) cost a guarding defender x times the usual posture per hit.
+	// -DodgePunish=<x>: an attacker whose attack is dodged loses x posture (half for single-hit attacks).
+	float GuardBreak = 0.f;
+	float DodgePunish = 0.f;
+	void PunishDodge(ACombatCharacter& Attacker);
 	int32 OpponentHabit() const;
 	int32 LastDefense = 0;
 	int32 OppLastDefense = 0;

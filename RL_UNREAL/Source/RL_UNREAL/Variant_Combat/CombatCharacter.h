@@ -324,6 +324,9 @@ public:
 	/** Duel experiments: multiplier on damage and posture loss of the attack being played (BossDuel -SingleDamageScale). */
 	float AttackDamageScale = 1.0f;
 	float ComboCapScale = 1.0f;
+	// -GuardBreak: posture lost by a defender per guarded hit of this attacker is multiplied by this.
+	float GuardBreakScale = 1.0f;
+	void ExtraPostureLoss(float Amount);
 
 	/** Duel experiments (-ComboRamp): hits of a multi-hit montage deal 0.6, 0.7, 0.8, 0.9, 1.0 x damage and posture loss. */
 	bool bComboRamp = false;

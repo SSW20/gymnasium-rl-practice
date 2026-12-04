@@ -560,6 +560,11 @@ void ACombatCharacter::RespawnCharacter()
 	Destroy();
 }
 
+void ACombatCharacter::ExtraPostureLoss(float Amount)
+{
+	LosePosture(Amount);
+}
+
 UAnimMontage* ACombatCharacter::PlayDodge(UAnimSequenceBase* Sequence)
 {
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
@@ -711,7 +716,8 @@ bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 		GetWorld()->GetTimeSeconds() - DefensePressedAt < FMath::Max(GuardStartupSeconds, ParryWindowSeconds) ||
 		FVector::DotProduct(GetActorForwardVector(), Attacker->GetActorLocation() - GetActorLocation()) <= 0)
 		return false;
-	LosePosture(GuardPostureLoss);
+	const ACombatCharacter* AttackerCharacter = Cast<ACombatCharacter>(Attacker);
+	LosePosture(GuardPostureLoss * (AttackerCharacter ? AttackerCharacter->GuardBreakScale : 1.f));
 	if (bGroggy) PlayHitReaction(Attacker);
 	else if (Anim && (!Active || Active != GuardHitMontage.Get()))
 	{

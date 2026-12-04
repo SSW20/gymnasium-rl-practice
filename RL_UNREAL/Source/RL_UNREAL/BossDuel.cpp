@@ -122,6 +122,8 @@ void ABossDuel::BeginPlay()
 	bRepeatRead = FParse::Param(FCommandLine::Get(), TEXT("RepeatRead"));
 	FParse::Value(FCommandLine::Get(), TEXT("RepeatScale="), RepeatScale);
 	FParse::Value(FCommandLine::Get(), TEXT("ComboTotalCap="), ComboTotalCap);
+	FParse::Value(FCommandLine::Get(), TEXT("GuardBreak="), GuardBreak);
+	FParse::Value(FCommandLine::Get(), TEXT("DodgePunish="), DodgePunish);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
@@ -378,6 +380,7 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			for (int32 i = 0; i < Hits; ++i) Sum += Character.bComboRamp && Hits >= 2 ? 0.6f + 0.1f * FMath::Min(i, 4) : 1.f;
 			if (Sum > ComboTotalCap) Character.ComboCapScale = ComboTotalCap / Sum;
 		}
+		Character.GuardBreakScale = GuardBreak > 0.f && Montage->GetName().Contains(TEXT("SPAttack")) ? GuardBreak : 1.f;
 		// -RepeatRead: the same attack group twice in a row is read and deals less.
 		int32 Group = 0;
 		for (int32 i = 5; i < 23; ++i)
@@ -531,7 +534,7 @@ void ABossDuel::StepTableOpponent(float DeltaSeconds, float Distance, double Now
 		{
 			static const TCHAR* Directions[] = {TEXT("B"), TEXT("L"), TEXT("R")};
 			const FString Path = FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Dodge/GhostSamurai_APose_Dodge_%s_Root"), Directions[Action - 2]);
-			Opponent->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path));
+			if (Opponent->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path))) PunishDodge(*Boss);
 		}
 		return;
 	}
@@ -695,6 +698,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			const FString Path = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Dodge/GhostSamurai_APose_Dodge_B_Root");
 			if (Opponent->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path)))
 			{
+				PunishDodge(*Boss);
 				NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + 0.55);
 				return;
 			}
@@ -911,6 +915,15 @@ void ABossDuel::RuleDecide(bool bDefense, bool bChain, float Distance, bool bLan
 	ApplyAction(PreviousDecision + 1, Action);
 }
 
+void ABossDuel::PunishDodge(ACombatCharacter& Attacker)
+{
+	// The attacker overextended into a dodge: it loses posture, more for a multi-hit attack.
+	if (DodgePunish <= 0.f) return;
+	const UAnimMontage* Active = Animation(Attacker)->GetCurrentActiveMontage();
+	if (!Active) return;
+	Attacker.ExtraPostureLoss(DodgePunish * (AttackClass(Active) >= 1 ? 1.f : 0.5f));
+}
+
 int32 ABossDuel::OpponentHabit() const
 {
 	// -OpponentHabit: what the opponent has done against the boss's attacks so far this round.
@@ -1015,7 +1028,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 		{
 			static const TCHAR* Directions[] = {TEXT("B"), TEXT("L"), TEXT("R")};
 			const FString Path = FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Dodge/GhostSamurai_APose_Dodge_%s_Root"), Directions[Action-2]);
-			Boss->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path));
+			if (Boss->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path))) PunishDodge(*Opponent);
 		}
 	}
 	else if (Action < 5) Move = Action;
