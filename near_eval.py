@@ -16,9 +16,13 @@ prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
 s._port[0] = 9800  # keep clear of the training run ports
-s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
+s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
 if prefix == "uk":
     s.GUARD_BREAK, s.DODGE_PUNISH = 3.0, 4.0
+if prefix == "vk":
+    s.GUARD_BREAK, s.DODGE_PUNISH = 5.0, 8.0
+if mode == "scripted":
+    s.EVAL_ROUNDS = 288  # more games: per-type shares are noisy at 144
 ARCH = ("aggressor", "turtle", "dodger", "punisher")
 for d in deltas:
     name = f"pp-near{d}-{mode}-{prefix}{version}"
