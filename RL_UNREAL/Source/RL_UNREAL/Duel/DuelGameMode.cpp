@@ -10,7 +10,9 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkyLight.h"
 #include "Components/SkyAtmosphereComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
@@ -39,6 +41,8 @@ void ADuelGameMode::StartPlay()
 	bHarness = FParse::Value(FCommandLine::Get(), TEXT("BossLockstepPort="), Port) || FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	if (bHarness) return;
 	SpawnScenery();
+	// The template's floating life bars and the motion blur only get in the way of this duel (the HUD has its own bars).
+	GetWorld()->Exec(GetWorld(), TEXT("r.MotionBlurQuality 0"));
 }
 
 AActor* ADuelGameMode::ChoosePlayerStart_Implementation(AController* Player)
@@ -58,7 +62,9 @@ void ADuelGameMode::SpawnScenery()
 	UWorld* World = GetWorld();
 	FActorSpawnParameters Parameters;
 	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	if (ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector(0, 0, 500), FRotator(-48.0, 35.0, 0.0), Parameters))
+	bool bHasSun = false;
+	for (TActorIterator<ADirectionalLight> It(World); It; ++It) { bHasSun = true; break; }
+	if (ADirectionalLight* Sun = bHasSun ? nullptr : World->SpawnActor<ADirectionalLight>(FVector(0, 0, 500), FRotator(-48.0, 35.0, 0.0), Parameters))
 	{
 		UDirectionalLightComponent* Light = Cast<UDirectionalLightComponent>(Sun->GetLightComponent());
 		Light->SetMobility(EComponentMobility::Movable);
@@ -97,6 +103,9 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (bHarness) return;
 	ACombatCharacter* Player = PlayerCharacter();
+	for (ACombatCharacter* Fighter : {Player, Boss.Get()})
+		if (Fighter)
+			if (UWidgetComponent* Bar = Fighter->FindComponentByClass<UWidgetComponent>()) Bar->SetVisibility(false);
 	if (!Boss)
 	{
 		if (Player) SpawnBoss();

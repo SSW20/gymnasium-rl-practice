@@ -27,7 +27,7 @@ void ADuelPlayerController::OnPossess(APawn* InPawn)
 		Prepare(*Fighter);
 		// Third person view a few meters behind the shoulder instead of the close camera of the combat template.
 		Fighter->GetCameraBoom()->TargetArmLength = 430.f;
-		Fighter->GetCameraBoom()->SocketOffset = FVector(0.f, 55.f, 75.f);
+		Fighter->GetCameraBoom()->SocketOffset = FVector(0.f, 60.f, 120.f);
 		Fighter->bUseControllerRotationYaw = false;
 		Fighter->GetCharacterMovement()->bOrientRotationToMovement = false;
 		Fighter->GetCharacterMovement()->bUseControllerDesiredRotation = false;
@@ -221,7 +221,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
 	{
 		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, 430.f, DeltaSeconds, 6.f);
-		Boom->SocketOffset = FVector(0.f, 55.f, 75.f);
+		Boom->SocketOffset = FVector(0.f, 60.f, 120.f);
 		Boom->bDoCollisionTest = false;
 		Boom->bEnableCameraRotationLag = false;
 	}
@@ -233,7 +233,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	{
 		const FVector Direction = (Gm->Boss->GetActorLocation() - Fighter->GetActorLocation()).GetSafeNormal2D();
 		FRotator Target = Direction.Rotation();
-		Target.Pitch = -14.f;
+		Target.Pitch = -19.f;
 		SetControlRotation(FMath::RInterpTo(GetControlRotation(), Target, DeltaSeconds, 7.f));
 	}
 	else
