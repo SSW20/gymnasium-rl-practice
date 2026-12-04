@@ -49,6 +49,10 @@ private:
 	float SavedDilation = 1.f;
 	bool bHitStopping = false;
 	void UpdateHitStop(ACombatCharacter* Player);
+public:
+	/** Freezes the world (8% speed) for Seconds of real time; used for landed hits and parries. */
+	void TriggerHitStop(float Seconds);
+private:
 	void SpawnScenery();
 	void SpawnBoss();
 

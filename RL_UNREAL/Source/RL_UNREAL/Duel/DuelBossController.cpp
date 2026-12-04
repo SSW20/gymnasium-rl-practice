@@ -40,6 +40,7 @@ static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTur
 static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
 static TAutoConsoleVariable<int32> CVarDuelBossLocoAnim(TEXT("duel.BossLocoAnim"), 1, TEXT("1: the boss's approach / retreat / strafe moves play the strafe-walk loops (root motion) instead of sliding."));
 static TAutoConsoleVariable<float> CVarDuelBossMoveSpeed(TEXT("duel.BossMoveSpeed"), 260.f, TEXT("Boss move speed in cm/s (training: 260)."));
+static TAutoConsoleVariable<float> CVarDuelParryStop(TEXT("duel.ParryStop"), 0.08f, TEXT("Real seconds the world nearly freezes on a parry (0 = off)."));
 static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"), 0.7f, TEXT("Seconds a parried attacker plays its recoil clip before blending out (0 = just stop the attack)."));
 static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.45f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
@@ -194,6 +195,7 @@ void ADuelBossController::OnBossParried(AActor* Attacker)
 	// The boss parried the player: the player's attack recoils.
 	ADuelGameMode* Gm = Mode();
 	if (Gm && Player.IsValid()) CutParriedAttack(*GetWorld(), *Player.Get(), Gm->PlayerLog.Attack.Get(), PlayerRecoilTimer);
+	if (Gm) Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread());
 }
 
 void ADuelBossController::OnPlayerParried(AActor* Attacker)
@@ -201,6 +203,7 @@ void ADuelBossController::OnPlayerParried(AActor* Attacker)
 	// The player parried the boss: the boss's attack recoils, then its next decision waits for the stagger.
 	ADuelGameMode* Gm = Mode();
 	if (Gm && Boss.IsValid()) CutParriedAttack(*GetWorld(), *Boss.Get(), Gm->BossLog.Attack.Get(), BossRecoilTimer);
+	if (Gm) Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread());
 	NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
 }
 

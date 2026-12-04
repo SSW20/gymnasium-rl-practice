@@ -234,17 +234,7 @@ void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 	const bool bScenario = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"))->GetInt() != 0;
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
-		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f && Stop > 0.f && !bScenario)
-		{
-			if (!bHitStopping)
-			{
-				SavedDilation = Settings->TimeDilation;
-				Settings->SetTimeDilation(SavedDilation * 0.08f);
-				bHitStopping = true;
-				HitStopStart = RealNow;
-			}
-			HitStopUntil = RealNow + Stop;
-		}
+		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f && !bScenario) TriggerHitStop(Stop);
 		LastHp[Who] = Hp[Who];
 	}
 	if (bHitStopping && RealNow >= HitStopUntil)
@@ -253,6 +243,21 @@ void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 		bHitStopping = false;
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric hitstop real=%.3f"), RealNow - HitStopStart);
 	}
+}
+
+void ADuelGameMode::TriggerHitStop(float Seconds)
+{
+	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
+	if (!Settings || Seconds <= 0.f || IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"))->GetInt() != 0) return;
+	const double RealNow = GetWorld()->GetRealTimeSeconds();
+	if (!bHitStopping)
+	{
+		SavedDilation = Settings->TimeDilation;
+		Settings->SetTimeDilation(SavedDilation * 0.08f);
+		bHitStopping = true;
+		HitStopStart = RealNow;
+	}
+	HitStopUntil = FMath::Max(HitStopUntil, RealNow + Seconds);
 }
 
 void ADuelGameMode::Restart()
