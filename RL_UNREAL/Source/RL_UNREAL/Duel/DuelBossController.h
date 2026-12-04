@@ -51,6 +51,9 @@ public:
 	FString LastDecision;
 	/** Greedy by default; >0 picks uniformly among actions within this distance of the best (opening only). */
 	float TableDelta = 0.f;
+	/** The boss does nothing for this long after spawning, so the player can get ready. */
+	float StartFreezeSeconds = 5.f;
+	double FrozenUntil = 0.0;
 
 	UFUNCTION() void OnBossParried(AActor* Attacker);
 	UFUNCTION() void OnPlayerParried(AActor* Attacker);

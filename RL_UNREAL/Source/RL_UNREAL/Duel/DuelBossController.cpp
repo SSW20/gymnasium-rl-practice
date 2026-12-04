@@ -108,7 +108,8 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 		Opponent->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnPlayerParried);
 	bTablesLoaded = LoadTables();
 	if (!bTablesLoaded) return;
-	NextDecision = GetWorld()->GetTimeSeconds() + 0.6;
+	FrozenUntil = GetWorld()->GetTimeSeconds() + StartFreezeSeconds;
+	NextDecision = FrozenUntil + 0.6;
 	BuildTree();
 }
 
@@ -213,6 +214,7 @@ bool ADuelBossController::IsBlocked()
 	Refresh();
 	if (!bValid) return true;
 	UAnimInstance* Instance = Anim(*Boss.Get());
+	if (Now < FrozenUntil) return true; // the boss stands still for the first seconds of the fight
 	return Boss->bGroggy || (Instance && Instance->GetCurrentActiveMontage());
 }
 
