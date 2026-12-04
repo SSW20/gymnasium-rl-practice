@@ -31,6 +31,7 @@ static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TE
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitch"), -66.f, TEXT("Camera pitch after the player dies (looks down at the body)."));
+static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
 static TAutoConsoleVariable<float> CVarDuelPlayerSnapSmooth(TEXT("duel.PlayerSnapSmooth"), 0.18f, TEXT("Seconds the player's mesh takes to catch up with the instant turn toward the boss when an action starts (0 = the mesh snaps too)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
@@ -261,7 +262,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 			const float Position = Instance->Montage_GetPosition(Active);
 			const float Rate = FMath::Max(0.05f, Instance->Montage_GetPlayRate(Active) * Active->RateScale);
 			const float Hit = UpcomingHit(Active, Position);
-			if (Hit > 0.f && (Hit - Position) / Rate <= 0.10f)
+			if (Hit > 0.f && (Hit - Position) / Rate <= CVarDuelScenarioLead.GetValueOnGameThread())
 			{
 				WatchedMontage = Active;
 				++ScenarioStep;
@@ -272,7 +273,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 				AutoDown.Add(EKeys::RightMouseButton);
 			}
 		}
-		if (StepT0 > 0.0 && Now - StepT0 < 0.35) AutoDown.Add(EKeys::RightMouseButton);
+		if (StepT0 > 0.0 && Now - StepT0 < FMath::Max(0.35f, CVarDuelScenarioLead.GetValueOnGameThread() + 0.4f)) AutoDown.Add(EKeys::RightMouseButton);
 		if (StepT0 > 0.0 && Now - StepT0 < 1.3 && SnapQueue.Num() == 0 && WatchedMontage.IsValid())
 			Snap(FString::Printf(TEXT("parry_%02d_%s_{t}"), ScenarioStep, *WatchedMontage->GetName().RightChop(8)));
 		return;
