@@ -23,11 +23,9 @@ s.OPENING_ROUNDS = s.DEFENSE_ROUNDS = 4200
 s.WORKERS, s.MID_EVERY = 6, 600
 s.LOG = s.TRAINING / "selfplay_wk_log.md"
 s.prepare_base()
-s.log(f"
-## wk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from tk23, alpha 0.05->0.01, 4200 rounds, repeat 0.5, cap 2.0, scripted 0.5, GB3 DP4)")
-current = 23
-last = max(int(p.name.split("_")[0][2:]) for p in s.MODELS.glob("wk*_opening_q.npy"))
-current = max(current, last)
+s.log(f"\n## wk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from tk23, alpha 0.05->0.01, 4200 rounds, "
+      "repeat 0.5, cap 2.0, scripted 0.5, GB3 DP4)")
+current = max(23, max(int(p.name.split("_")[0][2:]) for p in s.MODELS.glob("wk*_opening_q.npy")))
 for _ in range(COUNT):
     new = current + 1
     ok = False
@@ -55,7 +53,6 @@ for _ in range(COUNT):
     for mode in (str(new), "scripted"):
         out = subprocess.run([sys.executable, "-B", "near_eval.py", "wk", str(new), mode, "0"],
                              cwd=s.ROOT, capture_output=True, text=True).stdout
-        s.log(f"  - wk{new} distribution vs {'pool' if mode != 'scripted' else 'scripted'}: " + out.replace("
-", " | "))
+        s.log(f"  - wk{new} distribution vs {'pool' if mode != 'scripted' else 'scripted'}: " + out.replace("\n", " | "))
     current = new
 s.log(f"## wk chain finished {time.strftime('%Y-%m-%d %H:%M:%S')}")
