@@ -84,6 +84,15 @@ private:
 	// Attack choice: an attack is usable when the opponent is inside its reach (root-motion travel to the end of
 	// its first hit window plus melee radius); otherwise approach. Defense is probabilistic.
 	bool bRuleBoss = false;
+	// -BossOpeningTable=<bin> -BossDefenseTable=<bin> [-TableDelta=<d>]: the boss plays a trained Q table (from
+	// export_tables.py) with no Python link: greedy, or uniform among actions within d of the best (opening only).
+	// Needs -DefenseStateV2 and the same state options the table was trained with.
+	bool bTableBoss = false;
+	float TableDelta = 0.f;
+	TArray<float> BossOpening;
+	TArray<float> BossDefense;
+	FRandomStream BossTieRandom;
+	void TableDecide(bool bDefense, bool bChain, int32 Band, int32 Sector, int32 Phase, int32 Low, const TArray<bool>& Mask);
 	// -RuleOpponent: the opponent chooses attacks like the combo-rusher rule boss (see StepOpponent).
 	bool bRuleOpponent = false;
 	// -OppOpeningTable=<bin> -OppDefenseTable=<bin>: the opponent plays a trained Q table (greedy) from its own
@@ -119,6 +128,11 @@ private:
 	// -DodgePunish=<x>: an attacker whose attack is dodged loses x posture (half for single-hit attacks).
 	float GuardBreak = 0.f;
 	float DodgePunish = 0.f;
+	// -OppPower=<x>: scripted-archetype opponents deal x times the damage (table opponents are unchanged).
+	// -TypedCounter: archetypes counter much faster (punisher/turtle right after the boss attack, dodger right after
+	// its dodge) and the aggressor attacks twice as often, so each type punishes a different boss habit.
+	float OppPower = 0.f;
+	bool bTypedCounter = false;
 	void PunishDodge(ACombatCharacter& Attacker);
 	int32 OpponentHabit() const;
 	int32 LastDefense = 0;
