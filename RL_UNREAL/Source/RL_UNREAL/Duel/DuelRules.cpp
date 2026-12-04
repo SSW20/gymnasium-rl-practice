@@ -94,6 +94,13 @@ void Prepare(ACombatCharacter& Character)
 		TEXT("1: a fighter killed in the duel plays a Die clip (front hit: falls backward, Die04/Die09; from behind: falls forward, Die05/Die06); 0: ragdoll. Read at spawn."));
 	static IConsoleVariable* Pick = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeathClip"), -1,
 		TEXT("Death clip index within its pool (-1 random). Test only."));
+	static IConsoleVariable* Stagger = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.GroggyStagger"), 1,
+		TEXT("1: a posture break plays the guard-break stagger (DefenseR_Broken) instead of standing idle. Read at spawn."));
+	static IConsoleVariable* StaggerScale = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.GroggyRootScale"), 0.15f,
+		TEXT("Root motion scale of the guard-break stagger (the clip itself travels 3.6 m back). Read at spawn."));
+	Character.GroggyClip = Stagger->GetInt() != 0 ? LoadObject<UAnimSequenceBase>(nullptr,
+		TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Broken_Root.GhostSamurai_DefenseR_Broken_Root")) : nullptr;
+	Character.GroggyRootScale = StaggerScale->GetFloat();
 	Character.DeathFromFront.Reset();
 	Character.DeathFromBehind.Reset();
 	Character.DeathClipOverride = Pick->GetInt();

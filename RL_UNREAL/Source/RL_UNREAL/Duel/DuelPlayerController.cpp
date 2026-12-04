@@ -295,6 +295,25 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 			StepT0 += 0.2;
 		}
 	}
+	if (Scenario == 7)
+	{
+		// Posture break: every 4 s the boss (duel.DeathWho 0) or the player (1) loses all posture; shots every 0.15 s for 2.2 s.
+		ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
+		if (!Boss) return;
+		ACombatCharacter* Victim = CVarDuelDeathWho.GetValueOnGameThread() ? &Fighter : Boss;
+		const int32 Round = int32(T / 4.0);
+		if (Round > ScenarioStep && FMath::Fmod(T, 4.0) >= 0.5 && !Victim->bGroggy)
+		{
+			ScenarioStep = Round;
+			SnapOrigin = StepT0 = Now;
+			Victim->ExtraPostureLoss(100000.f);
+		}
+		if (ScenarioStep >= 0 && Now >= StepT0 && Now - SnapOrigin < 2.2)
+		{
+			Snap(FString::Printf(TEXT("groggy_%d_{t}"), ScenarioStep));
+			StepT0 += 0.15;
+		}
+	}
 }
 
 void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)

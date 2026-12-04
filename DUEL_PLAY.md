@@ -77,10 +77,11 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossGuardClips` | 1 | 보스도 가드 올림/내림 전환 클립 사용 (보스 생성 때 읽음) |
 | `duel.ParryRecoil` | 0.7 | 패리당한 쪽이 튕겨나는 반동 모션 유지 시간(초), 0이면 예전처럼 바로 멈춤 |
 | `duel.DeathClips` | 1 | 사망 시 래그돌 대신 사망 모션(정면 피격: 뒤로, 등 뒤: 앞으로 쓰러짐) 후 누운 자세 유지 (생성 때 읽음) |
+| `duel.GroggyStagger` / `duel.GroggyRootScale` | 1 / 0.15 | 체간 붕괴(그로기) 때 가드 붕괴 모션 재생, 뒤로 밀리는 거리 배율 (학습처럼 응징 사거리 유지) |
 | `duel.CamDeathArm` / `CamDeathPitch` | 760 / -66 | 플레이어 사망 후 카메라가 올라가 쓰러진 몸을 내려다봄 |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
-| `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격)와 슬로모 배율 (`Tools/duel_scenario.py`) |
+| `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |
 | `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |
 | `duel.DumpAttacks` | (명령) | DuelPlay 공격 몽타주 길이·블렌드·타격 구간을 로그로 출력 |
 

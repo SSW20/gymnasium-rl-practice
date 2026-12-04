@@ -536,6 +536,7 @@ bool ACombatCharacter::PlayDeathClip()
 	UAnimSequenceBase* Clip = Pool[DeathClipOverride >= 0 ? DeathClipOverride % Pool.Num() : FMath::RandRange(0, Pool.Num() - 1)];
 	UAnimMontage* Montage = Clip ? Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), 0.12f, 0.f, 1.f, 1) : nullptr;
 	if (!Montage) return false;
+	SetAnimRootMotionTranslationScale(1.f);
 	// Hold the last (lying) pose instead of blending back to idle.
 	if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage)) Instance->bEnableAutoBlendOut = false;
 	LocomotionMontage.Reset();
@@ -830,8 +831,18 @@ void ACombatCharacter::LosePosture(float Amount)
 	ReleaseDefense();
 	ActiveDodge.Reset();
 	ActiveAttackTraceWindow.Reset();
-	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance()) Anim->Montage_Stop(0.05f);
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (Anim) Anim->Montage_Stop(0.05f);
 	GetCharacterMovement()->StopMovementImmediately();
+	// Playable duel: a guard-break stagger instead of standing idle. Its root motion is scaled down so the fighter stays
+	// about where it broke (training had no knockback here); the scale is restored as soon as the stagger ends or is cut.
+	if (UAnimMontage* Stagger = Anim && GroggyClip ? Anim->PlaySlotAnimationAsDynamicMontage(GroggyClip, TEXT("DefaultSlot"), 0.08f, 0.25f) : nullptr)
+	{
+		SetAnimRootMotionTranslationScale(GroggyRootScale);
+		FOnMontageBlendingOutStarted Restore;
+		Restore.BindWeakLambda(this, [this](UAnimMontage*, bool) { SetAnimRootMotionTranslationScale(1.f); });
+		Anim->Montage_SetBlendingOutDelegate(Restore, Stagger);
+	}
 	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ACombatCharacter::RecoverPosture, GroggySeconds);
 	UE_LOG(LogCombatCharacter, Display, TEXT("Groggy entered: %s"), *GetName());
 }

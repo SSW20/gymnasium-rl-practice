@@ -169,7 +169,7 @@ namespace
 void CutParriedAttack(UWorld& World, ACombatCharacter& Attacker, UAnimMontage* Attack, FTimerHandle& Timer)
 {
 	UAnimInstance* Instance = Anim(Attacker);
-	if (!Instance || !Attack || Instance->GetCurrentActiveMontage() != Attack) return;
+	if (!Instance || !Attack || Attacker.bGroggy || Instance->GetCurrentActiveMontage() != Attack) return; // a posture break plays its own stagger
 	const float Hold = CVarDuelParryRecoil.GetValueOnGameThread();
 	const FVector Weapon = Attacker.GetMesh()->GetSocketLocation(TEXT("weapon_r"));
 	const bool bRight = Attacker.GetActorTransform().InverseTransformPositionNoScale(Weapon).Y >= 0.0;

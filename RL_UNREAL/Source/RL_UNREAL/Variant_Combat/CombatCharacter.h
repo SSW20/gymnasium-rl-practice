@@ -376,6 +376,9 @@ public:
 	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeathFromFront;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeathFromBehind;
 	int32 DeathClipOverride = -1;
+	/** Playable duel: stagger played on a posture break (groggy time unchanged), with its root motion scaled. Null = stand idle (training). */
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GroggyClip;
+	float GroggyRootScale = 0.15f;
 	float DeathSettleSeconds = 2.7f;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
