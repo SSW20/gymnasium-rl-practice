@@ -15,6 +15,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "Camera/PlayerCameraManager.h"
+#include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -22,6 +23,7 @@
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
+static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 75.f, TEXT("Minimum distance kept between the two fighters (cm, 0 = off)."));
 #include "Animation/AnimMontage.h"
@@ -140,6 +142,7 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		if (Player) SpawnBoss();
 		return;
 	}
+	UpdateHitStop(Player);
 	if (bOver)
 	{
 		// Fade to black over the last 0.6 s before the level reloads (the controller fades back in on possess).
@@ -216,6 +219,39 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		OverAt = GetWorld()->GetTimeSeconds();
 		Banner = bBossDown && !bPlayerDown ? TEXT("VICTORY") : bPlayerDown && !bBossDown ? TEXT("YOU DIED") : TEXT("DRAW");
 		UE_LOG(LogTemp, Display, TEXT("DuelResult %s boss=%.2f player=%.2f"), *Banner, Boss->GetHealthForShowcase(), Player->GetHealthForShowcase());
+	}
+}
+
+void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
+{
+	// A landed hit (health drop on either fighter) slows the whole world to 8% for a few hundredths of a real second, so
+	// blows read as impacts. Both fighters freeze together, so their relative timing is unchanged. Off during test scenarios.
+	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
+	const double RealNow = GetWorld()->GetRealTimeSeconds();
+	if (!Settings || !Player) return;
+	const float Hp[2] = {Boss->GetHealthForShowcase(), Player->GetHealthForShowcase()};
+	const float Stop = CVarDuelHitStop.GetValueOnGameThread();
+	const bool bScenario = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"))->GetInt() != 0;
+	for (int32 Who = 0; Who < 2; ++Who)
+	{
+		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f && Stop > 0.f && !bScenario)
+		{
+			if (!bHitStopping)
+			{
+				SavedDilation = Settings->TimeDilation;
+				Settings->SetTimeDilation(SavedDilation * 0.08f);
+				bHitStopping = true;
+				HitStopStart = RealNow;
+			}
+			HitStopUntil = RealNow + Stop;
+		}
+		LastHp[Who] = Hp[Who];
+	}
+	if (bHitStopping && RealNow >= HitStopUntil)
+	{
+		Settings->SetTimeDilation(SavedDilation);
+		bHitStopping = false;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric hitstop real=%.3f"), RealNow - HitStopStart);
 	}
 }
 

@@ -42,6 +42,13 @@ private:
 	double OverAt = 0.0;
 	bool bFadingOut = false;
 	bool bSheathed = false;
+	// Hit stop: a landed hit freezes the world for duel.HitStop real seconds.
+	float LastHp[2] = {-1.f, -1.f};
+	double HitStopUntil = 0.0;
+	double HitStopStart = 0.0;
+	float SavedDilation = 1.f;
+	bool bHitStopping = false;
+	void UpdateHitStop(ACombatCharacter* Player);
 	void SpawnScenery();
 	void SpawnBoss();
 
