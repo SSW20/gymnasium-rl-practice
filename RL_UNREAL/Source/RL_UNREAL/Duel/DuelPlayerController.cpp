@@ -119,6 +119,14 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	ADuelGameMode* Gm = Mode();
 	if (!Fighter || !Gm) return;
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
+	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
+	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
+	{
+		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, 430.f, DeltaSeconds, 6.f);
+		Boom->SocketOffset = FVector(0.f, 55.f, 75.f);
+		Boom->bDoCollisionTest = false;
+		Boom->bEnableCameraRotationLag = false;
+	}
 	if (Fighter->GetHealthForShowcase() <= 0.f) return;
 
 	// Camera: locked on the boss, or free mouse look.
