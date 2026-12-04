@@ -1,4 +1,5 @@
 #include "Duel/DuelPlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequenceBase.h"
@@ -42,6 +43,8 @@ ADuelGameMode* ADuelPlayerController::Mode() const
 void ADuelPlayerController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+	// The level reloads after each round behind a fade to black; fade back in.
+	if (PlayerCameraManager) PlayerCameraManager->StartCameraFade(1.f, 0.f, 0.6f, FLinearColor::Black, false, false);
 	bMeshBaseSet = false;
 	MeshYawOffset = 0.f;
 	if (ACombatCharacter* Fighter = Cast<ACombatCharacter>(InPawn))
@@ -160,6 +163,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (ScenarioActive != Scenario) { ScenarioActive = Scenario; ScenarioT0 = Now; ScenarioStep = -1; }
 	const double T = Now - ScenarioT0 - 6.0; // let the boss's start freeze pass
+	if (Scenario == 6 && Now - ScenarioT0 < 0.8 && Now >= StepT0) { Snap(TEXT("fadein_{t}")); StepT0 = Now + 0.15; } // round fade-in
 	if (T < 0.0) return;
 	if (AWorldSettings* Settings = GetWorld()->GetWorldSettings())
 	{
@@ -276,7 +280,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 	if (Scenario == 6)
 	{
 		// Death: half a second in, the boss (duel.DeathWho 0) or the player (1) takes a lethal blow from the other fighter;
-		// shots every 0.2 s of game time for 3.4 s (the fall and the held pose).
+		// shots every 0.2 s of game time for 4 s (the fall, the held pose and the fade before the restart).
 		ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
 		if (!Boss) return;
 		ACombatCharacter* Victim = CVarDuelDeathWho.GetValueOnGameThread() ? &Fighter : Boss;
@@ -289,7 +293,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 				Victim->SetActorRotation((Victim->GetActorLocation() - Killer->GetActorLocation()).GetSafeNormal2D().Rotation());
 			Victim->ApplyDamage(10000.f, Killer, Victim->GetActorLocation(), FVector::ZeroVector);
 		}
-		if (ScenarioStep >= 0 && Now >= StepT0 && Now - SnapOrigin < 3.4)
+		if (ScenarioStep >= 0 && Now >= StepT0 && Now - SnapOrigin < 4.0)
 		{
 			Snap(TEXT("death_{t}"));
 			StepT0 += 0.2;

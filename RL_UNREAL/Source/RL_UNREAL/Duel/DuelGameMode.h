@@ -40,6 +40,7 @@ private:
 	bool bHarness = false;
 	bool bOver = false;
 	double OverAt = 0.0;
+	bool bFadingOut = false;
 	void SpawnScenery();
 	void SpawnBoss();
 

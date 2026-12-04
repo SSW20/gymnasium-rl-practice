@@ -14,6 +14,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -140,7 +141,15 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	}
 	if (bOver)
 	{
-		if (GetWorld()->GetTimeSeconds() - OverAt > 4.0) Restart();
+		// Fade to black over the last 0.6 s before the level reloads (the controller fades back in on possess).
+		const double Since = GetWorld()->GetTimeSeconds() - OverAt;
+		if (Since > 3.4 && !bFadingOut)
+		{
+			bFadingOut = true;
+			if (APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
+				Camera->StartCameraFade(0.f, 1.f, 0.55f, FLinearColor::Black, false, true);
+		}
+		if (Since > 4.0) Restart();
 		return;
 	}
 	if (!Player) return;
