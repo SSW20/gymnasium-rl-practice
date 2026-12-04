@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "unrealMCP": {
+      "command": "E:/EL/RL_UNREAL/Tools/unreal_mcp/.venv/Scripts/python.exe",
+      "args": ["E:/EL/RL_UNREAL/Tools/unreal_mcp/unreal_mcp_server.py"]
+    }
+  }
+}
