@@ -71,6 +71,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossReach` / `BossAssistSpeed` / `BossAssistMax` / `BossAssistLead` / `BossTrackTurn` | 160 / 240 / 80 / 0.35 / 180 | 보정 목표 거리(cm), 속도(cm/s), 타격 구간당 최대 이동(cm), 시작 시점(타격 몇 초 전), 회전 속도(°/s) |
 | `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
 | `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 480 / 35 / 60 / -34 | 3인칭 카메라 |
+| `duel.BossLocoAnim` / `duel.BossMoveSpeed` | 1 / 260 | 보스 접근·후퇴·옆걸음에 걷기 루프(루트모션, 학습 속도 260cm/s에 맞춘 1.47배) 사용 |
 | `duel.BossGuardClips` | 1 | 보스도 가드 올림/내림 전환 클립 사용 (보스 생성 때 읽음) |
 | `duel.ParryRecoil` | 0.7 | 패리당한 쪽이 튕겨나는 반동 모션 유지 시간(초), 0이면 예전처럼 바로 멈춤 |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |

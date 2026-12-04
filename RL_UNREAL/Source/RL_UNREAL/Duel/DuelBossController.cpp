@@ -38,6 +38,8 @@ static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMa
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
 static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 180.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
 static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
+static TAutoConsoleVariable<int32> CVarDuelBossLocoAnim(TEXT("duel.BossLocoAnim"), 1, TEXT("1: the boss's approach / retreat / strafe moves play the strafe-walk loops (root motion) instead of sliding."));
+static TAutoConsoleVariable<float> CVarDuelBossMoveSpeed(TEXT("duel.BossMoveSpeed"), 260.f, TEXT("Boss move speed in cm/s (training: 260)."));
 static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"), 0.7f, TEXT("Seconds a parried attacker plays its recoil clip before blending out (0 = just stop the attack)."));
 static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.45f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
@@ -147,7 +149,11 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 void ADuelBossController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (bTablesLoaded && Boss.IsValid()) Refresh();
+	if (bTablesLoaded && Boss.IsValid())
+	{
+		Refresh();
+		UpdateLocomotion();
+	}
 }
 
 void ADuelBossController::OnUnPossess()
@@ -462,11 +468,39 @@ void ADuelBossController::DoOpening()
 	else PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate);
 }
 
+void ADuelBossController::UpdateLocomotion()
+{
+	// The trained moves slide the boss at 260 cm/s (MoveFighter). Here the strafe-walk loop of the move carries it instead:
+	// its root motion (176.5 cm/s at rate 1) is played at 260/176.5, so the speed matches training and the feet stop sliding.
+	ACombatCharacter* B = Boss.Get();
+	UAnimInstance* Instance = B ? Anim(*B) : nullptr;
+	if (!Instance) return;
+	const bool bMoving = CVarDuelBossLocoAnim.GetValueOnGameThread() != 0 && bValid && Now < NextDecision && Move != 0
+		&& !B->bGroggy && !B->ActionMontage(Instance) && Now >= FrozenUntil && CVarDuelBossIdle.GetValueOnGameThread() == 0;
+	UAnimMontage* Loco = B->LocomotionMontage.Get();
+	if (!bMoving)
+	{
+		if (Loco) Instance->Montage_Stop(0.25f, Loco);
+		B->LocomotionMontage.Reset();
+		LocoMove = 0;
+		return;
+	}
+	if (Loco && Move == LocoMove && Instance->Montage_IsActive(Loco)) return;
+	static const TCHAR* Dirs[5] = {nullptr, TEXT("F_Loop"), TEXT("B"), TEXT("L"), TEXT("R")};
+	const FString Name = FString::Printf(TEXT("GhostSamurai_APose_Strafe_Walk_%s_Root"), Dirs[FMath::Clamp(Move, 1, 4)]);
+	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/Walk/%s.%s"), *Name, *Name));
+	const float Rate = CVarDuelBossMoveSpeed.GetValueOnGameThread() / 176.5f;
+	B->LocomotionMontage = Sequence ? Instance->PlaySlotAnimationAsDynamicMontage(Sequence, TEXT("DefaultSlot"), 0.2f, 0.25f, Rate, 100000) : nullptr;
+	LocoMove = Move;
+}
+
 bool ADuelBossController::DoHold(float DeltaSeconds)
 {
 	Refresh();
 	if (!bValid || Now >= NextDecision || IsBlocked()) return true;
-	if (Move != 0 && DeltaSeconds > 0.f)
+	UpdateLocomotion();
+	if (Move != 0 && DeltaSeconds > 0.f && !Boss->LocomotionMontage.IsValid())
 	{
 		const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward);
 		const FVector Direction = Move == 1 ? Toward : Move == 2 ? -Toward : Move == 3 ? -Side : Side;

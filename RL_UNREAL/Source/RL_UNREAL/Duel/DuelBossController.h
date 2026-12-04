@@ -112,4 +112,6 @@ private:
 	int32 AssistInstance = -1, AssistOrdinal = -1; // hit window the reach assist is working on
 	float AssistUsed = 0.f;
 	FTimerHandle BossRecoilTimer, PlayerRecoilTimer;
+	int32 LocoMove = 0; // move whose walk loop is playing
+	void UpdateLocomotion();
 };
