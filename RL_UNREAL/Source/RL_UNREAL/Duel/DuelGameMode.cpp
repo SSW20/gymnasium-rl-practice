@@ -18,6 +18,9 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "AnimNotifyState_AttackTrace.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 75.f, TEXT("Minimum distance kept between the two fighters (cm, 0 = off)."));
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
 
@@ -120,6 +123,26 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		return;
 	}
 	if (!Player) return;
+	// Keep both fighters on the training arena (root-motion attacks, dodges and retreats can carry them off the floor).
+	for (ACombatCharacter* Fighter : {Player, Boss.Get()})
+	{
+		FVector Location = Fighter->GetActorLocation();
+		const FVector Clamped(FMath::Clamp(Location.X, -1050., 1050.), FMath::Clamp(Location.Y, -850., 850.), Location.Z);
+		if (!Clamped.Equals(Location, 0.1)) Fighter->SetActorLocation(Clamped);
+	}
+	// The fighters' capsules do not block each other (as in training); keep them from walking through each other.
+	{
+		const float MinGap = CVarDuelMinGap.GetValueOnGameThread();
+		FVector Delta = Player->GetActorLocation() - Boss->GetActorLocation();
+		Delta.Z = 0.0;
+		const float Gap = Delta.Size();
+		if (MinGap > 0.f && Gap < MinGap)
+		{
+			const FVector Push = (Gap > 1.f ? Delta / Gap : FVector(1, 0, 0)) * (MinGap - Gap) * 0.5f;
+			Player->SetActorLocation(Player->GetActorLocation() + Push, true);
+			Boss->SetActorLocation(Boss->GetActorLocation() - Push, true);
+		}
+	}
 	TrackWindows(*Boss, *Player, BossLog, BossWindow, 0);
 	TrackWindows(*Player, *Boss, PlayerLog, PlayerWindow, 1);
 	TrackTurn(*Boss, BossTurn, DeltaSeconds);

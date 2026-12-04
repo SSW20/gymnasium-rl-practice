@@ -17,6 +17,11 @@
 using namespace DuelRules;
 
 static TAutoConsoleVariable<int32> CVarDuelAutoPlayer(TEXT("duel.AutoPlayer"), 0, TEXT("1: a scripted test player drives the player's fighter in the playable duel."));
+static TAutoConsoleVariable<float> CVarDuelCamArm(TEXT("duel.CamArm"), 480.f, TEXT("Camera boom length."));
+static TAutoConsoleVariable<float> CVarDuelCamHeight(TEXT("duel.CamHeight"), 35.f, TEXT("Camera socket height offset."));
+static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, TEXT("Camera socket shoulder offset."));
+static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -34.f, TEXT("Lock-on camera pitch."));
+static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
 ADuelGameMode* ADuelPlayerController::Mode() const
@@ -124,18 +129,26 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 			AutoReactAt = Now + AutoRandom.FRandRange(0.10f, 0.22f);
 			const float Roll = AutoRandom.FRand();
 			AutoChoice = Roll < 0.55f ? 1 : Roll < 0.85f ? 2 : 0; // 1 guard, 2 dodge, 0 eat it
+			UE_LOG(LogTemp, Display, TEXT("DuelAuto threat in %.2fs dist=%.0f choice=%d canact=%d"), TimeToHit, Distance, AutoChoice, CanAct(Fighter));
 		}
-		if (Now >= AutoReactAt)
+		if (Now >= AutoReactAt && AutoChoice != 0)
 		{
-			if (AutoChoice == 1) { AutoGuardUntil = Now + TimeToHitEnd + AutoRandom.FRandRange(0.15f, 0.5f); AutoPressed.Add(EKeys::RightMouseButton); }
+			// A human keeps mashing the defense until it comes out (e.g. after a hit reaction ends).
+			if (AutoChoice == 1)
+			{
+				AutoPressed.Add(EKeys::RightMouseButton);
+				AutoDown.Add(EKeys::RightMouseButton);
+				if (Fighter.IsDefending()) { AutoGuardUntil = Now + TimeToHitEnd + AutoRandom.FRandRange(0.15f, 0.5f); AutoChoice = 0; }
+			}
 			else if (AutoChoice == 2)
 			{
 				AutoPressed.Add(EKeys::SpaceBar);
 				const float Side = AutoRandom.FRand();
 				if (Side < 0.35f) AutoDown.Add(EKeys::A); else if (Side < 0.7f) AutoDown.Add(EKeys::D);
+				if (Now - LastDodgeAt < 0.1) AutoChoice = 0;
 			}
-			AutoChoice = 0;
 		}
+		if (AutoChoice != 0) return;
 	}
 	else if (TimeToHit >= 0.5f) AutoReactAt = -1.0;
 
@@ -160,7 +173,7 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 			AutoMoveUntil = Now + 0.4;
 		}
 		else if (Distance < 110.f) { AutoMoveKeys = {EKeys::S}; AutoMoveUntil = Now + 0.4; }
-		else if (Roll < 0.42f)
+		else if (Roll < 0.42f && TimeToHit > 1.f)
 		{
 			const float Pick = AutoRandom.FRand();
 			const FKey Key = Pick < 0.45f ? EKeys::LeftMouseButton : Pick < 0.7f ? EKeys::E : Pick < 0.8f ? EKeys::One
@@ -333,8 +346,8 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
 	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
 	{
-		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, 430.f, DeltaSeconds, 6.f);
-		Boom->SocketOffset = FVector(0.f, 60.f, 90.f);
+		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, CVarDuelCamArm.GetValueOnGameThread(), DeltaSeconds, 6.f);
+		Boom->SocketOffset = FVector(0.f, CVarDuelCamSide.GetValueOnGameThread(), CVarDuelCamHeight.GetValueOnGameThread());
 		Boom->bDoCollisionTest = false;
 		Boom->bEnableCameraRotationLag = false;
 	}
@@ -346,7 +359,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	{
 		const FVector Direction = (Gm->Boss->GetActorLocation() - Fighter->GetActorLocation()).GetSafeNormal2D();
 		FRotator Target = Direction.Rotation();
-		Target.Pitch = -27.f;
+		Target.Pitch = CVarDuelCamPitch.GetValueOnGameThread();
 		SetControlRotation(FMath::RInterpTo(GetControlRotation(), Target, DeltaSeconds, 7.f));
 	}
 	else
