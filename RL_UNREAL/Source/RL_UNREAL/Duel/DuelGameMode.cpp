@@ -260,8 +260,8 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 
 void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds)
 {
-	// A turn faster than 900 deg/s in a single frame reads as a pop.
-	const float Yaw = Fighter.GetActorRotation().Yaw;
+	// A turn faster than 900 deg/s in a single frame reads as a pop. Measured on the mesh: what is seen.
+	const float Yaw = Fighter.GetMesh() ? Fighter.GetMesh()->GetComponentRotation().Yaw : Fighter.GetActorRotation().Yaw;
 	if (Track.bHasYaw && DeltaSeconds > 0.f)
 	{
 		const float Step = FMath::Abs(FRotator::NormalizeAxis(Yaw - Track.LastYaw));

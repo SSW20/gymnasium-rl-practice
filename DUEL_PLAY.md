@@ -70,6 +70,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossReachAssist` | 1 | 타격 직전 보스가 플레이어 쪽으로 붙고 방향을 트는 보정 (0이면 학습 때처럼 없음) |
 | `duel.BossReach` / `BossAssistSpeed` / `BossAssistMax` / `BossAssistLead` / `BossTrackTurn` | 160 / 240 / 80 / 0.35 / 180 | 보정 목표 거리(cm), 속도(cm/s), 타격 구간당 최대 이동(cm), 시작 시점(타격 몇 초 전), 회전 속도(°/s) |
 | `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
+| `duel.PlayerSnapSmooth` | 0.18 | 공격·가드·회피 시작 때 판정은 즉시 보스를 향하고, 몸(메시)은 이 시간(초) 동안 따라 돎 (0이면 몸도 즉시) |
 | `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 480 / 35 / 60 / -34 | 3인칭 카메라 |
 | `duel.CamCloseFollow` | 1.5 | 락온 카메라가 두 캐릭터 80 cm 이내일 때 따라가는 속도 (160 cm 이상은 7). 관통 베기 때 카메라가 휙 도는 것 완화 |
 | `duel.BossLocoAnim` / `duel.BossMoveSpeed` | 1 / 260 | 보스 접근·후퇴·옆걸음에 걷기 루프(루트모션, 학습 속도 260cm/s에 맞춘 1.47배) 사용 |

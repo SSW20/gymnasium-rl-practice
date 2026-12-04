@@ -84,6 +84,13 @@ private:
 	/** Plays the looping 8-direction walk / run / crouch / guard-walk montage. True when the animation's root motion moves the fighter. */
 	bool UpdateLocomotion(ACombatCharacter& Fighter, float Forward, float Right);
 
+	/** Action-start snaps turn the actor at once (gameplay) and the mesh catches up over duel.PlayerSnapSmooth (visual). */
+	float MeshYawOffset = 0.f;
+	float MeshYawRate = 0.f;
+	FRotator MeshBaseRotation = FRotator::ZeroRotator;
+	bool bMeshBaseSet = false;
+	void SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds);
+
 	int32 LocoKey = -1;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardLoop;
 

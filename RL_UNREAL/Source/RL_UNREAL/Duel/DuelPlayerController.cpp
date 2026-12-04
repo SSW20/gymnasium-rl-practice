@@ -28,6 +28,7 @@ static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, T
 static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -34.f, TEXT("Lock-on camera pitch."));
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerSnapSmooth(TEXT("duel.PlayerSnapSmooth"), 0.18f, TEXT("Seconds the player's mesh takes to catch up with the instant turn toward the boss when an action starts (0 = the mesh snaps too)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
 ADuelGameMode* ADuelPlayerController::Mode() const
@@ -38,6 +39,8 @@ ADuelGameMode* ADuelPlayerController::Mode() const
 void ADuelPlayerController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+	bMeshBaseSet = false;
+	MeshYawOffset = 0.f;
 	if (ACombatCharacter* Fighter = Cast<ACombatCharacter>(InPawn))
 	{
 		Prepare(*Fighter);
@@ -89,8 +92,32 @@ void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSecon
 	const FVector Direction = (Gm->Boss->GetActorLocation() - Fighter.GetActorLocation()).GetSafeNormal2D();
 	if (Direction.IsNearlyZero()) return;
 	const float Rate = CVarDuelPlayerTurnRate.GetValueOnGameThread();
-	if (DeltaSeconds < 0.f || Rate <= 0.f) Fighter.SetActorRotation(Direction.Rotation());
+	if (DeltaSeconds < 0.f || Rate <= 0.f)
+	{
+		// The capsule snaps (the attack trace and the guard use the actor's facing); the mesh keeps its world yaw and
+		// turns over duel.PlayerSnapSmooth seconds, so the body does not pop. Hit windows open later than that.
+		const float Before = Fighter.GetActorRotation().Yaw;
+		Fighter.SetActorRotation(Direction.Rotation());
+		const float Turn = FRotator::NormalizeAxis(Before - Direction.Rotation().Yaw);
+		if (FMath::Abs(Turn) > 12.f) UE_LOG(LogTemp, Display, TEXT("DuelMetric snapturn who=player deg=%.1f"), Turn);
+		const float Smooth = CVarDuelPlayerSnapSmooth.GetValueOnGameThread();
+		if (Smooth > 0.f && Fighter.GetMesh())
+		{
+			if (!bMeshBaseSet) { MeshBaseRotation = Fighter.GetMesh()->GetRelativeRotation(); bMeshBaseSet = true; }
+			MeshYawOffset = FMath::Clamp(FRotator::NormalizeAxis(MeshYawOffset + Before - Direction.Rotation().Yaw), -180.f, 180.f);
+			MeshYawRate = FMath::Abs(MeshYawOffset) / Smooth;
+			SmoothMeshYaw(Fighter, 0.f);
+		}
+	}
 	else Fighter.SetActorRotation(FMath::RInterpConstantTo(Fighter.GetActorRotation(), Direction.Rotation(), DeltaSeconds, Rate));
+}
+
+void ADuelPlayerController::SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds)
+{
+	if (!bMeshBaseSet || !Fighter.GetMesh()) return;
+	if (MeshYawOffset == 0.f && Fighter.GetMesh()->GetRelativeRotation().Equals(MeshBaseRotation)) return;
+	MeshYawOffset = FMath::FInterpConstantTo(MeshYawOffset, 0.f, DeltaSeconds, MeshYawRate);
+	Fighter.GetMesh()->SetRelativeRotation(MeshBaseRotation + FRotator(0.f, MeshYawOffset, 0.f));
 }
 
 bool ADuelPlayerController::KeyDown(const FKey& Key) const
@@ -499,6 +526,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (Scenario != 0) RunScenario(*Fighter, Scenario);
 	else if (bAuto) RunAutoPilot(*Fighter);
 	FlushSnaps();
+	SmoothMeshYaw(*Fighter, DeltaSeconds);
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
 	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
 	{
