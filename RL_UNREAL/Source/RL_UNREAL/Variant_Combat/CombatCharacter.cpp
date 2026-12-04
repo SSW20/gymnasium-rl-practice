@@ -695,6 +695,10 @@ void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* O
 		(!ActionMontage(Anim) || ActionMontage(Anim) == Outgoing))
 	{
 		// A fresh raise (no crossfade requested) plays the raise clip once, then crossfades into the loop.
+		// Pressed again while the lower clip has barely started: the sword is still up, so go straight back to the loop.
+		const UAnimMontage* Exit = GuardExitMontage.Get();
+		if (Exit && Anim->Montage_IsActive(Exit) && Anim->Montage_GetPosition(Exit) < 0.25f && BlendInSeconds <= 0.f)
+			BlendInSeconds = 0.15f;
 		if (GuardEnter && BlendInSeconds <= 0.f && !UsesLeftGuard())
 		{
 			// The raise clip's blend-out and the loop's blend-in must be equally long, or the base pose shows through mid-crossfade.

@@ -37,6 +37,7 @@ static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssist
 static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
 static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 180.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
+static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
 static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"), 0.7f, TEXT("Seconds a parried attacker plays its recoil clip before blending out (0 = just stop the attack)."));
 static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.45f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
@@ -125,6 +126,13 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	ACombatCharacter* Fighter = Cast<ACombatCharacter>(InPawn);
 	if (!Fighter) return;
 	Boss = Fighter;
+	// Same raise / lower transition clips as the player (visual only; guard startup and parry timing are the trained ones).
+	if (CVarDuelBossGuardClips.GetValueOnGameThread() != 0)
+	{
+		const FString DefenseRoot = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/");
+		Fighter->GuardEnter = LoadObject<UAnimSequenceBase>(nullptr, *(DefenseRoot + TEXT("GhostSamurai_APose2DefenseR_Root.GhostSamurai_APose2DefenseR_Root")));
+		Fighter->GuardExit = LoadObject<UAnimSequenceBase>(nullptr, *(DefenseRoot + TEXT("GhostSamurai_DefenseR2APose_Root.GhostSamurai_DefenseR2APose_Root")));
+	}
 	Fighter->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnBossParried);
 	if (ACombatCharacter* Opponent = Mode() ? Mode()->PlayerCharacter() : nullptr)
 		Opponent->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnPlayerParried);
@@ -325,7 +333,7 @@ bool ADuelBossController::IsBlocked()
 	if (!bValid) return true;
 	UAnimInstance* Instance = Anim(*Boss.Get());
 	if (Now < FrozenUntil || CVarDuelBossIdle.GetValueOnGameThread() != 0) return true; // the boss stands still for the first seconds of the fight
-	return Boss->bGroggy || (Instance && Instance->GetCurrentActiveMontage());
+	return Boss->bGroggy || (Instance && Boss->ActionMontage(Instance)); // the guard-lower clip never blocks a decision
 }
 
 bool ADuelBossController::InCooldown()
