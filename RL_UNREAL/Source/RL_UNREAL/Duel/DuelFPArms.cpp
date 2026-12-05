@@ -31,6 +31,9 @@ static TAutoConsoleVariable<int32> CVarDuelFPAnchor(TEXT("duel.FPAnchor"), 1,
 	TEXT("First-person arms: 0 the copy's head is held at the eye (duel.FPHeadBack / FPHeadDown); 1 its shoulders (clavicle midpoint) are held below and behind the eye (duel.FPShoulderDown / FPShoulderBack), so a lean or a twist of the clip cannot bring the chest to the eye."));
 static TAutoConsoleVariable<int32> CVarDuelFPSlashFx(TEXT("duel.FPSlashFx"), 1,
 	TEXT("First-person arms: 1 the sword trails / bursts the attack notifies attach to the (hidden) body are moved to the same socket of the copy, so they follow the sword seen; 0 they stay on the body."));
+static TAutoConsoleVariable<float> CVarDuelFPArmClear(TEXT("duel.FPArmClear"), 26.f,
+	TEXT("First-person arms: elbows, hands and the blade in front of the eye are kept this far (cm) from it by moving the whole copy forward along the view (a deflect raised the forearm 13-17 cm in front of the eye); 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelFPArmPushMax(TEXT("duel.FPArmPushMax"), 20.f, TEXT("First-person arms: most the copy is moved forward (cm) for duel.FPArmClear."));
 static TAutoConsoleVariable<float> CVarDuelFPUpright(TEXT("duel.FPUpright"), 1.f,
 	TEXT("First-person arms: 0..1, how far the copy's chest is also stood upright (the clip's lean and roll taken out) besides turned to the view's yaw."));
 static TAutoConsoleVariable<float> CVarDuelFPShoulderDown(TEXT("duel.FPShoulderDown"), 20.f, TEXT("First-person arms (anchor 1): shoulders this far (cm) below the eye."));
@@ -139,6 +142,7 @@ void FDuelFPArms::Disable(ACombatCharacter& Fighter)
 	if (USkeletalMeshComponent* Body = Fighter.GetMesh()) MoveSlashFx(*Body, false);
 	if (Arms.IsValid()) Arms->SetVisibility(false, true);
 	HandShift = HandShiftLeft = FVector::ZeroVector;
+	CopyPush = 0.f;
 }
 
 void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View, float DeltaSeconds)
@@ -152,6 +156,7 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	{
 		bActive = true;
 		HandShift = HandShiftLeft = FVector::ZeroVector;
+		CopyPush = 0.f;
 		SetBodyHidden(Fighter, true);
 		Mesh->SetVisibility(true, true);
 	}
@@ -291,5 +296,36 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			Mesh->SetBoneTransformByName(Lower[Side], Joint, EBoneSpaces::WorldSpace);
 			Mesh->SetBoneTransformByName(Hand[Side], End, EBoneSpaces::WorldSpace);
 		}
+	// Elbows and the hilt raised across the face (a deflect, a high guard) can come within a hand of the eye even with the
+	// hands pulled in (the arm is at full stretch, the IK cannot take them further): the whole copy then moves forward
+	// along the view until every elbow / hand / blade point in view is duel.FPArmClear in front of the eye.
+	const float ArmClear = CVarDuelFPArmClear.GetValueOnGameThread();
+	float Need = 0.f;
+	if (ArmClear > 0.f)
+	{
+		TArray<FVector, TInlineAllocator<12>> Points;
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			if (Mesh->GetBoneIndex(Lower[Side]) != INDEX_NONE) Points.Add(Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetLocation());
+			if (Mesh->GetBoneIndex(Hand[Side]) != INDEX_NONE) Points.Add(Mesh->GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace).GetLocation());
+		}
+		if (Sword && Socket && Sword->GetStaticMesh() && Mesh->GetBoneIndex(Socket->BoneName) != INDEX_NONE)
+		{
+			const FTransform Blade = Sword->GetRelativeTransform() * Socket->GetSocketLocalTransform() * Mesh->GetBoneTransformByName(Socket->BoneName, EBoneSpaces::WorldSpace);
+			const float Length = Sword->GetStaticMesh()->GetBoundingBox().Max.Y;
+			for (int32 i = 0; i <= 6; ++i) Points.Add(Blade.TransformPosition(FVector(0.f, FMath::Lerp(0.f, Length, i / 6.f), 0.f)));
+		}
+		for (const FVector& World : Points)
+		{
+			const FVector P = World - View.Location;
+			const float X = FVector::DotProduct(P, Forward);
+			if (X <= 0.f) continue; // beside or behind the eye: moving it forward would bring it into the view
+			const float Lateral = FVector(0.f, FVector::DotProduct(P, Right), FVector::DotProduct(P, Up)).Size();
+			if (Lateral < ArmClear) Need = FMath::Max(Need, FMath::Sqrt(ArmClear * ArmClear - Lateral * Lateral) - X);
+		}
+		Need = FMath::Min(Need, CVarDuelFPArmPushMax.GetValueOnGameThread());
+	}
+	CopyPush = Need >= CopyPush || Ease <= 0.f || DeltaSeconds <= 0.f ? Need : FMath::FInterpTo(CopyPush, Need, DeltaSeconds, Ease);
+	if (CopyPush > 0.1f) Mesh->SetWorldLocation(Mesh->GetComponentLocation() + Forward * CopyPush);
 	MoveSlashFx(*Body, true);
 }

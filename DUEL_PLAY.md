@@ -148,6 +148,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPAnchor` / `FPShoulderDown` / `FPShoulderBack` | 1 / 20 / 10 | 1: 양 쇄골 중점을 눈 아래 N cm, 뒤 N cm에 고정(0: 머리 기준, `FPHeadBack` 12 / `FPHeadDown` 4) |
 | `duel.FPHandSide` / `FPHandLow` / `FPHandHigh` / `FPHandDepth` / `FPHandEase` | 0.8 / 0.8 / 0.9 / 30 / 16 | 손을 화면 폭·아래·위 비율 안, 눈앞 N cm 이상에 두도록 IK로 당김 / 당기기 속도 |
 | `duel.FPBladeClear` | 28 | 칼날이 시야를 지날 때 눈앞 최소 거리(cm). 칼이 눈을 스치며 화면을 덮던 것 방지. 0=끔 |
+| `duel.FPArmClear` / `FPArmPushMax` | 26 / 20 | 화면 앞쪽의 팔꿈치·손·칼날이 눈에서 N cm 안이면 팔 복사본 전체를 시선 방향 앞으로 밀어냄(최대 N cm, 천천히 복귀). 디플렉트에서 팔뚝이 눈앞 13~17cm에 오던 것 방지. 0=끔 |
 | `duel.FPTorso` / `FPCollapse` | 1 / head,thigh_l,thigh_r | 1: 팔 복사본의 몸통·목·머리·다리를 축소하고 쇄골부터 팔만 남김 / 0일 때 축소할 본 목록 |
 | `duel.FPSlashFx` | 1 | 1: 공격 노티파이가 몸에 붙이는 슬래시 궤적·버스트(Niagara)를 팔 복사본의 같은 소켓으로 옮겨 보이는 칼을 따라가게 함(바닥 데칼은 몸 위치에 남김). 3인칭으로 돌아가면 다시 몸으로. 0이면 숨긴 몸의 칼에 남음 |
 | `duel.Stamina` / `BossStamina` | 1 / 1 | 스테미너 켜기 (플레이어 / 보스도) |
