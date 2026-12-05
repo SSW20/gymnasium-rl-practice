@@ -102,6 +102,7 @@ private:
 		FVector Bones[3][2];
 		int32 BoneFrames = 0;
 		TWeakObjectPtr<UAnimMontage> LastActive;
+		int32 LastLoco = 0; // base-pose locomotion mode (duel AnimBP)
 		bool bHadActive = false;
 		FString TransFrom, TransTo;
 		double TransAt = -1.0;

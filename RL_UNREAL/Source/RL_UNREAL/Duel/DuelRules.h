@@ -5,6 +5,7 @@
 class ACombatCharacter;
 class UAnimMontage;
 class UAnimInstance;
+class UDuelAnimInstance;
 
 /**
  * Combat rules and state helpers shared by the playable duel (player and boss). They repeat, bit for bit, what the
@@ -38,6 +39,9 @@ namespace DuelRules
 	int32 AttackClass(const UAnimMontage* Montage);
 	void MoveFighter(ACombatCharacter& Character, FVector Direction, float Distance);
 	int32 GroupOf(int32 Action);
+
+	/** The fighter's AnimBP locomotion (duel AnimBP copy + duel.AnimLoco), or null when it walks with montages. */
+	UDuelAnimInstance* AnimLoco(ACombatCharacter& Character);
 
 	/** Root motion from montages only, animation always ticking. Call once after spawning a fighter. */
 	void Prepare(ACombatCharacter& Character);

@@ -1,5 +1,6 @@
 #include "Duel/DuelGameMode.h"
 
+#include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "CombatCharacter.h"
 #include "Components/DirectionalLightComponent.h"
@@ -520,15 +521,20 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 	const float Body = FMath::Max(Accel[0], Accel[1]), Hand = Accel[2];
 	const double Now = GetWorld()->GetTimeSeconds();
 	UAnimMontage* Active = Instance->GetCurrentActiveMontage();
-	if (Track.bHadActive && Active != Track.LastActive.Get())
+	const UDuelAnimInstance* Duel = Cast<UDuelAnimInstance>(Instance);
+	const int32 Loco = Duel && !Active ? Duel->LocoMode : 0;
+	static const TCHAR* LocoNames[5] = {TEXT("base"), TEXT("bswalk"), TEXT("bsrun"), TEXT("bscrouchwalk"), TEXT("bscrouch")};
+	auto Label = [](const UAnimMontage* Montage, int32 Mode) { return Montage || Mode <= 0 || Mode > 4 ? MotionLabel(Montage) : FString(LocoNames[Mode]); };
+	if (Track.bHadActive && (Active != Track.LastActive.Get() || Loco != Track.LastLoco))
 	{
 		FlushTransition(Track, Who);
-		Track.TransFrom = MotionLabel(Track.LastActive.Get());
-		Track.TransTo = MotionLabel(Active);
+		Track.TransFrom = Label(Track.LastActive.Get(), Track.LastLoco);
+		Track.TransTo = Label(Active, Loco);
 		Track.TransAt = Now;
 		Track.TransBody = Track.TransHand = 0.f;
 	}
 	Track.LastActive = Active;
+	Track.LastLoco = Loco;
 	Track.bHadActive = true;
 	if (Track.BoneFrames < 2) return;
 	if (Track.TransAt >= 0.0 && Now - Track.TransAt <= 0.3)

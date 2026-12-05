@@ -26,6 +26,12 @@ public class RL_UNREAL : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "Sockets", "Niagara" });
 
+		// Editor-only tools (Duel/DuelAnimBuild.cpp: builds the duel's AnimBP copy and blend spaces).
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "AnimGraph", "BlueprintGraph", "Kismet", "AssetTools" });
+		}
+
 		PublicIncludePaths.AddRange(new string[] {
 			"RL_UNREAL",
 			"RL_UNREAL/Variant_Platforming",

@@ -1,4 +1,5 @@
 #include "Duel/DuelPlayerController.h"
+#include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Camera/PlayerCameraManager.h"
 
@@ -37,6 +38,8 @@ static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"),
 	TEXT("An attack or dodge pressed while the player is still busy is played as soon as the player is free, if that is within this many seconds (0 = presses while busy are dropped)."));
 static TAutoConsoleVariable<float> CVarDuelParryMotionLock(TEXT("duel.ParryMotionLock"), 0.35f,
 	TEXT("Montage seconds of the player's parry motion before an attack or dodge may cut it (a guard / re-parry may at any time)."));
+static TAutoConsoleVariable<float> CVarDuelDeflectMotionLock(TEXT("duel.DeflectMotionLock"), 0.7f,
+	TEXT("Montage seconds of the player's deflect sidestep (pair clip, 1.2 s) before anything may cut it; no re-parry inside it."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitch"), -74.f, TEXT("Camera pitch after the player dies (looks down at the body)."));
 static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
@@ -94,7 +97,8 @@ bool ADuelPlayerController::CanCancel(ACombatCharacter& Fighter) const
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
 	// The parry motion (duel.ParryMode 1) shows its sword beat, then any action may cut its follow-through.
 	if (Fighter.IsParryReaction(Active))
-		return Instance->Montage_GetPosition(Active) >= CVarDuelParryMotionLock.GetValueOnGameThread();
+		return Instance->Montage_GetPosition(Active) >= (Fighter.bLastParryDeflected
+			? CVarDuelDeflectMotionLock.GetValueOnGameThread() : CVarDuelParryMotionLock.GetValueOnGameThread());
 	const FFighterLog& Log = Gm->PlayerLog;
 	if (!Active || Active != Log.Attack.Get() || Log.ChainEnds.IsEmpty()) return false;
 	const float Position = Instance->Montage_GetPosition(Active);
@@ -536,7 +540,7 @@ void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
 	ADuelGameMode* Gm = Mode();
 	const bool bCancel = CanCancel(Fighter);
 	// Mid parry motion the guard can be re-pressed at once to parry the attack's next hit too.
-	const bool bReParry = Fighter.IsParryReaction(Fighter.ActionMontage(Anim(Fighter)));
+	const bool bReParry = Fighter.IsParryReaction(Fighter.ActionMontage(Anim(Fighter))) && !Fighter.bLastParryDeflected;
 	if (!CanAct(Fighter) && !bCancel && !bReParry) return;
 	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	FaceBoss(Fighter);
@@ -600,12 +604,13 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 
 	// Direction of the input relative to the way the fighter faces: 0 F, 1 FR, 2 R, 3 BR, 4 B, 5 BL, 6 L, 7 FL.
 	int32 Dir = 0;
+	float Relative = 0.f; // continuous direction for the AnimBP locomotion (degrees, + right)
 	if (bMoving)
 	{
 		const float InputYaw = FMath::RadiansToDegrees(FMath::Atan2(Right, Forward));
 		if (bLockOn)
 		{
-			const float Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw - Fighter.GetActorRotation().Yaw);
+			Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw - Fighter.GetActorRotation().Yaw);
 			Dir = (FMath::RoundToInt(Relative / 45.f) + 8) % 8;
 		}
 		else
@@ -624,6 +629,15 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	const int32 Key = Mode * 10 + Dir;
 
 	UAnimMontage* Current = Instance->GetCurrentActiveMontage();
+	// AnimBP locomotion (duel.AnimLoco): walk / run / crouch live in the base pose, blended by direction; guard walk stays a montage.
+	UDuelAnimInstance* Duel = DuelRules::AnimLoco(Fighter);
+	if (Duel)
+	{
+		if (UAnimMontage* Loco = Fighter.LocomotionMontage.Get()) { DuelMotion::Stop(Fighter, Loco, 0.22f); Fighter.LocomotionMontage.Reset(); }
+		static const int32 Modes[6] = {UDuelAnimInstance::Idle, UDuelAnimInstance::Walk, UDuelAnimInstance::Run, UDuelAnimInstance::CrouchWalk, UDuelAnimInstance::CrouchIdle, UDuelAnimInstance::Idle};
+		Duel->SetLocomotion(Modes[Mode], Relative);
+		if (!bDefending) { LocoKey = Key; return Mode >= 1 && Mode <= 3; }
+	}
 	if (bDefending)
 	{
 		// The guard pose montage itself changes between the held guard and the 8 guard-walk loops.
@@ -740,7 +754,11 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		Location.Y = FMath::Clamp(Location.Y, -850., 850.);
 		if (!Location.Equals(Fighter->GetActorLocation(), 0.1)) Fighter->SetActorLocation(Location);
 	}
-	else StateText.Reset();
+	else
+	{
+		StateText.Reset();
+		if (UDuelAnimInstance* Duel = DuelRules::AnimLoco(*Fighter)) Duel->SetLocomotion(UDuelAnimInstance::Idle, 0.f);
+	}
 
 	// Guard: hold the right mouse button; pressing it again after a hit or an attack re-enters the guard.
 	if (KeyPressed(EKeys::RightMouseButton)) { bGuardHeld = true; Guard(*Fighter); }

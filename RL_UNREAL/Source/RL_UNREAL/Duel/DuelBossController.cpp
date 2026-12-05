@@ -1,5 +1,6 @@
 #include "Duel/DuelBossController.h"
 
+#include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -511,6 +512,16 @@ void ADuelBossController::UpdateLocomotion()
 	const bool bMoving = CVarDuelBossLocoAnim.GetValueOnGameThread() != 0 && bValid && Now < NextDecision && Move != 0
 		&& !B->bGroggy && !B->ActionMontage(Instance) && Now >= FrozenUntil && CVarDuelBossIdle.GetValueOnGameThread() == 0;
 	UAnimMontage* Loco = B->LocomotionMontage.Get();
+	if (UDuelAnimInstance* Duel = DuelRules::AnimLoco(*B))
+	{
+		// AnimBP locomotion: the strafe walk blend space at the training speed (root motion from the base pose).
+		if (Loco) { DuelMotion::Stop(*B, Loco, 0.25f); B->LocomotionMontage.Reset(); }
+		static const float Angles[5] = {0.f, 0.f, 180.f, -90.f, 90.f};
+		Duel->SetLocomotion(bMoving ? UDuelAnimInstance::Walk : UDuelAnimInstance::Idle, Angles[FMath::Clamp(Move, 0, 4)],
+			CVarDuelBossMoveSpeed.GetValueOnGameThread() / 176.5f);
+		LocoMove = bMoving ? Move : 0;
+		return;
+	}
 	if (!bMoving)
 	{
 		if (Loco) DuelMotion::Stop(*B, Loco, 0.25f);
@@ -533,7 +544,7 @@ bool ADuelBossController::DoHold(float DeltaSeconds)
 	Refresh();
 	if (!bValid || Now >= NextDecision || IsBlocked()) return true;
 	UpdateLocomotion();
-	if (Move != 0 && DeltaSeconds > 0.f && !Boss->LocomotionMontage.IsValid())
+	if (Move != 0 && DeltaSeconds > 0.f && !Boss->LocomotionMontage.IsValid() && !DuelRules::AnimLoco(*Boss.Get()))
 	{
 		const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward);
 		const FVector Direction = Move == 1 ? Toward : Move == 2 ? -Toward : Move == 3 ? -Side : Side;

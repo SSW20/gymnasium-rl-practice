@@ -96,7 +96,13 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.MotionArbiter` | 1 | 모든 모션(공격·회피·걷기·가드·패링·피격·그로기·사망)을 한 곳(DuelMotion)에서 재생: 우선순위(사망 > 그로기/deflect > 피격 > 패링·가드피격 > 공격·회피 > 가드 > 걷기)와 "무엇에서 무엇으로" 가는지에 따른 전환 시간. 0이면 예전처럼 각자 직접 재생 (생성 때 읽음) |
 | `duel.MotionBlendScale` / `MotionEndBlend` / `HitHold` | 1 / 0.35 / 0.3 | 전환 시간 배율 / 공격 끝에서 기본 자세로 넘어가는 시간(초) / 피격 모션이 이 시간 안에는 다시 처음부터 재생되지 않음 |
 | `duel.SettleSpeed` / `SettleMaxWait` | 250 / 0.35 | 전환 시점: 콤보 끊기·공격→공격 캔슬·후딜에서 걷기는 칼 쥔 손이 이 속도(cm/s) 아래로 느려질 때(휘두름이 끝났을 때) 시작, 타격 구간 중엔 안 끊고, 다음 타격 직전이나 이 시간(초)이 지나면 그냥 시작. 회피·가드·패링·피격은 즉시 |
-| `duel.Inertialize` | 0 | 1: 전환을 크로스페이드 대신 관성 블렌드로 (듀얼 AnimBP의 Inertialization 노드 필요) |
+| `duel.Inertialize` | 1 | 1: 전환을 크로스페이드 대신 관성 블렌드로 (듀얼 AnimBP의 Inertialization 노드 필요) |
+| `duel.AnimBP` | 1 | 1: 번들 AnimBP 대신 사본 `/Game/DuelPlay/ABP_Duel_Katana` (관성 블렌드 노드 포함, 부모 `UDuelAnimInstance`) 사용 (생성 때 읽음) |
+| `duel.BuildAnimBP` | (명령, 에디터) | 번들 AnimBP를 `/Game/DuelPlay`로 복제해 Inertialization 노드·이동 블렌드 리스트·8방향 블렌드스페이스를 넣음 |
+| `duel.AnimLoco` / `LocoDirectionRate` | 0 / 540 | 1: 걷기·달리기·앉아 걷기를 몽타주 대신 AnimBP 블렌드스페이스로 (측정상 더 거칠어서 끔) / 방향 변화 속도(도/초) |
+| `duel.DeflectPair` | 1 | deflect 때 플레이어(수비)가 번들의 짝 클립(`RAttack_DeflectL90` / `LAttack_DeflectR90`, 옆으로 비켜서며 90° 회전)을 공격자의 실패 클립과 같은 속도로 함께 재생. 0이면 R2L 패리 (생성 때 읽음) |
+| `duel.DeflectRootScale` / `DeflectPass` | 1 / 1.2 | deflect 실패 클립의 이동량 배율(예전엔 그로기의 0.15가 걸려 보스가 제자리에 멈춰 있었음) / 이 시간(초) 동안 두 캡슐이 서로 통과해 짝 동작의 이동이 그대로 나옴 |
+| `duel.DeflectMotionLock` | 0.7 | 플레이어 deflect 동작은 이 시간(초) 동안 공격·회피·가드로 끊기지 않음 |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |

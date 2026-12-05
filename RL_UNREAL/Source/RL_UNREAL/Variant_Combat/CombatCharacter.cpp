@@ -851,7 +851,8 @@ void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, f
 	if (UAnimMontage* Stagger = Anim && Clip ? PlayMotion(ECombatMotion::Groggy, Clip,
 		BreakClip ? BreakDeflectBlend : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
 	{
-		SetAnimRootMotionTranslationScale(GroggyRootScale);
+		// The stagger's 3.6 m slide is scaled down; a deflect clip's stumble is the other half of a pair and plays out.
+		SetAnimRootMotionTranslationScale(BreakClip ? DeflectRootScale : GroggyRootScale);
 		FOnMontageBlendingOutStarted Restore;
 		Restore.BindWeakLambda(this, [this](UAnimMontage*, bool) { SetAnimRootMotionTranslationScale(1.f); });
 		Anim->Montage_SetBlendingOutDelegate(Restore, Stagger);
@@ -860,6 +861,14 @@ void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, f
 	}
 	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ACombatCharacter::RecoverPosture, Hold);
 	UE_LOG(LogCombatCharacter, Display, TEXT("Groggy entered: %s clip=%s hold=%.2f"), *GetName(), *GetNameSafe(Clip), Hold);
+}
+
+void ACombatCharacter::IgnoreForDeflect(ACombatCharacter& Other, bool bIgnore)
+{
+	GetCapsuleComponent()->IgnoreActorWhenMoving(&Other, bIgnore);
+	Other.GetCapsuleComponent()->IgnoreActorWhenMoving(this, bIgnore);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric deflectpass ignore=%d gap=%.0f"), int32(bIgnore),
+		FVector::Dist2D(GetActorLocation(), Other.GetActorLocation()));
 }
 
 void ACombatCharacter::RecoverPosture()
@@ -891,6 +900,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	bParryArmed = false;
 	bLastParryDeflected = false;
 	auto* CombatSource = Cast<ACombatCharacter>(Attacker);
+	int32 Side = -1;
 	if (CombatSource)
 	{
 		// Duel: the parry that empties the attacker's posture is a deflect (its deflect-fail clip instead of the stagger).
@@ -899,7 +909,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 		{
 			const FVector Blade = CombatSource->GetActorTransform().InverseTransformPositionNoScale(
 				CombatSource->GetMesh()->GetSocketLocation(TEXT("weapon_r")));
-			const int32 Side = Blade.Y >= 0.0 ? 1 : 0;
+			Side = Blade.Y >= 0.0 ? 1 : 0;
 			CombatSource->LosePosture(CombatSource->ParriedPostureLoss, CombatSource->BreakDeflectClips[Side].Get(),
 				CombatSource->BreakDeflectStarts[Side], CombatSource->BreakDeflectRate);
 			bLastParryDeflected = CombatSource->bGroggy;
@@ -934,6 +944,22 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 					*CombatSource->DeflectedAttackerReaction->GetName(), *CombatSource->DeflectDefenderReaction->GetName(), Start);
 			}
 		}
+	}
+	if (!ReactionMontage && bLastParryDeflected && Side >= 0 && DeflectDefenderClips.IsValidIndex(Side) && DeflectDefenderClips[Side])
+	{
+		// The defender's half of the pair: its first frame is the clash, played at the attacker's rate so both stay in step.
+		ReactionMontage = PlayMotion(ECombatMotion::Parry, DeflectDefenderClips[Side], 0.06f, 0.25f, CombatSource->BreakDeflectRate, 1, 0.f);
+		if (ReactionMontage && DeflectPassSeconds > 0.f)
+		{
+			IgnoreForDeflect(*CombatSource, true);
+			TWeakObjectPtr<ACombatCharacter> Other = CombatSource;
+			GetWorldTimerManager().SetTimer(DeflectPassTimer, FTimerDelegate::CreateWeakLambda(this, [this, Other]
+			{
+				if (Other.IsValid()) IgnoreForDeflect(*Other, false);
+			}), DeflectPassSeconds, false);
+		}
+		UE_LOG(LogCombatCharacter, Display, TEXT("Deflect pair: attacker=%s defender=%s rate=%.2f"),
+			*GetNameSafe(CombatSource->BreakDeflectClips[Side]), *DeflectDefenderClips[Side]->GetName(), CombatSource->BreakDeflectRate);
 	}
 	if (!ReactionMontage && bLastParryDeflected && DeflectParryClip)
 	{

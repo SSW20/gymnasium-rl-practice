@@ -386,8 +386,11 @@ public:
 	 *  running, and the defender's parry motion (ParryReactionRate, ParryReactionBlendIn) counts as a guard, so the next hit
 	 *  can be guarded or parried again. A parry that empties the attacker's posture is a deflect: the attacker plays its
 	 *  deflect-fail clip (BreakDeflectClips by the side its blade is on: [0] left, [1] right; from BreakDeflectStarts, at
-	 *  BreakDeflectRate, root motion scaled like the stagger) instead of the groggy stagger, groggy lasting at least as long,
-	 *  and the defender plays DeflectParryClip. Off (training, showcase): every parry plays the short reaction as before. */
+	 *  BreakDeflectRate, root motion scaled by DeflectRootScale) instead of the groggy stagger, groggy lasting at least as
+	 *  long, and the defender plays the other half of the bundle's deflect pair (DeflectDefenderClips, same side, from its
+	 *  first frame = the clash, same rate; DeflectParryClip if missing). For DeflectPassSeconds the two capsules ignore each
+	 *  other so the pair's root motion plays out (the attacker stumbles past, the defender sidesteps). Off (training,
+	 *  showcase): every parry plays the short reaction as before. */
 	bool bParryKeepsAttack = false;
 	float ParryReactionRate = 1.f;
 	float ParryReactionBlendIn = 0.25f;
@@ -397,6 +400,9 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectParryClip;
 	float DeflectParryStart = 0.f;  // clip time played at the clash (its sweep comes 0.13-0.2 s into the clip)
 	float BreakDeflectBlend = 0.06f; // blend from the attack into the deflect-fail clip
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeflectDefenderClips; // [side] as BreakDeflectClips
+	float DeflectRootScale = 1.f;
+	float DeflectPassSeconds = 1.2f;
 	/** Set on the defender by its last successful parry: it emptied the attacker's posture (deflect). */
 	bool bLastParryDeflected = false;
 	bool IsParryReaction(const UAnimMontage* Montage) const { return Montage && Montage == ParryReactionMontage.Get(); }
@@ -464,6 +470,9 @@ private:
 	TWeakObjectPtr<UAnimMontage> AttackParryAttempt;
 	FTimerHandle AttackParryTimeout;
 	FTimerHandle GroggyTimer;
+	FTimerHandle DeflectPassTimer;
+	/** Deflect pair: the capsules ignore each other until DeflectPassSeconds after the clash. */
+	void IgnoreForDeflect(ACombatCharacter& Other, bool bIgnore);
 	/** BreakClip (duel deflect): played instead of GroggyClip if this loss breaks the posture. */
 	void LosePosture(float Amount, UAnimSequenceBase* BreakClip = nullptr, float BreakStart = 0.f, float BreakRate = 1.f);
 	void RecoverPosture();

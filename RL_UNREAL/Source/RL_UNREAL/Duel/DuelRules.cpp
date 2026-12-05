@@ -1,5 +1,6 @@
 #include "Duel/DuelRules.h"
 
+#include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Animation/AnimMontage.h"
 #include "AnimNotifyState_AttackTrace.h"
@@ -91,11 +92,26 @@ int32 GroupOf(int32 Action)
 	return Action <= 7 ? 1 : Action <= 11 ? 2 : Action <= 17 ? 3 : Action <= 19 ? 4 : Action - 15;
 }
 
+UDuelAnimInstance* AnimLoco(ACombatCharacter& Character)
+{
+	static IConsoleVariable* Loco = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimLoco"), 0,
+		TEXT("1: with the duel AnimBP, walk / run / crouch are its direction blend spaces instead of looping montages (measured rougher: player 39-95 rough vs 22 with the montages; off)."));
+	return Loco->GetInt() != 0 ? Cast<UDuelAnimInstance>(Anim(Character)) : nullptr;
+}
+
 void Prepare(ACombatCharacter& Character)
 {
 	Character.GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	// The duel's AnimBP copy (duel.BuildAnimBP): Inertialization before the output and locomotion in the base pose.
+	static IConsoleVariable* AnimBP = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimBP"), 1,
+		TEXT("1: fighters use /Game/DuelPlay/ABP_Duel_Katana (inertial transitions, blend-space locomotion) when it exists; 0: the bundle's AnimBP. Read at spawn."));
+	if (AnimBP->GetInt() != 0)
+		if (UClass* Class = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana.ABP_Duel_Katana_C")))
+			if (Character.GetMesh()->GetAnimClass() != Class) Character.GetMesh()->SetAnimInstanceClass(Class);
 	DuelMotion::Install(Character);
-	if (UAnimInstance* Instance = Anim(Character)) Instance->SetRootMotionMode(ERootMotionMode::RootMotionFromMontagesOnly);
+	// Locomotion in the base pose carries the fighter by its root motion, like the montages it replaces.
+	if (UAnimInstance* Instance = Anim(Character))
+		Instance->SetRootMotionMode(AnimLoco(Character) ? ERootMotionMode::RootMotionFromEverything : ERootMotionMode::RootMotionFromMontagesOnly);
 	// Death: the bundle's Die clips (falls in about 2.5 s, then lies still) instead of an instant ragdoll.
 	static IConsoleVariable* Clips = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeathClips"), 1,
 		TEXT("1: a fighter killed in the duel plays a Die clip (front hit: falls backward, Die04/Die09; from behind: falls forward, Die05/Die06); 0: ragdoll. Read at spawn."));
@@ -123,6 +139,12 @@ void Prepare(ACombatCharacter& Character)
 		TEXT("Blend from the deflected attack into its deflect-fail clip (knocked-up sword). Read at spawn."));
 	static IConsoleVariable* DeflectRate = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectRate"), 0.9f,
 		TEXT("Play rate of the deflected attacker's deflect-fail clip (1.7-1.9 s from contact at 1). Read at spawn."));
+	static IConsoleVariable* DeflectPair = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectPair"), 1,
+		TEXT("1: the defender of a deflect plays the bundle pair's defender clip (sidestep, /Game/DuelPlay/AS_Deflect_Defender_*); 0: the R2L parry. Read at spawn."));
+	static IConsoleVariable* DeflectRoot = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectRootScale"), 1.f,
+		TEXT("Root motion scale of the deflected attacker's deflect-fail clip (was the stagger's 0.15, which pinned the stumble in place). Read at spawn."));
+	static IConsoleVariable* DeflectPass = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectPass"), 1.2f,
+		TEXT("Seconds after a deflect during which the two capsules ignore each other, so the pair's root motion plays out (0 = never). Read at spawn."));
 	Character.bParryKeepsAttack = ParryMode->GetInt() != 0;
 	Character.ParryReactionRate = Character.bParryKeepsAttack ? FMath::Max(0.1f, ParryRate->GetFloat()) : 1.f;
 	Character.ParryReactionBlendIn = Character.bParryKeepsAttack ? ParryBlend->GetFloat() : 0.25f;
@@ -139,6 +161,14 @@ void Prepare(ACombatCharacter& Character)
 		Character.BreakDeflectStarts[0] = 10.f / 30.f;
 		Character.BreakDeflectStarts[1] = 5.f / 30.f;
 		if (!Character.BreakDeflectClips[0] || !Character.BreakDeflectClips[1]) Character.BreakDeflectClips.Reset();
+		// The defender's halves of the same pairs (DuelPlay copies of the bundle clips with root motion on: the sidestep moves
+		// the capsule). Missing: the defender falls back to the R2L parry.
+		Character.DeflectDefenderClips.Reset();
+		if (DeflectPair->GetInt() != 0)
+			for (const TCHAR* Clip : {TEXT("LAttack_DeflectR90"), TEXT("RAttack_DeflectL90")})
+				Character.DeflectDefenderClips.Add(LoadObject<UAnimSequenceBase>(nullptr, *FString::Printf(TEXT("/Game/DuelPlay/AS_Deflect_Defender_%s"), Clip)));
+		Character.DeflectRootScale = DeflectRoot->GetFloat();
+		Character.DeflectPassSeconds = DeflectPass->GetFloat();
 		Character.DeflectParryClip = LoadObject<UAnimSequenceBase>(nullptr,
 			TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Parry_R2L_Up_Root.GhostSamurai_DefenseR_Parry_R2L_Up_Root"));
 	}
@@ -279,6 +309,7 @@ TArray<FSoftObjectPath> PreloadPaths()
 	for (int32 Index : {4, 5, 6, 9}) Add(Root + TEXT("Die/"), FString::Printf(TEXT("GhostSamurai_APose_Die%02d_Root"), Index));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Broken_Root"));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Parry_R2L_Up_Root"));
+	for (const TCHAR* Clip : {TEXT("LAttack_DeflectR90"), TEXT("RAttack_DeflectL90")}) Add(TEXT("/Game/DuelPlay/"), FString(TEXT("AS_Deflect_Defender_")) + Clip);
 	Add(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Common/EquipAndUnarm/"), TEXT("GhostSamurai_APose_Unarm_1_Root"));
 	// Niagara systems (NS_*) the attack montages and hits fire: slash trails/bursts and the damage effect.
 	Add(TEXT("/Game/Variant_Combat/VFX/"), TEXT("NS_Damage"));

@@ -5,6 +5,7 @@
 #include "Animation/AnimSequenceBase.h"
 #include "HAL/IConsoleManager.h"
 #include "Duel/DuelRules.h"
+#include "Duel/DuelAnimInstance.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "AnimNotifyState_AttackTrace.h"
 
@@ -12,7 +13,7 @@ static TAutoConsoleVariable<int32> CVarDuelMotionArbiter(TEXT("duel.MotionArbite
 	TEXT("1: every clip either fighter starts goes through the duel's motion arbiter (priorities, transition blends); 0: played directly as before. Read at spawn."));
 static TAutoConsoleVariable<float> CVarDuelMotionBlendScale(TEXT("duel.MotionBlendScale"), 1.f,
 	TEXT("Scale on every transition time the arbiter picks."));
-static TAutoConsoleVariable<int32> CVarDuelInertialize(TEXT("duel.Inertialize"), 0,
+static TAutoConsoleVariable<int32> CVarDuelInertialize(TEXT("duel.Inertialize"), 1,
 	TEXT("1: transitions are inertial blends instead of crossfades (needs the duel AnimBP's Inertialization node, duel.AnimBP)."));
 static TAutoConsoleVariable<float> CVarDuelMotionEndBlend(TEXT("duel.MotionEndBlend"), 0.35f,
 	TEXT("Seconds over which an attack's recovery hands over to the base pose at its end (the assets blend out over 0.1-0.25 s)."));
@@ -56,11 +57,17 @@ const TCHAR* Who(const ACombatCharacter& Character)
 	return Character.IsPlayerControlled() ? TEXT("player") : TEXT("boss");
 }
 
-FMontageBlendSettings Settings(float Seconds)
+/** Inertial only on the duel AnimBP (it has the Inertialization node; without one the request would snap). */
+bool Inertial(const ACombatCharacter& Character)
+{
+	return CVarDuelInertialize.GetValueOnGameThread() != 0 && Cast<UDuelAnimInstance>(AnimOf(Character)) != nullptr;
+}
+
+FMontageBlendSettings Settings(float Seconds, bool bInertial)
 {
 	FMontageBlendSettings Blend;
 	Blend.Blend.BlendTime = FMath::Max(0.f, Seconds);
-	Blend.BlendMode = CVarDuelInertialize.GetValueOnGameThread() != 0 ? EMontageBlendMode::Inertialization : EMontageBlendMode::Standard;
+	Blend.BlendMode = bInertial ? EMontageBlendMode::Inertialization : EMontageBlendMode::Standard;
 	return Blend;
 }
 
@@ -150,7 +157,7 @@ UAnimMontage* Play(ACombatCharacter& Character, ECombatMotion Kind, UAnimSequenc
 	ECombatMotion From;
 	if (!Instance || !Clip || !Admit(Character, *Instance, Kind, Clip, From)) return nullptr;
 	UAnimMontage* Montage = Instance->PlaySlotAnimationAsDynamicMontage_WithBlendSettings(Clip, TEXT("DefaultSlot"),
-		Settings(ChooseBlend(From, Kind, BlendIn)), Settings(BlendOut), Rate, Loops, -1.f, Start);
+		Settings(ChooseBlend(From, Kind, BlendIn), Inertial(Character)), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
 	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; StateOf(Character).PendingStop.Reset(); }
 	return Montage;
 }
@@ -160,7 +167,7 @@ UAnimMontage* PlayMontage(ACombatCharacter& Character, ECombatMotion Kind, UAnim
 	UAnimInstance* Instance = AnimOf(Character);
 	ECombatMotion From;
 	if (!Instance || !Montage || !Admit(Character, *Instance, Kind, Montage, From)) return nullptr;
-	if (Instance->Montage_PlayWithBlendSettings(Montage, Settings(ChooseBlend(From, Kind, Montage->BlendIn.GetBlendTime())), Rate) <= 0.f) return nullptr;
+	if (Instance->Montage_PlayWithBlendSettings(Montage, Settings(ChooseBlend(From, Kind, Montage->BlendIn.GetBlendTime()), Inertial(Character)), Rate) <= 0.f) return nullptr;
 	Character.ActiveMotion = Kind;
 	Character.ActiveMotionMontage = Montage;
 	StateOf(Character).PendingStop.Reset();
@@ -171,7 +178,7 @@ void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut)
 {
 	UAnimInstance* Instance = AnimOf(Character);
 	if (!Instance || !Montage || !Instance->Montage_IsActive(Montage)) return;
-	Instance->Montage_StopWithBlendSettings(Settings(BlendOut * FMath::Max(0.f, CVarDuelMotionBlendScale.GetValueOnGameThread())), Montage);
+	Instance->Montage_StopWithBlendSettings(Settings(BlendOut * FMath::Max(0.f, CVarDuelMotionBlendScale.GetValueOnGameThread()), Inertial(Character)), Montage);
 }
 
 bool Settled(const ACombatCharacter& Character)
@@ -243,6 +250,6 @@ void Tick(ACombatCharacter& Character, float DeltaSeconds)
 	if (!Playing || Playing->IsStopped() || End <= Montage->BlendOut.GetBlendTime()) return;
 	const float Rate = FMath::Max(0.05f, Playing->GetPlayRate() * Montage->RateScale);
 	if ((Montage->GetPlayLength() - Playing->GetPosition()) / Rate <= End)
-		Instance->Montage_StopWithBlendSettings(Settings(End), Montage);
+		Instance->Montage_StopWithBlendSettings(Settings(End, Inertial(Character)), Montage);
 }
 }
