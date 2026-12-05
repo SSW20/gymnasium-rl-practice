@@ -14,6 +14,8 @@
 #include "NiagaraSystem.h"
 #include "TwoBoneIK.h"
 #include "AnimNotifyState_AttackTrace.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 
 static TAutoConsoleVariable<int32> CVarDuelFPArms(TEXT("duel.FPArms"), 1,
 	TEXT("First person: 1 draw first-person arms (a copy of the body's pose turned to the view and anchored at the eye, hands pulled into view; the body is hidden from the owner only); 0 the plain full-body view (stage 1)."));
@@ -57,8 +59,31 @@ static TAutoConsoleVariable<float> CVarDuelFPUpright(TEXT("duel.FPUpright"), 1.f
 static TAutoConsoleVariable<float> CVarDuelFPShoulderDown(TEXT("duel.FPShoulderDown"), 20.f, TEXT("First-person arms (anchor 1): shoulders this far (cm) below the eye."));
 static TAutoConsoleVariable<float> CVarDuelFPShoulderBack(TEXT("duel.FPShoulderBack"), 10.f, TEXT("First-person arms (anchor 1): shoulders this far (cm) behind the eye, along the view's yaw."));
 static TAutoConsoleVariable<float> CVarDuelFPHeadBack(TEXT("duel.FPHeadBack"), 12.f, TEXT("First-person arms: the copy's head sits this far (cm) behind the eye, along the view."));
-static TAutoConsoleVariable<int32> CVarDuelFPIdlePose(TEXT("duel.FPIdlePose"), 1,
-	TEXT("First-person arms: 1 standing / moving (no montage) the arms hold the katana in a ready stance in front of the view, two-handed, blade forward and up (first-person games' idle weapon pose; the clip holds it low at the back hip, out of view); 0 the clip's pose pulled into the view."));
+static TAutoConsoleVariable<int32> CVarDuelFPStance(TEXT("duel.FPStance"), 0, TEXT("First-person ready stance (duel.FPIdlePose 2): 0 right guard, 1 left guard, 2 top (for the direction stances)."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceR(TEXT("duel.FPStanceR"), TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Loop_Root@0"), TEXT("First-person stance 0 (right): the clip and time its arms, hands and grip come from."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceL(TEXT("duel.FPStanceL"), TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseL/GhostSamurai_DefenseL_Loop_Root@0"), TEXT("First-person stance 1 (left): the clip and time its arms, hands and grip come from."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceTop(TEXT("duel.FPStanceTop"), TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Parry_Up_Execution_Root@0.65"), TEXT("First-person stance 2 (top): the clip and time its arms, hands and grip come from. Default: the overhead block (blade level above the head, the left hand under the blade's back, as authored; an attack windup frame let go of the hilt)."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceAimR(TEXT("duel.FPStanceAimR"), TEXT("36 21 -15 30 30"), TEXT("First-person stance 0 (right): where the right hand goes (eye-relative cm ahead, right, up; 36 21 -15 is about 0.45 right, 0.55 down on the screen) and the blade's wanted direction (deg up, right of the view), space separated. Each stance keeps its own part of the screen (right low, left low, top band) and the middle, where the boss is, clear."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceAimL(TEXT("duel.FPStanceAimL"), TEXT("36 -21 -15 30 -30"), TEXT("First-person stance 1 (left): as duel.FPStanceAimR."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceAimTop(TEXT("duel.FPStanceAimTop"), TEXT("34 -16 12 0 85"), TEXT("First-person stance 2 (top): as duel.FPStanceAimR; the blade level across the top of the view."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceClear(TEXT("duel.FPStanceClear"), 35.f, TEXT("First-person stance search: no upper arm / elbow / clavicle in the view nearer the eye than this (cm)."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceSpread(TEXT("duel.FPStanceSpread"), 40.f, TEXT("First-person stance search: the blade may point this far (deg) from the wanted direction to keep the arms out of the view and near the body."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceShoulder(TEXT("duel.FPStanceShoulder"), 0.5f, TEXT("First-person stance search: cost of the shoulders moved from the body's, per 30 cm, against 1 per radian of blade off its wanted direction (the arms keep coming from below and the sides of the view)."));
+static TAutoConsoleVariable<int32> CVarDuelFPStanceHold(TEXT("duel.FPStanceHold"), 1, TEXT("First-person ready stance (duel.FPIdlePose 2): 1 keeps it through dodges, hit reactions and the posture break (the body's chest sway carried into it, the posture break in its own pose, duel.FPStanceBroken); 0: those montages blend the arms back to the clip's pose (the grip came apart 30-70 cm in the blends)."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceBroken(TEXT("duel.FPStanceBroken"), TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Loop_Root@0"), TEXT("First-person stance 3 (posture broken): the clip and time its arms, hands and grip come from. Default: the right guard's grip with the blade let down (duel.FPStanceAimBroken); the guard-break clip flings the hands a metre apart."));
+static TAutoConsoleVariable<FString> CVarDuelFPStanceAimBroken(TEXT("duel.FPStanceAimBroken"), TEXT("34 9 -18 -20 15"), TEXT("First-person stance 3 (posture broken): as duel.FPStanceAimR; default the hands at the bottom edge, the blade let down toward the ground ahead (the sword dropped; -26 cm / -45 deg put hands and blade out of the view)."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceCarry(TEXT("duel.FPStanceCarry"), 0.5f, TEXT("First-person held stance: share of the body's chest move (from where it stood in the stance; a dodge's lean, a hit's push) carried into the arms."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceCarryMax(TEXT("duel.FPStanceCarryMax"), 10.f, TEXT("First-person held stance: most carried move (cm)."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceCarryDeg(TEXT("duel.FPStanceCarryDeg"), 10.f, TEXT("First-person held stance: most carried turn (deg)."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceSpring(TEXT("duel.FPStanceSpring"), 150.f, TEXT("First-person held stance: stiffness (1/s^2) of the spring the carried sway follows through."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceDamp(TEXT("duel.FPStanceDamp"), 0.45f, TEXT("First-person held stance: damping ratio of that spring (1: no overshoot; below: a hit's push springs back past rest)."));
+static TAutoConsoleVariable<int32> CVarDuelFPWristClamp(TEXT("duel.FPWristClamp"), 1, TEXT("First-person arms: 1 limits how far the hand pulls / IK bend each wrist from the clip's own angle (duel.FPWristSwing) and moves twist past duel.FPWristTwist into the forearm; not while the visible katana is snapped to the judged one (duel.FPSnap: hits / parries stay aligned). Two-handed, the left hand is put back on the grip after the right wrist is limited. 0: off."));
+static TAutoConsoleVariable<float> CVarDuelFPWristSwing(TEXT("duel.FPWristSwing"), 35.f, TEXT("First-person arms: most bend (deg, flex / side) a wrist may get from the clip's own angle (duel.FPWristClamp)."));
+static TAutoConsoleVariable<float> CVarDuelFPWristTwist(TEXT("duel.FPWristTwist"), 20.f, TEXT("First-person arms: wrist twist (deg) about the forearm kept at the wrist; past it the forearm takes the twist (the hand's turn in the world is unchanged)."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceSticky(TEXT("duel.FPStanceSticky"), 0.5f, TEXT("First-person stance search: cost per radian of moving away from the last frame's pick (blade direction and roll, in the view's frame); two near-equal picks swapped frame to frame and the blade jittered between them in hit reactions."));
+static TAutoConsoleVariable<float> CVarDuelFPStanceBlend(TEXT("duel.FPStanceBlend"), 0.2f, TEXT("First-person stance change: blend time (s), bone by bone in each bone's parent space (the hand turns relative to the forearm)."));
+static TAutoConsoleVariable<int32> CVarDuelFPIdlePose(TEXT("duel.FPIdlePose"), 2,
+	TEXT("First-person arms: standing / moving (no montage) the arms hold the katana in a ready stance in front of the view (first-person games' idle weapon pose; the clip holds it low at the back hip, out of view). 2: the arms, wrists, fingers and grip of a guard clip (duel.FPStance), the whole copy moved rigidly to put the right hand where duel.FPStanceAim* says and the blade near its wanted direction (the wrist keeps its authored angle to the forearm); 1: hands placed by IK and the hand turned to aim the blade (computed wrists); 0: the clip's pose pulled into the view."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleFwd(TEXT("duel.FPIdleFwd"), 36.f, TEXT("First-person ready stance: the right hand this far (cm) in front of the eye."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleRight(TEXT("duel.FPIdleRight"), 4.f, TEXT("First-person ready stance: the right hand this far (cm) right of the eye."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleUp(TEXT("duel.FPIdleUp"), -32.f, TEXT("First-person ready stance: the right hand this far (cm) above the eye (negative: below)."));
@@ -96,6 +121,38 @@ void Collapse(UPoseableMeshComponent& Mesh, FName Bone)
 	Local.SetScale3D(FVector(0.001f));
 	Mesh.SetBoneTransformByName(Bone, Local, EBoneSpaces::ComponentSpace);
 }
+}
+
+const FDuelFPArms::FStancePose* FDuelFPArms::LoadStance(const UPoseableMeshComponent& Mesh, int32 Index)
+{
+	if (Index < 0 || Index > 3 || !Mesh.GetSkinnedAsset()) return nullptr;
+	FStancePose& P = Stances[Index];
+	const FString Spec = Index == 1 ? CVarDuelFPStanceL.GetValueOnGameThread() : Index == 2 ? CVarDuelFPStanceTop.GetValueOnGameThread()
+		: Index == 3 ? CVarDuelFPStanceBroken.GetValueOnGameThread() : CVarDuelFPStanceR.GetValueOnGameThread();
+	if (P.Spec == Spec) return &P;
+	P.Spec = Spec; P.Bones.Reset(); P.Local.Reset();
+	FString Path = Spec, TimeText;
+	Spec.Split(TEXT("@"), &Path, &TimeText);
+	if (!Path.Contains(TEXT("."))) Path += TEXT(".") + FPaths::GetBaseFilename(Path);
+	const UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, *Path);
+	USkeleton* Skeleton = Mesh.GetSkinnedAsset()->GetSkeleton();
+	if (!Seq || !Skeleton) { UE_LOG(LogTemp, Warning, TEXT("DuelFPArms: stance %d clip %s not found"), Index, *Path); return &P; }
+	const FReferenceSkeleton& Ref = Mesh.GetSkinnedAsset()->GetRefSkeleton();
+	const int32 ClavIdx[2] = {Ref.FindBoneIndex(ClavL), Ref.FindBoneIndex(ClavR)};
+	const FAnimExtractContext Ctx(static_cast<double>(FCString::Atof(*TimeText)));
+	for (int32 i = 0; i < Ref.GetNum(); ++i)
+	{
+		bool bArm = false;
+		for (int32 a = i; a != INDEX_NONE && !bArm; a = Ref.GetParentIndex(a)) bArm = a == ClavIdx[0] || a == ClavIdx[1];
+		if (!bArm) continue;
+		const int32 SkelIdx = Skeleton->GetSkeletonBoneIndexFromMeshBoneIndex(Mesh.GetSkinnedAsset(), i);
+		if (SkelIdx == INDEX_NONE) continue;
+		FTransform Local;
+		Seq->GetBoneTransform(Local, FSkeletonPoseBoneIndex(SkelIdx), Ctx, false);
+		P.Bones.Add(i); P.Local.Add(Local);
+	}
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric fpstance %d loaded %s @%s bones=%d"), Index, *Path, *TimeText, P.Bones.Num());
+	return &P;
 }
 
 void FDuelFPArms::Create(ACombatCharacter& Fighter)
@@ -297,7 +354,14 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	// Standing / moving (no montage) the katana hangs low at the hip and its blade points under the view: the hands sit
 	// higher (duel.FPIdleHandLow), eased in and out with the other pulls.
 	const UAnimInstance* Anim = Body->GetAnimInstance();
-	const bool bIdle = Anim && !Anim->IsAnyMontagePlaying();
+	const bool bIdleRaw = Anim && !Anim->IsAnyMontagePlaying();
+	// duel.FPStanceHold: a dodge, a hit reaction or the posture break keeps the ready stance (mode 2) and counts as idle
+	// for the arms; blending to those clips' poses and back pulled the grip 30-70 cm apart.
+	const UAnimMontage* HeldM = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+	const bool bHoldStance = !bIdleRaw && HeldM && CVarDuelFPStanceHold.GetValueOnGameThread() != 0 && CVarDuelFPIdlePose.GetValueOnGameThread() == 2
+		&& Fighter.ActiveMotionMontage.Get() == HeldM
+		&& (Fighter.ActiveMotion == ECombatMotion::Dodge || Fighter.ActiveMotion == ECombatMotion::Hit || Fighter.ActiveMotion == ECombatMotion::Groggy);
+	const bool bIdle = bIdleRaw || bHoldStance;
 	// Snap weight (duel.FPSnap): 1 inside a montage's AttackTrace window (ramped in before it, out after), and at contacts
 	// (guard held, the start of parry / deflect montages). Montage time, so the ramps scale with the play rate.
 	{
@@ -459,7 +523,7 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 		const bool bArms = bHands && Mesh->GetBoneIndex(Lower[0]) != INDEX_NONE && Mesh->GetBoneIndex(Upper[0]) != INDEX_NONE
 			&& Mesh->GetBoneIndex(Lower[1]) != INDEX_NONE && Mesh->GetBoneIndex(Upper[1]) != INDEX_NONE;
 		const float W = FMath::SmoothStep(0.f, 1.f, IdlePoseW);
-		if (W > 0.001f && bArms && SwordTransform(Blade))
+		if (W > 0.001f && bArms && CVarDuelFPIdlePose.GetValueOnGameThread() == 1 && SwordTransform(Blade))
 		{
 			auto Solve = [&](int32 Side, const FVector& Target, const FQuat& HandRot, float Weight)
 			{
@@ -519,15 +583,204 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			}
 		}
 	}
+	float StanceHold = 0.f; // the stance's weight: the hand box pull below gives way to it (it held the hands 0.4 down)
+	// duel.FPIdlePose 2: the ready stance taken from a clip (a guard): every bone from the clavicles out gets the clip's
+	// local transform (so wrists, fingers and the two-handed grip are as authored), then the whole copy moves rigidly so
+	// the right hand is where duel.FPStanceAim* says and the blade points near the wanted way. Moving rigidly keeps each
+	// wrist's angle to its forearm; IK to a place would not.
+	if (CVarDuelFPIdlePose.GetValueOnGameThread() == 2 && IdlePoseW > 0.001f && bHands && Mesh->GetBoneIndex(Upper[0]) != INDEX_NONE && Mesh->GetBoneIndex(Upper[1]) != INDEX_NONE)
+	{
+		const float W = FMath::SmoothStep(0.f, 1.f, IdlePoseW);
+		const int32 WantStance = Fighter.bGroggy && CVarDuelFPStanceHold.GetValueOnGameThread() != 0 ? 3 : FMath::Clamp(CVarDuelFPStance.GetValueOnGameThread(), 0, 2);
+		if (WantStance != StanceNow) { StancePrev = StanceNow; StanceNow = WantStance; StanceBlend = 0.f; }
+		const float SBTime = CVarDuelFPStanceBlend.GetValueOnGameThread();
+		StanceBlend = SBTime > 0.f && DeltaSeconds > 0.f ? FMath::Min(1.f, StanceBlend + DeltaSeconds / SBTime) : 1.f;
+		const FStancePose* Now = LoadStance(*Mesh, StanceNow);
+		const FStancePose* Prev = StanceBlend < 1.f ? LoadStance(*Mesh, StancePrev) : nullptr;
+		if (Now && Now->Bones.Num() > 0 && Mesh->GetSkinnedAsset())
+		{
+			const float SB = FMath::SmoothStep(0.f, 1.f, StanceBlend);
+			const FReferenceSkeleton& Ref = Mesh->GetSkinnedAsset()->GetRefSkeleton();
+			TMap<int32, FTransform> Done;
+			FTransform FullR, FullL;
+			TMap<int32, FTransform> Full;
+			for (int32 k = 0; k < Now->Bones.Num(); ++k)
+			{
+				const int32 i = Now->Bones[k];
+				FTransform Local = Now->Local[k];
+				if (Prev && Prev->Bones.Num() == Now->Bones.Num()) Local.Blend(Prev->Local[k], Now->Local[k], SB);
+				const int32 Parent = Ref.GetParentIndex(i);
+				const FName Name = Ref.GetBoneName(i);
+				// Above the clavicles the body's own (uncollapsed) component-space pose is the parent.
+				FTransform ParentCS, ParentFull;
+				if (const FTransform* P = Done.Find(Parent)) { ParentCS = *P; ParentFull = Full.FindChecked(Parent); }
+				else
+				{
+					const int32 BI = Parent != INDEX_NONE ? Body->GetBoneIndex(Ref.GetBoneName(Parent)) : INDEX_NONE;
+					ParentCS = ParentFull = BI != INDEX_NONE ? Body->GetBoneTransform(BI, FTransform::Identity) : FTransform::Identity;
+				}
+				const FTransform Target = Local * ParentCS;
+				Full.Add(i, Local * ParentFull);
+				FTransform Out;
+				Out.Blend(Mesh->GetBoneTransformByName(Name, EBoneSpaces::ComponentSpace), Target, W);
+				Done.Add(i, Out);
+				Mesh->SetBoneTransformByName(Name, Out, EBoneSpaces::ComponentSpace);
+				if (Name == Hand[0]) FullR = Full[i];
+				if (Name == Hand[1]) FullL = Full[i];
+			}
+			// The aim: per stance "ahead right up pitch yaw", blended with the stance (the hand jumped to the new spot in one
+			// frame when the posture break switched stances).
+			auto AimOf = [](int32 Index, float Out[5])
+			{
+				const FString AimSpec = Index == 1 ? CVarDuelFPStanceAimL.GetValueOnGameThread() : Index == 2 ? CVarDuelFPStanceAimTop.GetValueOnGameThread()
+					: Index == 3 ? CVarDuelFPStanceAimBroken.GetValueOnGameThread() : CVarDuelFPStanceAimR.GetValueOnGameThread();
+				TArray<FString> Parts;
+				AimSpec.ParseIntoArrayWS(Parts);
+				const float Def[5] = {36.f, 21.f, -15.f, 30.f, 30.f};
+				for (int32 n = 0; n < 5; ++n) Out[n] = n < Parts.Num() ? FCString::Atof(*Parts[n]) : Def[n];
+			};
+			float A[5], APrev[5];
+			AimOf(StanceNow, A);
+			if (StanceBlend < 1.f)
+			{
+				AimOf(StancePrev, APrev);
+				for (int32 n = 0; n < 5; ++n) A[n] = FMath::Lerp(APrev[n], A[n], SB);
+			}
+			// The copy moves rigidly (every joint keeps its angle, so wrists stay as authored): the right hand goes to the aimed
+			// spot and the blade to the wanted direction; what is left free is the roll about the blade. Turned about the eye
+			// instead (the earlier way), the hand's spot used up the turn and the blade's direction came from the clip: the
+			// right stance's blade crossed the screen's middle (the boss) toward the upper left.
+			const FVector H = Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace).GetLocation();
+			const FVector Goal = View.Location + Forward * A[0] + Right * A[1] + Up * A[2];
+			FQuat Q = FQuat::Identity;
+			FTransform B;
+			if (SwordTransform(B))
+			{
+				// Search: the blade within duel.FPStanceSpread of the wanted direction, and the roll about it; costs: an upper arm
+				// (joint, middle), elbow or clavicle within duel.FPStanceClear of the eye inside the view (the collapsed torso's
+				// open shoulder edges showed there; 1 per 2 cm), a shoulder, upper arm middle or clavicle in the view at all (2 each:
+				// an arm came down from the top of the view), an elbow above the right hand's line of sight, in the view or not (1.5: a forearm came down from the top), the blade off the
+				// wanted direction (1 per radian), the shoulders moved from the body's (duel.FPStanceShoulder per 30 cm).
+				const FVector WantDir = (View.Rotation.Quaternion() * FRotator(A[3], A[4], 0.f).Quaternion()).GetForwardVector();
+				const FVector Blade0 = B.GetUnitAxis(EAxis::Y);
+				TArray<FVector, TInlineAllocator<10>> Limb;
+				FVector Shoulder[2];
+				for (int32 Side = 0; Side < 2; ++Side)
+				{
+					const FVector U = Mesh->GetBoneTransformByName(Upper[Side], EBoneSpaces::WorldSpace).GetLocation();
+					const FVector E = Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetLocation();
+					Limb.Add(U); Limb.Add(E); Limb.Add((U + E) * 0.5f); // index 1 and 4 are elbows
+					Shoulder[Side] = U;
+				}
+				if (Mesh->GetBoneIndex(ClavL) != INDEX_NONE) Limb.Add(Mesh->GetBoneTransformByName(ClavL, EBoneSpaces::WorldSpace).GetLocation());
+				if (Mesh->GetBoneIndex(ClavR) != INDEX_NONE) Limb.Add(Mesh->GetBoneTransformByName(ClavR, EBoneSpaces::WorldSpace).GetLocation());
+				const float Clear = CVarDuelFPStanceClear.GetValueOnGameThread(), Spread = CVarDuelFPStanceSpread.GetValueOnGameThread();
+				const float ShoulderW = CVarDuelFPStanceShoulder.GetValueOnGameThread(), Sticky = CVarDuelFPStanceSticky.GetValueOnGameThread();
+				const FVector Side0 = Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace).GetRotation().GetAxisZ();
+				auto ToView = [&](const FVector& V) { return FVector(FVector::DotProduct(V, Forward), FVector::DotProduct(V, Right), FVector::DotProduct(V, Up)); };
+				const bool bLast = !StanceLastBlade.IsNearlyZero() && W > 0.5f;
+				FVector PickBlade = FVector::ZeroVector, PickSide = FVector::ZeroVector;
+				float Best = TNumericLimits<float>::Max();
+				for (int32 a = -2; a <= 2; ++a)
+					for (int32 b = -2; b <= 2; ++b)
+					{
+						const FVector Dir = (FQuat(Up, FMath::DegreesToRadians(Spread * a / 2.f)) * FQuat(Right, FMath::DegreesToRadians(Spread * b / 2.f))).RotateVector(WantDir);
+						const FQuat BladeTurn = FQuat::FindBetweenNormals(Blade0, Dir);
+						const float BladeErr = FMath::Acos(FMath::Clamp(FVector::DotProduct(Dir, WantDir), -1.f, 1.f));
+						for (int32 c = 0; c < 24; ++c)
+						{
+							const FQuat Cand = FQuat(Dir, FMath::DegreesToRadians(15.f * c)) * BladeTurn;
+							float Intrude = 0.f, Seen = 0.f;
+							const float HandY = FVector::DotProduct(Goal - View.Location, Up) / FMath::Max(1.f, FVector::DotProduct(Goal - View.Location, Forward));
+							for (int32 k = 0; k < Limb.Num(); ++k)
+							{
+								const FVector P = Goal + Cand.RotateVector(Limb[k] - H) - View.Location;
+								const float X = FVector::DotProduct(P, Forward);
+								const bool bIn = X > 1.f && FMath::Abs(FVector::DotProduct(P, Right)) < X * HalfW * 1.05f && FMath::Abs(FVector::DotProduct(P, Up)) < X * HalfH * 1.05f;
+								const bool bElbow = k == 1 || k == 4;
+								// An elbow above the hand's line of sight (in the view or above it): the forearm came down from the top.
+								if (bElbow && (X > 1.f ? FVector::DotProduct(P, Up) / X > HandY : FVector::DotProduct(P, Up) > 0.f)) Seen += 1.5f;
+								if (!bIn) continue;
+								if (P.Size() < Clear) Intrude += Clear - P.Size();
+								if (!bElbow) Seen += 2.f;
+							}
+							const float Moved = (FVector::Dist(Goal + Cand.RotateVector(Shoulder[0] - H), Shoulder[0]) + FVector::Dist(Goal + Cand.RotateVector(Shoulder[1] - H), Shoulder[1])) * 0.5f;
+							const FVector BladeV = ToView(Dir), SideV = ToView(Cand.RotateVector(Side0));
+							const float Stick = bLast ? Sticky * (FMath::Acos(FMath::Clamp(FVector::DotProduct(BladeV, StanceLastBlade), -1.f, 1.f)) + FMath::Acos(FMath::Clamp(FVector::DotProduct(SideV, StanceLastSide), -1.f, 1.f))) : 0.f;
+							const float Cost = Intrude * 0.5f + Seen + BladeErr + ShoulderW * Moved / 30.f + Stick;
+							if (Cost < Best) { Best = Cost; Q = Cand; PickBlade = BladeV; PickSide = SideV; }
+						}
+					}
+				if (!PickBlade.IsNearlyZero()) { StanceLastBlade = PickBlade; StanceLastSide = PickSide; }
+			}
+			Q = FQuat::Slerp(FQuat::Identity, Q, W).GetNormalized();
+			StanceHold = W;
+			const FVector HandTo = FMath::Lerp(H, Goal, W);
+			FTransform T = Mesh->GetComponentTransform();
+			T.SetLocation(HandTo + Q.RotateVector(T.GetLocation() - H));
+			T.SetRotation(Q * T.GetRotation());
+			// The body's sway carried into the held stance (duel.FPStanceCarry): the chest's move and turn (component space, so
+			// root motion's travel is left out) from where it stood in the stance - a dodge's lean, a hit's push - through a
+			// spring, the whole copy turned about a point below the eye (the chest) and moved. Rigid: the grip holds.
+			{
+				const int32 ChestI = Body->GetBoneIndex(TEXT("spine_03"));
+				FVector PosWant = FVector::ZeroVector, RotWant = FVector::ZeroVector;
+				if (ChestI != INDEX_NONE)
+				{
+					const FTransform Chest = Body->GetBoneTransform(ChestI, FTransform::Identity);
+					if (bIdleRaw) { ChestRefLoc = Chest.GetLocation(); ChestRefRot = Chest.GetRotation(); bChestRef = true; }
+					else if (bHoldStance && bChestRef)
+					{
+						const float Gain = CVarDuelFPStanceCarry.GetValueOnGameThread();
+						const FQuat CQ = Body->GetComponentQuat();
+						PosWant = (CQ.RotateVector(Chest.GetLocation() - ChestRefLoc) * Gain).GetClampedToMaxSize(CVarDuelFPStanceCarryMax.GetValueOnGameThread());
+						RotWant = ((CQ * (Chest.GetRotation() * ChestRefRot.Inverse()) * CQ.Inverse()).GetNormalized().ToRotationVector() * Gain)
+							.GetClampedToMaxSize(FMath::DegreesToRadians(CVarDuelFPStanceCarryDeg.GetValueOnGameThread()));
+					}
+				}
+				const float K = FMath::Max(1.f, CVarDuelFPStanceSpring.GetValueOnGameThread()), C = 2.f * CVarDuelFPStanceDamp.GetValueOnGameThread() * FMath::Sqrt(K);
+				const int32 Steps = FMath::Clamp(FMath::CeilToInt(DeltaSeconds / 0.008f), 1, 8);
+				const float Dt = DeltaSeconds / Steps;
+				for (int32 n = 0; n < Steps; ++n)
+				{
+					CarryVel += (K * (PosWant - CarryPos) - C * CarryVel) * Dt; CarryPos += CarryVel * Dt;
+					CarryRotVel += (K * (RotWant - CarryRot) - C * CarryRotVel) * Dt; CarryRot += CarryRotVel * Dt;
+				}
+				const FQuat Sway = FQuat::MakeFromRotationVector(CarryRot * W);
+				const FVector Pivot = View.Location - Up * 25.f;
+				T.SetLocation(Pivot + Sway.RotateVector(T.GetLocation() - Pivot) + CarryPos * W);
+				T.SetRotation(Sway * T.GetRotation());
+				static int32 CarryEvery = 0;
+				if (bHoldStance && (++CarryEvery % 6) == 0)
+					UE_LOG(LogTemp, Display, TEXT("DuelMetric fpcarry pos=%.1f deg=%.1f want=%.1f motion=%d montage=%s"), CarryPos.Size(), FMath::RadiansToDegrees(CarryRot.Size()), PosWant.Size(), int32(Fighter.ActiveMotion), *HeldM->GetName());
+			}
+			Mesh->SetWorldTransform(T);
+			// The grip check against the stance clip's own grip (left hand in the right hand's frame, cm).
+			static int32 GripEvery2 = 0;
+			if (W > 0.5f && (++GripEvery2 % 15) == 0)
+			{
+				const FTransform RNow = Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace), LNow = Mesh->GetBoneTransformByName(Hand[1], EBoneSpaces::WorldSpace);
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric fpgrip err=%.1f w=%.2f stance=%d montage=%s"), FVector::Dist(LNow.GetRelativeTransform(RNow).GetLocation(), FullL.GetRelativeTransform(FullR).GetLocation()), W, StanceNow,
+					Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("-"));
+			}
+		}
+	}
+	// duel.FPWristClamp: each wrist's angle to its forearm as the pose has it now (the clip's, or the stance's), before the
+	// pulls / IK below bend it (two-bone IK keeps the hand's turn in the world while the forearm swings).
+	FQuat WristRef[2];
+	const bool bWristRef = bHands && Mesh->GetBoneIndex(Lower[0]) != INDEX_NONE && Mesh->GetBoneIndex(Lower[1]) != INDEX_NONE;
+	if (bWristRef)
+		for (int32 Side = 0; Side < 2; ++Side)
+			WristRef[Side] = Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetRotation().Inverse() * Mesh->GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace).GetRotation();
 	const FVector HandAt[2] = {bHands ? Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace).GetLocation() : FVector::ZeroVector,
 		bHands ? Mesh->GetBoneTransformByName(Hand[1], EBoneSpaces::WorldSpace).GetLocation() : FVector::ZeroVector};
 	const bool bPull = CVarDuelFPHandPull.GetValueOnGameThread() != 0;
-	FVector Wanted = bHands && bPull ? InBox(HandAt[0]) : FVector::ZeroVector;
+	FVector Wanted = bHands && bPull ? InBox(HandAt[0]) * (1.f - StanceHold) : FVector::ZeroVector;
 	const float ShiftMax = CVarDuelFPHandShiftMax.GetValueOnGameThread();
 	if (bRigid) Wanted = Wanted.GetClampedToMaxSize(ShiftMax);
 	// Hands apart (a one-handed moment): the free hand is kept in the box on its own, else it moves with the sword hand.
 	const bool bTwoHanded = !bHands || FVector::Dist(HandAt[0], HandAt[1]) < 25.f;
-	const FVector WantedLeft = bTwoHanded || !bPull ? FVector::ZeroVector : (bRigid ? InBox(HandAt[1]).GetClampedToMaxSize(ShiftMax) : InBox(HandAt[1]));
+	const FVector WantedLeft = bTwoHanded || !bPull ? FVector::ZeroVector : (bRigid ? InBox(HandAt[1]).GetClampedToMaxSize(ShiftMax) : InBox(HandAt[1])) * (1.f - StanceHold);
 	// The copy's katana sweeping past the eye: the hands go forward until the blade is duel.FPBladeClear in front of it.
 	const float Clear = CVarDuelFPBladeClear.GetValueOnGameThread();
 	FTransform Blade0T;
@@ -747,6 +1000,66 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			const float Err = SwordTransform(Vis) && RealSword ? FVector::Dist(Vis.GetLocation(), RealSword->GetComponentLocation()) : -1.f;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric fpsnap w=%.2f follow=%.1f err=%.1f montage=%s"), SnapW, SnapFollow.Size(), Err, Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("-"));
 		}
+	}
+	// duel.FPWristClamp: the wrists' bend from the clip's / stance's own angle limited (duel.FPWristSwing), twist past
+	// duel.FPWristTwist moved into the forearm (the hand keeps its turn), weighted by 1 - snap: while the visible katana is
+	// on the judged one nothing moves (hits / parries stay where they are judged). Two-handed, only the right (sword) wrist
+	// is limited and the left hand is put back on the grip (its own twist still goes to the forearm).
+	if (bWristRef && bHands && CVarDuelFPWristClamp.GetValueOnGameThread() != 0 && SnapW < 0.999f)
+	{
+		const float ClampW = 1.f - SnapW;
+		const float SwingMax = FMath::DegreesToRadians(CVarDuelFPWristSwing.GetValueOnGameThread()), TwistMax = FMath::DegreesToRadians(CVarDuelFPWristTwist.GetValueOnGameThread());
+		const FTransform R0 = Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace), L0 = Mesh->GetBoneTransformByName(Hand[1], EBoneSpaces::WorldSpace);
+		const bool bTwo = FVector::Dist(R0.GetLocation(), L0.GetLocation()) < 25.f;
+		const FTransform GripL = L0.GetRelativeTransform(R0);
+		float Raw[2][2] = {{0.f, 0.f}, {0.f, 0.f}};
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const FTransform LowerT = Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace), HandT = Mesh->GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace);
+			const FQuat LR = LowerT.GetRotation();
+			FQuat Dev = ((LR.Inverse() * HandT.GetRotation()) * WristRef[Side].Inverse()).GetNormalized();
+			if (Dev.W < 0.f) Dev = -Dev;
+			const FVector AxisL = LR.Inverse().RotateVector((HandT.GetLocation() - LowerT.GetLocation()).GetSafeNormal());
+			if (AxisL.IsNearlyZero()) continue;
+			FQuat Swing, Twist;
+			Dev.ToSwingTwist(AxisL, Swing, Twist);
+			if (Swing.W < 0.f) Swing = -Swing;
+			if (Twist.W < 0.f) Twist = -Twist;
+			const float SwingA = Swing.GetAngle();
+			const float TwistA = Twist.GetTwistAngle(AxisL);
+			Raw[Side][0] = FMath::RadiansToDegrees(SwingA); Raw[Side][1] = FMath::RadiansToDegrees(TwistA);
+			const bool bLimitSwing = Side == 0 || !bTwo;
+			const FQuat SwingC = bLimitSwing && SwingA > SwingMax ? FQuat(Swing.GetRotationAxis(), SwingMax) : Swing;
+			const FQuat NewDev = FQuat::Slerp(Dev, SwingC * Twist, ClampW).GetNormalized();
+			const float Excess = FMath::Sign(TwistA) * FMath::Max(0.f, FMath::Abs(TwistA) - TwistMax) * ClampW;
+			const FQuat ToForearm(AxisL, Excess);
+			FTransform NewLower = LowerT;
+			NewLower.SetRotation((LR * ToForearm).GetNormalized());
+			FTransform NewHand = HandT;
+			NewHand.SetRotation((LR * NewDev * WristRef[Side]).GetNormalized());
+			Mesh->SetBoneTransformByName(Lower[Side], NewLower, EBoneSpaces::WorldSpace);
+			Mesh->SetBoneTransformByName(Hand[Side], NewHand, EBoneSpaces::WorldSpace);
+		}
+		if (bTwo)
+		{
+			// The left hand back on the grip, off the (limited) right hand: two-bone IK, pole the current elbow.
+			const FTransform L = GripL * Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace);
+			FTransform Root = Mesh->GetBoneTransformByName(Upper[1], EBoneSpaces::WorldSpace);
+			FTransform Joint = Mesh->GetBoneTransformByName(Lower[1], EBoneSpaces::WorldSpace);
+			FTransform End = Mesh->GetBoneTransformByName(Hand[1], EBoneSpaces::WorldSpace);
+			if (!End.GetLocation().Equals(L.GetLocation(), 0.05f) || !End.GetRotation().Equals(L.GetRotation(), 1e-4f))
+			{
+				AnimationCore::SolveTwoBoneIK(Root, Joint, End, Joint.GetLocation(), L.GetLocation(), false, 1.0, 1.0);
+				End.SetRotation(L.GetRotation());
+				Mesh->SetBoneTransformByName(Upper[1], Root, EBoneSpaces::WorldSpace);
+				Mesh->SetBoneTransformByName(Lower[1], Joint, EBoneSpaces::WorldSpace);
+				Mesh->SetBoneTransformByName(Hand[1], End, EBoneSpaces::WorldSpace);
+			}
+		}
+		static int32 WristEvery = 0;
+		if ((++WristEvery % 10) == 0)
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric fpwrist r_swing=%.0f r_twist=%.0f l_swing=%.0f l_twist=%.0f two=%d snap=%.2f idle=%d montage=%s"), Raw[0][0], Raw[0][1], Raw[1][0], Raw[1][1], bTwo ? 1 : 0, SnapW, bIdle ? 1 : 0,
+				Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("-"));
 	}
 	MoveSlashFx(*Body, true);
 }
