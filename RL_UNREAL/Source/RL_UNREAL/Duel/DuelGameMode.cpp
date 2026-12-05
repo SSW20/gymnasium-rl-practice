@@ -220,6 +220,7 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		return;
 	}
 	UpdateHitStop(Player);
+	UpdateDeflect(DeltaSeconds);
 	if (bOver)
 	{
 		// Fade to black over the last 0.6 s before the level reloads (the controller fades back in on possess).
@@ -341,6 +342,79 @@ void ADuelGameMode::TriggerHitStop(float Seconds)
 		HitStopStart = RealNow;
 	}
 	HitStopUntil = FMath::Max(HitStopUntil, RealNow + Seconds);
+}
+
+static TAutoConsoleVariable<float> CVarDuelDeflectSlowmo(TEXT("duel.DeflectSlowmo"), 0.25f,
+	TEXT("World speed while a deflect plays (the sword knocked away, the sidestep); 0 or 1 = off (the parry hit stop instead)."));
+static TAutoConsoleVariable<float> CVarDuelDeflectSlowHold(TEXT("duel.DeflectSlowHold"), 1.0f, TEXT("Real seconds the deflect slow motion holds before easing back."));
+static TAutoConsoleVariable<float> CVarDuelDeflectSlowRamp(TEXT("duel.DeflectSlowRamp"), 0.6f, TEXT("Real seconds the deflect slow motion eases back to full speed."));
+static TAutoConsoleVariable<int32> CVarDuelDeflectAlign(TEXT("duel.DeflectAlign"), 1,
+	TEXT("1: at a deflect both fighters ease (each half way, over duel.DeflectAlignTime game seconds) into the bundle pair's spacing, so the clash and the sidestep line up."));
+static TAutoConsoleVariable<float> CVarDuelDeflectAlignTime(TEXT("duel.DeflectAlignTime"), 0.15f, TEXT("Game seconds of the deflect alignment."));
+
+bool ADuelGameMode::StartDeflect(ACombatCharacter& Defender, ACombatCharacter& Attacker)
+{
+	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
+	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
+	const bool bScenario = ScenarioVar && ScenarioVar->GetInt() != 0;
+	// Where the defender stands from the attacker at the pair's clash: CombatShowcase's spacing (220 / 100 cm ahead, 40 / 85 cm
+	// to the attacker's right at its first frame) minus the attacker's travel to its contact frame (~101 / ~41 cm).
+	const int32 Side = Defender.LastDeflectSide;
+	DeflectShift[0] = DeflectShift[1] = FVector::ZeroVector;
+	DeflectAlignLeft = 0.f;
+	if (CVarDuelDeflectAlign.GetValueOnGameThread() != 0 && (Side == 0 || Side == 1))
+	{
+		static const float Ahead[2] = {119.f, 59.f}, Lateral[2] = {40.f, 85.f};
+		const FVector Want = Attacker.GetActorLocation() + Attacker.GetActorForwardVector() * Ahead[Side] + Attacker.GetActorRightVector() * Lateral[Side];
+		FVector Shift = Want - Defender.GetActorLocation();
+		Shift.Z = 0.f;
+		if (Shift.Size2D() < 160.f)
+		{
+			DeflectShift[0] = Shift * 0.5f;
+			DeflectShift[1] = -Shift * 0.5f;
+			DeflectAlignLeft = FMath::Max(0.01f, CVarDuelDeflectAlignTime.GetValueOnGameThread());
+			DeflectFighters[0] = &Defender;
+			DeflectFighters[1] = &Attacker;
+		}
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric deflectalign side=%d shift=%.0f"), Side, Shift.Size2D());
+	}
+	const float Dilation = CVarDuelDeflectSlowmo.GetValueOnGameThread();
+	if (!Settings || bScenario || Dilation <= 0.f || Dilation >= 1.f) return false;
+	SlowSaved = bHitStopping ? SavedDilation : (bSlowing ? SlowSaved : Settings->TimeDilation);
+	SlowDilation = Dilation;
+	SlowStart = GetWorld()->GetRealTimeSeconds();
+	bSlowing = true;
+	Settings->SetTimeDilation(SlowSaved * Dilation);
+	return true;
+}
+
+void ADuelGameMode::UpdateDeflect(float DeltaSeconds)
+{
+	if (DeflectAlignLeft > 0.f)
+	{
+		const float Fraction = FMath::Clamp(DeltaSeconds / DeflectAlignLeft, 0.f, 1.f);
+		for (int32 Who = 0; Who < 2; ++Who)
+		{
+			ACombatCharacter* Fighter = DeflectFighters[Who].Get();
+			const FVector Step = DeflectShift[Who] * Fraction;
+			DeflectShift[Who] -= Step;
+			if (Fighter && Fighter->GetHealthForShowcase() > 0.f) Fighter->SetActorLocation(Fighter->GetActorLocation() + Step, true);
+		}
+		DeflectAlignLeft -= DeltaSeconds;
+	}
+	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
+	if (!bSlowing || !Settings || bHitStopping) return;
+	const float Hold = CVarDuelDeflectSlowHold.GetValueOnGameThread(), Ramp = CVarDuelDeflectSlowRamp.GetValueOnGameThread();
+	const float T = float(GetWorld()->GetRealTimeSeconds() - SlowStart);
+	if (T >= Hold + Ramp || bOver)
+	{
+		Settings->SetTimeDilation(SlowSaved);
+		bSlowing = false;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric deflectslowmo real=%.2f"), T);
+		return;
+	}
+	const float Alpha = T <= Hold || Ramp <= 0.f ? 0.f : FMath::SmoothStep(0.f, 1.f, (T - Hold) / Ramp);
+	Settings->SetTimeDilation(SlowSaved * FMath::Lerp(SlowDilation, 1.f, Alpha));
 }
 
 void ADuelGameMode::Restart()

@@ -405,6 +405,9 @@ public:
 	float DeflectPassSeconds = 1.2f;
 	/** Set on the defender by its last successful parry: it emptied the attacker's posture (deflect). */
 	bool bLastParryDeflected = false;
+	int32 LastDeflectSide = -1; // index into BreakDeflectClips of the last deflect
+	/** Playable duel: the hit reaction at whose position (seconds) the player may cut it with a dodge or a guard. */
+	bool IsHitReaction(const UAnimMontage* Montage) const { return Montage && ActiveMotion == ECombatMotion::Hit && Montage == ActiveMotionMontage.Get(); }
 	bool IsParryReaction(const UAnimMontage* Montage) const { return Montage && Montage == ParryReactionMontage.Get(); }
 	/** Every clip this character starts goes through PlayMotion, tagged with what it is. The playable duel installs
 	 *  MotionRouter (DuelMotion: priorities and transition blends); unset (training, showcase) the clip plays directly. */

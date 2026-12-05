@@ -27,9 +27,9 @@ static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, 
 static TAutoConsoleVariable<float> CVarDuelBossTurnRate(TEXT("duel.BossTurnRate"), 480.f, TEXT("Degrees per second the boss turns toward the player when free (0 = snap)."));
 // Attack tempo by phase instead of one slow-motion rate: a slow, readable wind-up, a crisp swing, a moderate recovery.
 static TAutoConsoleVariable<int32> CVarDuelBossTempo(TEXT("duel.BossTempo"), 1, TEXT("1: boss attack play rate follows the phase (WindupRate / SwingRate / RecoverRate); 0: constant AttackRate."));
-static TAutoConsoleVariable<float> CVarDuelBossWindupRate(TEXT("duel.BossWindupRate"), 0.70f, TEXT("Boss attack play rate until SwingLead seconds before a hit window."));
-static TAutoConsoleVariable<float> CVarDuelBossSwingRate(TEXT("duel.BossSwingRate"), 0.95f, TEXT("Boss attack play rate from SwingLead before a hit window to its end."));
-static TAutoConsoleVariable<float> CVarDuelBossRecoverRate(TEXT("duel.BossRecoverRate"), 0.85f, TEXT("Boss attack play rate after the last hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossWindupRate(TEXT("duel.BossWindupRate"), 0.95f, TEXT("Boss attack play rate until SwingLead seconds before a hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossSwingRate(TEXT("duel.BossSwingRate"), 1.10f, TEXT("Boss attack play rate from SwingLead before a hit window to its end."));
+static TAutoConsoleVariable<float> CVarDuelBossRecoverRate(TEXT("duel.BossRecoverRate"), 1.05f, TEXT("Boss attack play rate after the last hit window."));
 static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLead"), 0.12f, TEXT("Montage seconds before a hit window where the swing tempo starts."));
 // Reach assist (tracking): shortly before and during each hit window the boss closes in on the player and keeps turning toward them,
 // like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.
@@ -44,6 +44,7 @@ static TAutoConsoleVariable<int32> CVarDuelBossLocoAnim(TEXT("duel.BossLocoAnim"
 static TAutoConsoleVariable<float> CVarDuelBossMoveSpeed(TEXT("duel.BossMoveSpeed"), 260.f, TEXT("Boss move speed in cm/s (training: 260)."));
 static TAutoConsoleVariable<float> CVarDuelParryStop(TEXT("duel.ParryStop"), 0.08f, TEXT("Real seconds the world nearly freezes on a parry (0 = off)."));
 static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"), 0.7f, TEXT("Seconds a parried attacker plays its recoil clip before blending out (0 = just stop the attack)."));
+static TAutoConsoleVariable<float> CVarDuelBossMinWindupRate(TEXT("duel.BossMinWindupRate"), 0.7f, TEXT("Slowest the BossMinReact stretch plays a wind-up (was 0.25: quick openers read as slow motion)."));
 static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.45f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
 using namespace DuelRules;
@@ -197,12 +198,14 @@ namespace
 // duel.ParryMode 1 (bParryKeepsAttack): an ordinary parry leaves the attack running (posture only), the deflect (the parry
 // that broke the posture) already plays its clips in CombatCharacter. Mode 0: every parry cuts the attack with a recoil.
 // Returns true when the parry was a deflect.
-bool ResolveParry(UWorld& World, ADuelGameMode* Gm, const ACombatCharacter& Defender, ACombatCharacter& Attacker,
+bool ResolveParry(UWorld& World, ADuelGameMode* Gm, ACombatCharacter& Defender, ACombatCharacter& Attacker,
 	UAnimMontage* Attack, FTimerHandle& Timer, const TCHAR* Who)
 {
 	const bool bDeflect = Defender.bLastParryDeflected;
 	if (!Defender.bParryKeepsAttack) CutParriedAttack(World, Attacker, Attack, Timer);
-	if (Gm) Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread() * (bDeflect ? 2.f : 1.f));
+	// A deflect plays in slow motion (the sword knocked away, the sidestep) instead of the hit stop.
+	if (Gm && !(bDeflect && Gm->StartDeflect(Defender, Attacker)))
+		Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread() * (bDeflect ? 2.f : 1.f));
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric parry by=%s deflect=%d attacker_posture=%.1f keeps_attack=%d"),
 		Who, bDeflect, Attacker.Posture, Defender.bParryKeepsAttack && !bDeflect);
 	return bDeflect;
@@ -336,7 +339,7 @@ void ADuelBossController::Refresh()
 				// Stretch the wind-up so the first hit never lands sooner than BossMinReact after the attack started.
 				const float WindupLeft = Hit - Lead - Position;
 				const float TimeLeft = CVarDuelBossMinReact.GetValueOnGameThread() - Lead / Swing - float(Now - TempoStart);
-				if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, 0.25f, Target);
+				if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, CVarDuelBossMinWindupRate.GetValueOnGameThread(), Target);
 				BossAnim->Montage_SetPlayRate(Attack, Target); // exact while stretching
 			}
 			else

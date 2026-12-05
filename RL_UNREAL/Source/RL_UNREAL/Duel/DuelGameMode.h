@@ -62,7 +62,18 @@ private:
 public:
 	/** Freezes the world (8% speed) for Seconds of real time; used for landed hits and parries. */
 	void TriggerHitStop(float Seconds);
+	/** Deflect (the posture-breaking parry): the world slows to duel.DeflectSlowmo over the clash and eases back, and the
+	 *  two fighters ease into the bundle pair's relative spacing (duel.DeflectAlign). False when slow motion is off. */
+	bool StartDeflect(ACombatCharacter& Defender, ACombatCharacter& Attacker);
 private:
+	void UpdateDeflect(float DeltaSeconds);
+	TWeakObjectPtr<ACombatCharacter> DeflectFighters[2]; // defender, attacker
+	FVector DeflectShift[2] = {FVector::ZeroVector, FVector::ZeroVector};
+	float DeflectAlignLeft = 0.f; // game seconds
+	double SlowStart = 0.0;
+	float SlowSaved = 1.f;
+	float SlowDilation = 1.f;
+	bool bSlowing = false;
 	void SpawnScenery();
 	void SpawnBoss();
 

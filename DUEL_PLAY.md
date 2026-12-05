@@ -103,6 +103,11 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.AnimLoco` / `LocoDirectionRate` | 0 / 540 | 1: 걷기·달리기·앉아 걷기를 몽타주 대신 AnimBP 블렌드스페이스로 (측정상 더 거칠어서 끔) / 방향 변화 속도(도/초) |
 | `duel.DeflectPair` | 1 | deflect 때 플레이어(수비)가 번들의 짝 클립(`RAttack_DeflectL90` / `LAttack_DeflectR90`, 옆으로 비켜서며 90° 회전)을 공격자의 실패 클립과 같은 속도로 함께 재생. 0이면 R2L 패리 (생성 때 읽음) |
 | `duel.DeflectRootScale` / `DeflectPass` | 1 / 1.2 | deflect 실패 클립의 이동량 배율(예전엔 그로기의 0.15가 걸려 보스가 제자리에 멈춰 있었음) / 이 시간(초) 동안 두 캡슐이 서로 통과해 짝 동작의 이동이 그대로 나옴 |
+| `duel.DeflectSlowmo` / `DeflectSlowHold` / `DeflectSlowRamp` | 0.25 / 1.0 / 0.6 | deflect 순간 세계 속도 25%로 1초(실시간) 유지 후 0.6초에 걸쳐 원래 속도로 (칼이 튕겨 나가고 비켜서는 장면). 0 또는 1이면 끄고 패리 히트스톱 |
+| `duel.DeflectAlign` / `DeflectAlignTime` | 1 / 0.15 | deflect 때 두 캐릭터가 번들 짝 동작의 상대 위치(공격자 앞 119/59 cm, 오른쪽 40/85 cm)로 각자 절반씩 이 시간(게임 초)에 걸쳐 이동 |
+| `duel.HitEscape` | 0.25 | 플레이어 피격 모션(약 1초)이 이 시간(초) 지나면 회피·가드로 끊을 수 있음 — 콤보 다음 타격(0.5~1초 뒤)을 피할 수 있게 (-1이면 끔) |
+| `duel.BossWindupRate` / `SwingRate` / `RecoverRate` | 0.95 / 1.10 / 1.05 | 보스 공격 재생 속도: 준비 / 휘두름 / 회수 (예전 0.70 / 0.95 / 0.85는 너무 느렸음) |
+| `duel.BossMinReact` / `BossMinWindupRate` | 0.45 / 0.7 | 보스 공격 시작부터 첫 타격까지 최소 시간(초), 이를 위해 준비 동작을 늦출 때의 최저 속도 (예전 0.25는 슬로모션처럼 보였음) |
 | `duel.DeflectMotionLock` | 0.7 | 플레이어 deflect 동작은 이 시간(초) 동안 공격·회피·가드로 끊기지 않음 |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |

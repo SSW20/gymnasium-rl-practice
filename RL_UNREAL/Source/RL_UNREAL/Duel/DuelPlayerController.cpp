@@ -38,6 +38,8 @@ static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"),
 	TEXT("An attack or dodge pressed while the player is still busy is played as soon as the player is free, if that is within this many seconds (0 = presses while busy are dropped)."));
 static TAutoConsoleVariable<float> CVarDuelParryMotionLock(TEXT("duel.ParryMotionLock"), 0.35f,
 	TEXT("Montage seconds of the player's parry motion before an attack or dodge may cut it (a guard / re-parry may at any time)."));
+static TAutoConsoleVariable<float> CVarDuelHitEscape(TEXT("duel.HitEscape"), 0.25f,
+	TEXT("Montage seconds of the player's hit reaction (about 1 s) after which a dodge or a guard cuts it, so a combo's next hit can be evaded (-1 = never)."));
 static TAutoConsoleVariable<float> CVarDuelDeflectMotionLock(TEXT("duel.DeflectMotionLock"), 0.7f,
 	TEXT("Montage seconds of the player's deflect sidestep (pair clip, 1.2 s) before anything may cut it; no re-parry inside it."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitch"), -74.f, TEXT("Camera pitch after the player dies (looks down at the body)."));
@@ -78,6 +80,23 @@ void ADuelPlayerController::OnPossess(APawn* InPawn)
 		Fighter->GuardExit = LoadObject<UAnimSequenceBase>(nullptr, *(DefenseRoot + TEXT("GhostSamurai_DefenseR2APose_Root.GhostSamurai_DefenseR2APose_Root")));
 		GuardLoop = Fighter->GuardPose;
 	}
+}
+
+namespace
+{
+// The hit reaction is about 1 s while a combo's next hit comes 0.5-1 s later: past duel.HitEscape it may be cut by a
+// dodge or a guard (stopped here), so a combo can always be escaped. Attacks still wait for the reaction to end.
+bool EscapeHit(ACombatCharacter& Fighter)
+{
+	const float Escape = CVarDuelHitEscape.GetValueOnGameThread();
+	UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	const UAnimMontage* Active = Instance ? Fighter.ActionMontage(Instance) : nullptr;
+	if (Escape < 0.f || Fighter.bGroggy || Fighter.GetHealthForShowcase() <= 0.f || !Fighter.IsHitReaction(Active)
+		|| Instance->Montage_GetPosition(Active) < Escape) return false;
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric hitescape at=%.2f"), Instance->Montage_GetPosition(Active));
+	DuelMotion::Stop(Fighter, const_cast<UAnimMontage*>(Active), 0.12f);
+	return true;
+}
 }
 
 bool ADuelPlayerController::CanAct(ACombatCharacter& Fighter) const
@@ -502,7 +521,8 @@ void ADuelPlayerController::FlushBufferedPress(ACombatCharacter& Fighter)
 		return;
 	}
 	// A buffered attack that would cancel another waits for its transition point (a dodge does not).
-	if (!CanAct(Fighter) && !(CanCancel(Fighter) && (BufferedAction < 0 || DuelMotion::Settled(Fighter)))) return;
+	if (!CanAct(Fighter) && !(CanCancel(Fighter) && (BufferedAction < 0 || DuelMotion::Settled(Fighter)))
+		&& !(BufferedAction < 0 && EscapeHit(Fighter))) return;
 	const int32 Action = BufferedAction, Direction = BufferedDirection;
 	BufferedAt = -1.0;
 	const bool bDone = Action >= 0 ? Attack(Fighter, Action) : Dodge(Fighter, Direction);
@@ -541,7 +561,7 @@ void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
 	const bool bCancel = CanCancel(Fighter);
 	// Mid parry motion the guard can be re-pressed at once to parry the attack's next hit too.
 	const bool bReParry = Fighter.IsParryReaction(Fighter.ActionMontage(Anim(Fighter))) && !Fighter.bLastParryDeflected;
-	if (!CanAct(Fighter) && !bCancel && !bReParry) return;
+	if (!CanAct(Fighter) && !bCancel && !bReParry && !EscapeHit(Fighter)) return;
 	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	FaceBoss(Fighter);
 	if (Fighter.PressDefense())
@@ -555,7 +575,7 @@ bool ADuelPlayerController::Dodge(ACombatCharacter& Fighter, int32 Direction)
 {
 	ADuelGameMode* Gm = Mode();
 	const bool bCancel = CanCancel(Fighter);
-	if (!CanAct(Fighter) && !bCancel) { NoteBusyPress(Fighter, -1, Direction); return false; }
+	if (!CanAct(Fighter) && !bCancel && !EscapeHit(Fighter)) { NoteBusyPress(Fighter, -1, Direction); return false; }
 	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
@@ -762,7 +782,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 
 	// Guard: hold the right mouse button; pressing it again after a hit or an attack re-enters the guard.
 	if (KeyPressed(EKeys::RightMouseButton)) { bGuardHeld = true; Guard(*Fighter); }
-	else if (bGuardHeld && KeyDown(EKeys::RightMouseButton) && !Fighter->IsDefending() && CanAct(*Fighter)) Guard(*Fighter);
+	else if (bGuardHeld && KeyDown(EKeys::RightMouseButton) && !Fighter->IsDefending() && (CanAct(*Fighter) || EscapeHit(*Fighter))) Guard(*Fighter);
 	if (!KeyDown(EKeys::RightMouseButton) && bGuardHeld)
 	{
 		bGuardHeld = false;

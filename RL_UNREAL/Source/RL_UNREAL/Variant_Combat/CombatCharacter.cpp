@@ -913,6 +913,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 			CombatSource->LosePosture(CombatSource->ParriedPostureLoss, CombatSource->BreakDeflectClips[Side].Get(),
 				CombatSource->BreakDeflectStarts[Side], CombatSource->BreakDeflectRate);
 			bLastParryDeflected = CombatSource->bGroggy;
+			LastDeflectSide = bLastParryDeflected ? Side : -1;
 		}
 		else CombatSource->LosePosture(CombatSource->ParriedPostureLoss);
 	}
