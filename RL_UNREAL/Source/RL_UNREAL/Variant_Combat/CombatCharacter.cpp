@@ -849,7 +849,7 @@ void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, f
 	BreakRate = FMath::Max(BreakRate, 0.1f);
 	float Hold = GroggySeconds;
 	if (UAnimMontage* Stagger = Anim && Clip ? PlayMotion(ECombatMotion::Groggy, Clip,
-		BreakClip ? 0.06f : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
+		BreakClip ? BreakDeflectBlend : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
 	{
 		SetAnimRootMotionTranslationScale(GroggyRootScale);
 		FOnMontageBlendingOutStarted Restore;
@@ -937,7 +937,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	}
 	if (!ReactionMontage && bLastParryDeflected && DeflectParryClip)
 	{
-		ReactionMontage = PlayMotion(ECombatMotion::Parry, DeflectParryClip, 0.06f, 0.25f);
+		ReactionMontage = PlayMotion(ECombatMotion::Parry, DeflectParryClip, 0.06f, 0.25f, 1.f, 1, DeflectParryStart);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Deflect reaction: %s"), *DeflectParryClip->GetName());
 	}
 	if (!ReactionMontage && ParrySuccessSequence)

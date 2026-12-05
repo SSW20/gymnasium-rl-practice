@@ -77,6 +77,7 @@ float ChooseBlend(ECombatMotion From, ECombatMotion To, float Requested)
 	case ECombatMotion::GuardHit:   Blend = FMath::Max(Requested, 0.08f); break;
 	case ECombatMotion::Attack:
 	case ECombatMotion::Dodge:      Blend = FMath::Max(Requested, From == ECombatMotion::Locomotion ? 0.22f : 0.15f); break;
+	case ECombatMotion::Guard:      Blend = From == ECombatMotion::Attack || From == ECombatMotion::Dodge ? FMath::Max(Requested, 0.2f) : Requested; break;
 	case ECombatMotion::Locomotion: Blend = FMath::Max(Requested, From == ECombatMotion::Locomotion || From == ECombatMotion::Other ? 0.25f : 0.3f); break;
 	default: break;
 	}
@@ -97,6 +98,9 @@ bool Refuse(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion
 bool Admit(ACombatCharacter& Character, UAnimInstance& Instance, ECombatMotion Kind, const UObject* What, ECombatMotion& From)
 {
 	From = Current(Character);
+	// A motion stopped this frame to make room (a cancel stops the attack, then guards) is still what the pose comes from.
+	if (From == ECombatMotion::Other && Character.ActiveMotionMontage.IsValid() && Instance.Montage_IsActive(Character.ActiveMotionMontage.Get()))
+		From = Character.ActiveMotion;
 	const UAnimMontage* Active = Instance.GetCurrentActiveMontage();
 	const float Position = Active ? Instance.Montage_GetPosition(Active) : 0.f;
 	if (!Refuse(Character, From, Kind, Position)) return true;

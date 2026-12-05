@@ -78,6 +78,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ParryMode` | 1 | 1: 일반 패링은 공격을 끊지 않고 상대 체간만 깎음(다음 타격도 가드·재패링 가능). 체간을 0으로 만드는 패링만 deflect — 공격자는 deflect 실패 모션 전체(약 2초, 그동안 그로기), 방어자는 큰 패링(R2L_Up). 0: 예전처럼 매 패링마다 공격을 끊고 반동 |
 | `duel.ParryMotionRate` / `ParryBlendIn` | 0.75 / 0.06 | 방어자 패링 모션 재생 속도(느릴수록 김)와 블렌드 인 (예전 1 / 0.25) |
 | `duel.DeflectRate` | 0.9 | deflect 때 공격자 실패 모션 재생 속도 |
+| `duel.DeflectParryStart` / `DeflectBlend` | 0.10 / 0.15 | deflect 때 방어자 큰 패링을 클립 0.10초 지점부터(휘두름이 칼 부딪힘 순간에 맞게), 공격자 공격→실패 모션 전환 시간 |
 | `duel.ParryMotionLock` | 0.35 | 플레이어 패링 모션 중 공격·회피로 끊을 수 있게 되는 시점(초). 가드 재입력(재패링)은 언제든 |
 | `duel.ParryRecoil` | 0.7 | (`ParryMode` 0일 때) 패리당한 쪽이 튕겨나는 반동 모션 유지 시간(초), 0이면 바로 멈춤 |
 | `duel.DeathClips` | 1 | 사망 시 래그돌 대신 사망 모션(정면 피격: 뒤로, 등 뒤: 앞으로 쓰러짐) 후 누운 자세 유지 (생성 때 읽음) |

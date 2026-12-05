@@ -395,6 +395,8 @@ public:
 	float BreakDeflectStarts[2] = {0.f, 0.f};
 	float BreakDeflectRate = 1.f;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectParryClip;
+	float DeflectParryStart = 0.f;  // clip time played at the clash (its sweep comes 0.13-0.2 s into the clip)
+	float BreakDeflectBlend = 0.06f; // blend from the attack into the deflect-fail clip
 	/** Set on the defender by its last successful parry: it emptied the attacker's posture (deflect). */
 	bool bLastParryDeflected = false;
 	bool IsParryReaction(const UAnimMontage* Montage) const { return Montage && Montage == ParryReactionMontage.Get(); }

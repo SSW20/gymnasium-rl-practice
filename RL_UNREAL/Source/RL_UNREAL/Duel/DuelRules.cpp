@@ -117,12 +117,18 @@ void Prepare(ACombatCharacter& Character)
 		TEXT("Play rate of the defender's parry motion (DefenseR/L_Parry01-03, 0.6-0.8 s at 1). Read at spawn."));
 	static IConsoleVariable* ParryBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.ParryBlendIn"), 0.06f,
 		TEXT("Blend-in of the defender's parry motion (template 0.25, which hid most of the short clip). Read at spawn."));
+	static IConsoleVariable* DeflectStart = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectParryStart"), 0.10f,
+		TEXT("Clip time of the defender's deflect parry (R2L_Up) played at the clash: its sweep peaks 0.13-0.2 s in, so it lands on the contact. Read at spawn."));
+	static IConsoleVariable* DeflectBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectBlend"), 0.15f,
+		TEXT("Blend from the deflected attack into its deflect-fail clip (knocked-up sword). Read at spawn."));
 	static IConsoleVariable* DeflectRate = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectRate"), 0.9f,
 		TEXT("Play rate of the deflected attacker's deflect-fail clip (1.7-1.9 s from contact at 1). Read at spawn."));
 	Character.bParryKeepsAttack = ParryMode->GetInt() != 0;
 	Character.ParryReactionRate = Character.bParryKeepsAttack ? FMath::Max(0.1f, ParryRate->GetFloat()) : 1.f;
 	Character.ParryReactionBlendIn = Character.bParryKeepsAttack ? ParryBlend->GetFloat() : 0.25f;
 	Character.BreakDeflectRate = DeflectRate->GetFloat();
+	Character.DeflectParryStart = DeflectStart->GetFloat();
+	Character.BreakDeflectBlend = DeflectBlend->GetFloat();
 	Character.BreakDeflectClips.Reset();
 	Character.DeflectParryClip = nullptr;
 	if (Character.bParryKeepsAttack)
