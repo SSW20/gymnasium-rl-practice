@@ -41,6 +41,10 @@ private:
 	FVector HandShift = FVector::ZeroVector; // view-space shift of the sword hand (eased)
 	float ArmTiltPitch = 0.f, ArmTiltYaw = 0.f; // hand mode 1: the copy's turn about its shoulders (eased, degrees)
 	float TiltPitch = 0.f, TiltYaw = 0.f; // the copy's swing tilt about its shoulders (eased, degrees)
+	float IdlePoseW = 0.f; // duel.FPIdlePose: how far the arms are in the first-person ready stance (eased 0..1)
+	// The left hand relative to the right hand, from the last two-handed pose of the clips (start: the guard clip's grip, logged as fpgrip).
+	FTransform IdleGripL = FTransform(FRotator(-15.148f, -162.589f, 165.102f), FVector(4.745f, 8.613f, -10.562f));
+	bool bIdleGripL = true;
 	float CopyPush = 0.f; // the whole copy moved forward along the view (eased out) to keep the arms off the eye
 	FVector HandShiftLeft = FVector::ZeroVector; // of the free hand when the hands are apart
 };
