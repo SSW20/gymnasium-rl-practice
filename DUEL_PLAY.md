@@ -106,6 +106,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.DeflectSlowmo` / `DeflectSlowHold` / `DeflectSlowRamp` | 0.25 / 1.0 / 0.6 | deflect 순간 세계 속도 25%로 1초(실시간) 유지 후 0.6초에 걸쳐 원래 속도로 (칼이 튕겨 나가고 비켜서는 장면). 0 또는 1이면 끄고 패리 히트스톱 |
 | `duel.CamDeflectArm` / `CamDeflectYaw` / `CamDeflectPitch` | 250 / 70 / -6 | deflect 연출 카메라: 슬로모션 동안 두 캐릭터의 중간을 보며 옆으로 70° 돌아 가까이(250 cm) 다가갔다가 슬로모션과 함께 원래 시점으로 복귀 (도는 동작이 먼저, 다가가기는 나중), 그동안 모션 블러 약하게 |
 | `duel.LocoPhaseSync` | 1 | 걷기·달리기·가드 걷기 방향을 바꿀 때 새 루프를 처음 프레임이 아니라 이전 루프의 발 위상(정규화 시간)에서 시작 (발이 반대 발로 튀던 문제) |
+| `duel.CutSlashFx` | 1 | 공격이 피격·가드피격·튕김·체간붕괴(디플렉트)·사망으로 끊기면 칼 궤적 이펙트 방출을 멈춤 (이미 그려진 궤적은 페이드아웃) |
 | `duel.FixedStep` / `SnapTransitions` / `SnapEvery` | 0 / 0 / 3 | 점검용: 고정 프레임(1/x 초)으로 진행, 모든 모션 전환마다 스크린샷 N장(캐릭터 위치 포함) — `Tools/duel_transitions.py` |
 | `duel.DeflectAlign` / `DeflectAlignTime` | 1 / 0.15 | deflect 때 두 캐릭터가 번들 짝 동작의 상대 위치(공격자 앞 119/59 cm, 오른쪽 40/85 cm)로 각자 절반씩 이 시간(게임 초)에 걸쳐 이동 |
 | `duel.HitEscape` | 0.25 | 플레이어 피격 모션(약 1초)이 이 시간(초) 지나면 회피·가드로 끊을 수 있음 — 콤보 다음 타격(0.5~1초 뒤)을 피할 수 있게 (-1이면 끔) |

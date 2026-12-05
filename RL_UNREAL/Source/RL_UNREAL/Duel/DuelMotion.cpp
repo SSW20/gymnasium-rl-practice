@@ -8,6 +8,7 @@
 #include "Duel/DuelAnimInstance.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "AnimNotifyState_AttackTrace.h"
+#include "NiagaraComponent.h"
 
 static TAutoConsoleVariable<int32> CVarDuelMotionArbiter(TEXT("duel.MotionArbiter"), 1,
 	TEXT("1: every clip either fighter starts goes through the duel's motion arbiter (priorities, transition blends); 0: played directly as before. Read at spawn."));
@@ -25,6 +26,8 @@ static TAutoConsoleVariable<int32> CVarDuelLocoPhaseSync(TEXT("duel.LocoPhaseSyn
 	TEXT("1: a new walk / run / guard-walk loop starts at the foot phase the previous loop had reached (normalized time) instead of its first frame."));
 static TAutoConsoleVariable<float> CVarDuelHitHold(TEXT("duel.HitHold"), 0.3f,
 	TEXT("A hit reaction is not restarted by another hit during its first this-many seconds."));
+static TAutoConsoleVariable<int32> CVarDuelCutSlashFx(TEXT("duel.CutSlashFx"), 1,
+	TEXT("1: when an attack is interrupted by a reaction (hit, guard hit, recoil, deflect / guard break, death) its sword-trail effects stop emitting (what is drawn fades), so the trail does not keep painting over the new motion."));
 
 namespace DuelMotion
 {
@@ -94,7 +97,8 @@ float ChooseBlend(ECombatMotion From, ECombatMotion To, float Requested)
 	switch (To)
 	{
 	case ECombatMotion::Death:      Blend = FMath::Max(Requested, 0.2f); break;
-	case ECombatMotion::Groggy:     Blend = FMath::Max(Requested, 0.12f); break;
+	// From a hit reaction the stagger clips start from an unrelated pose (the hit's recoil): 0.12 s read as a jump.
+	case ECombatMotion::Groggy:     Blend = FMath::Max(Requested, From == ECombatMotion::Hit || From == ECombatMotion::GuardHit ? 0.2f : 0.12f); break;
 	case ECombatMotion::Hit:        Blend = FMath::Max(Requested, From == ECombatMotion::Hit ? 0.15f : 0.10f); break;
 	case ECombatMotion::GuardHit:   Blend = FMath::Max(Requested, 0.08f); break;
 	case ECombatMotion::Attack:
@@ -117,6 +121,18 @@ bool Refuse(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion
 	return false;
 }
 
+/** An interrupted attack's sword trails (Niagara systems its notifies attach to the mesh) stop emitting. */
+void CutSlashFx(ACombatCharacter& Character, ECombatMotion From, ECombatMotion To)
+{
+	if (CVarDuelCutSlashFx.GetValueOnGameThread() == 0 || From != ECombatMotion::Attack || !Character.GetMesh()) return;
+	if (To != ECombatMotion::Hit && To != ECombatMotion::GuardHit && To != ECombatMotion::Recoil && To != ECombatMotion::Parry
+		&& To != ECombatMotion::Groggy && To != ECombatMotion::Death) return;
+	int32 Cut = 0;
+	for (USceneComponent* Child : Character.GetMesh()->GetAttachChildren())
+		if (UNiagaraComponent* Fx = Cast<UNiagaraComponent>(Child); Fx && Fx->IsActive()) { Fx->Deactivate(); ++Cut; }
+	if (Cut) UE_LOG(LogTemp, Display, TEXT("DuelMetric slashfxcut who=%s to=%s count=%d"), Who(Character), Name(To), Cut);
+}
+
 bool Admit(ACombatCharacter& Character, UAnimInstance& Instance, ECombatMotion Kind, const UObject* What, ECombatMotion& From)
 {
 	From = Current(Character);
@@ -125,7 +141,7 @@ bool Admit(ACombatCharacter& Character, UAnimInstance& Instance, ECombatMotion K
 		From = Character.ActiveMotion;
 	const UAnimMontage* Active = Instance.GetCurrentActiveMontage();
 	const float Position = Active ? Instance.Montage_GetPosition(Active) : 0.f;
-	if (!Refuse(Character, From, Kind, Position)) return true;
+	if (!Refuse(Character, From, Kind, Position)) { CutSlashFx(Character, From, Kind); return true; }
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric motionrefused who=%s from=%s to=%s clip=%s at=%.2f"), Who(Character), Name(From), Name(Kind), *GetNameSafe(What), Position);
 	return false;
 }
