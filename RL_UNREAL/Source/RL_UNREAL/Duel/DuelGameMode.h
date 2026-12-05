@@ -38,6 +38,12 @@ public:
 
 private:
 	bool bHarness = false;
+	/** Keeps the duel's animations (DuelRules::PreloadPaths) streamed in and referenced for the whole match. */
+	TSharedPtr<struct FStreamableHandle> PreloadHandle;
+	double PreloadStart = 0.0;
+	bool bHeldBlack = false;
+	bool bEffectsWarmed = false;
+	TArray<TWeakObjectPtr<class UNiagaraSystem>> WarmingEffects;
 	bool bOver = false;
 	double OverAt = 0.0;
 	bool bFadingOut = false;
@@ -76,11 +82,24 @@ private:
 		int32 Pops = 0;
 		float IdleTurn = 0.f; // degrees turned in the current in-place turn (no montage playing)
 		float IdleTurnTime = 0.f;
+		// Lifts: the fighter's capsule rising above the arena floor (knockback launch, standing on the opponent).
+		float FloorZ = 0.f;
+		bool bHasFloor = false;
+		float Rise = 0.f;       // highest rise in the current lift
+		float AirTime = 0.f;
+		bool bOnPawn = false;   // stood on the opponent during the current lift
+		int32 Lifts = 0;
+		float MaxRise = 0.f;
+		FString LiftStart;
+		float LiftGap = 0.f;
+		float LiftVz = 0.f;
 	};
 	FWindowTrack BossWindow, PlayerWindow;
 	FTurnTrack BossTurn, PlayerTurn;
 	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {}, Cut[2] = {};
 	double NextSummary = 0.0;
+	double LastFrameReal = 0.0;
+	int32 Hitches = 0;
 	void TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& Target, const DuelRules::FFighterLog& Log, FWindowTrack& Track, int32 Who);
 	void TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds);
 	void LogSummary();

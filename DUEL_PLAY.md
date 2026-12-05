@@ -81,6 +81,9 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.HitStop` / `duel.ParryStop` | 0.06 / 0.08 | 공격이 맞는 순간 / 패리 순간 세계를 잠깐(실시간 초) 거의 멈춤 — 타격감 (0이면 끔) |
 | `duel.VictorySheath` | 1 | 승자가 상대 사망 1초 뒤 칼을 거두는 동작 (Unarm_1) |
 | `duel.CamDeathArm` / `CamDeathPitch` | 760 / -74 | 플레이어 사망 후 카메라가 올라가 쓰러진 몸을 내려다봄 |
+| `duel.BladeBlocksPawn` | 0 | 손에 든 칼이 상대 캐릭터를 막지 않음 (1이면 칼에 밀려 캐릭터가 위로 튕겨 오름) |
+| `duel.FlatKnockback` / `HitLaunch` / `HitShove` | 1 / 0 / 250 | 맞았을 때 뒤로만 밀리고 위로 뜨지 않음 |
+| `duel.Preload` | 1 | 시작할 때 애니메이션과 이펙트(NS)를 비동기로 올리고 이펙트를 미리 컴파일한 뒤 싸움 시작 (첫 판 끊김 제거) |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |

@@ -380,6 +380,11 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GroggyClip;
 	float GroggyRootScale = 0.15f;
 	float DeathSettleSeconds = 2.7f;
+	/** Playable duel: knockback a landed hit gives (cm/s; launch is the upward part). Training keeps the defaults. */
+	void SetHitKnockback(float Knockback, float Launch) { MeleeKnockbackImpulse = Knockback; MeleeLaunchImpulse = Launch; }
+	/** Playable duel: knockback this fighter receives stays on the ground. A blade that meets the bottom of the capsule
+	 *  has an impact normal pointing down, so the template's "away from the impact" shove threw the victim upward. */
+	bool bFlatKnockback = false;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> ParryReactionOverride;

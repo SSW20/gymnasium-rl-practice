@@ -14,6 +14,12 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
@@ -25,6 +31,7 @@
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
 static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
+static TAutoConsoleVariable<int32> CVarDuelPreload(TEXT("duel.Preload"), 1, TEXT("1: stream all duel animations asynchronously when the level starts (no blocking loads mid-fight)."));
 static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 75.f, TEXT("Minimum distance kept between the two fighters (cm, 0 = off)."));
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
@@ -71,6 +78,19 @@ void ADuelGameMode::StartPlay()
 	int32 Port = 0;
 	bHarness = FParse::Value(FCommandLine::Get(), TEXT("BossLockstepPort="), Port) || FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	if (bHarness) return;
+	// Stream every animation the fight uses in the background now (during the fade-in), so attacks, dodges and
+	// locomotion never block the game thread with a synchronous load the first time they play.
+	if (CVarDuelPreload.GetValueOnGameThread() != 0)
+	{
+		PreloadStart = FPlatformTime::Seconds();
+		const TArray<FSoftObjectPath> Paths = DuelRules::PreloadPaths();
+		PreloadHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate::CreateWeakLambda(this, [this, Count = Paths.Num()]
+		{
+			int32 Loaded = 0;
+			if (PreloadHandle) { TArray<UObject*> Assets; PreloadHandle->GetLoadedAssets(Assets); Loaded = Assets.Num(); }
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric preload assets=%d/%d sec=%.2f"), Loaded, Count, FPlatformTime::Seconds() - PreloadStart);
+		}), FStreamableManager::AsyncLoadHighPriority, true);
+	}
 	SpawnScenery();
 	// The template's floating life bars and the motion blur only get in the way of this duel (the HUD has its own bars).
 	GetWorld()->Exec(GetWorld(), TEXT("r.MotionBlurQuality 0"));
@@ -133,12 +153,66 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (bHarness) return;
+	{
+		// Frame hitches: a real frame over 50 ms (synchronous asset loads mid-fight show up here).
+		const double Now = FPlatformTime::Seconds();
+		if (LastFrameReal > 0.0 && Now - LastFrameReal > 0.05 && Boss && !bOver)
+		{
+			++Hitches;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric hitch ms=%.0f"), (Now - LastFrameReal) * 1000.0);
+		}
+		LastFrameReal = Now;
+	}
 	ACombatCharacter* Player = PlayerCharacter();
 	for (ACombatCharacter* Fighter : {Player, Boss.Get()})
 		if (Fighter)
 			if (UWidgetComponent* Bar = Fighter->FindComponentByClass<UWidgetComponent>()) Bar->SetVisibility(false);
 	if (!Boss)
 	{
+		// The fight starts once the animations are in memory (a cold editor takes ~6 s); until then the screen stays black.
+		const bool bLoading = PreloadHandle && !PreloadHandle->HasLoadCompleted() && FPlatformTime::Seconds() - PreloadStart < 20.0;
+		APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+		if (bLoading)
+		{
+			if (Camera) Camera->SetManualCameraFade(1.f, FLinearColor::Black, false);
+			bHeldBlack = true;
+			return;
+		}
+		// Warm the Niagara systems once, far below the arena: the first activation of each compiles it (50-150 ms per
+		// system in the editor), which used to stall the first hits of a match. Behind the black screen when it costs.
+		if (PreloadHandle && !bEffectsWarmed)
+		{
+			bEffectsWarmed = true;
+			const double WarmStart = FPlatformTime::Seconds();
+			TArray<UObject*> Assets;
+			PreloadHandle->GetLoadedAssets(Assets);
+			int32 Warmed = 0;
+			for (UObject* Asset : Assets)
+				if (UNiagaraSystem* Effect = Cast<UNiagaraSystem>(Asset))
+				{
+					WarmingEffects.Add(Effect);
+					if (UNiagaraComponent* Spawned = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Effect, FVector(0.0, 0.0, -50000.0)))
+					{
+						Spawned->DeactivateImmediate();
+						Spawned->DestroyComponent();
+						++Warmed;
+					}
+				}
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric warmfx systems=%d sec=%.2f"), Warmed, FPlatformTime::Seconds() - WarmStart);
+			return;
+		}
+		// The compiles finish asynchronously: keep the screen black until every system can run (at most 20 s).
+		WarmingEffects.RemoveAll([](const TWeakObjectPtr<UNiagaraSystem>& Effect) { return !Effect.IsValid() || Effect->IsReadyToRun(); });
+		if (!WarmingEffects.IsEmpty() && FPlatformTime::Seconds() - PreloadStart < 20.0)
+		{
+			if (Camera) Camera->SetManualCameraFade(1.f, FLinearColor::Black, false);
+			bHeldBlack = true;
+			return;
+		}
+		WarmingEffects.Reset();
+		if (bHeldBlack && Camera) Camera->StartCameraFade(1.f, 0.f, 0.6f, FLinearColor::Black, false, false);
+		bHeldBlack = false;
+		LastFrameReal = 0.0;
 		if (Player) SpawnBoss();
 		return;
 	}
@@ -350,6 +424,43 @@ void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, floa
 	}
 	Track.LastYaw = Yaw;
 	Track.bHasYaw = true;
+
+	// Lifts above the (flat) arena floor: the lowest capsule height seen while walking.
+	const UCharacterMovementComponent* Move = Fighter.GetCharacterMovement();
+	const float Z = Fighter.GetActorLocation().Z;
+	const bool bFalling = Move && Move->IsFalling();
+	const UPrimitiveComponent* Base = Fighter.GetMovementBase();
+	const bool bOnPawn = Base && Base->GetOwner() && Base->GetOwner()->IsA<APawn>();
+	if (!bFalling && !bOnPawn && (!Track.bHasFloor || Z < Track.FloorZ)) { Track.FloorZ = Z; Track.bHasFloor = true; }
+	const float Rise = Track.bHasFloor ? Z - Track.FloorZ : 0.f;
+	if (bFalling || bOnPawn || Rise > 3.f)
+	{
+		if (Track.AirTime == 0.f)
+		{
+			// What started it: the montage playing, the opponent's distance and the vertical speed.
+			const UAnimInstance* Instance = Fighter.GetMesh() ? Fighter.GetMesh()->GetAnimInstance() : nullptr;
+			const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+			Track.LiftStart = Active ? Active->GetName() : TEXT("none");
+			const ACombatCharacter* Other = &Track == &BossTurn ? PlayerCharacter() : Boss.Get();
+			Track.LiftGap = Other ? FVector::Dist2D(Other->GetActorLocation(), Fighter.GetActorLocation()) : -1.f;
+			Track.LiftVz = Fighter.GetVelocity().Z;
+		}
+		Track.Rise = FMath::Max(Track.Rise, Rise);
+		Track.AirTime += DeltaSeconds;
+		Track.bOnPawn |= bOnPawn;
+	}
+	else if (Track.AirTime > 0.f)
+	{
+		if (Track.Rise > 8.f || Track.bOnPawn)
+		{
+			++Track.Lifts;
+			Track.MaxRise = FMath::Max(Track.MaxRise, Track.Rise);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric lift who=%s rise=%.0f air=%.2f onpawn=%d start=%s gap=%.0f vz=%.0f"), &Track == &BossTurn ? TEXT("boss") : TEXT("player"),
+				Track.Rise, Track.AirTime, Track.bOnPawn ? 1 : 0, *Track.LiftStart, Track.LiftGap, Track.LiftVz);
+		}
+		Track.Rise = Track.AirTime = 0.f;
+		Track.bOnPawn = false;
+	}
 }
 
 void ADuelGameMode::LogSummary()
@@ -357,7 +468,7 @@ void ADuelGameMode::LogSummary()
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f"),
-			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep);
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f lifts=%d maxrise=%.0f"),
+			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep, Turn.Lifts, Turn.MaxRise);
 	}
 }

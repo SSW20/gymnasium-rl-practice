@@ -43,4 +43,9 @@ namespace DuelRules
 
 	/** The attacker overextended into a dodge: it loses posture, more for a multi-hit attack. */
 	void PunishDodge(ACombatCharacter& Attacker);
+
+	/** Every animation the duel loads while fighting (attacks, dodges, recoils, locomotion, death, stagger, sheath) and the
+	 *  Niagara systems its attacks fire, so the game mode can stream them in asynchronously at the start instead of a
+	 *  blocking load (or effect compile) on first use mid-fight. */
+	TArray<FSoftObjectPath> PreloadPaths();
 }

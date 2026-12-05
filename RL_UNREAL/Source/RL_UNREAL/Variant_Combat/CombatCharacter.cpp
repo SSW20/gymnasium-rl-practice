@@ -510,7 +510,7 @@ void ACombatCharacter::ApplyDamage(float Damage, AActor* DamageCauser, const FVe
 			LosePosture(HitPostureLoss * (Attacker ? Attacker->LastHitScale : 1.f));
 		}
 		// apply the knockback impulse
-		GetCharacterMovement()->AddImpulse(DamageImpulse, true);
+		GetCharacterMovement()->AddImpulse(bFlatKnockback ? FVector(DamageImpulse.X, DamageImpulse.Y, 0.0) : DamageImpulse, true);
 
 		// is the character ragdolling?
 		if (GetMesh()->IsSimulatingPhysics())

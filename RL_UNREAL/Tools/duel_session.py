@@ -80,6 +80,8 @@ def main():
         "per_attack": {"%s/%s" % k: dict(v) for k, v in sorted(per_attack.items())},
         "whiff_dist": {"%s/%s" % k: sorted(v) for k, v in sorted(dists.items())},
         "last_summary": summaries[-2:], "results": results,
+        "lifts": re.findall(r"DuelMetric lift (.*)", text),
+        "hitches": [int(x) for x in re.findall(r"DuelMetric hitch ms=(\d+)", text)],
         "boss_decisions": len(re.findall(r"DuelBoss kind=", text)),
         "errors": [l for l in text.splitlines() if "Error" in l and "DuelMetric" not in l][:8],
         "shots": shots,
@@ -87,7 +89,7 @@ def main():
     out = r"E:\EL\RL_UNREAL\Saved\DuelShots\%s_report.json" % tag
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=1, ensure_ascii=False)
-    print(json.dumps({k: report[k] for k in ("windows", "last_summary", "results", "boss_decisions", "errors")}, ensure_ascii=False))
+    print(json.dumps({k: report[k] for k in ("windows", "last_summary", "results", "lifts", "hitches", "boss_decisions", "errors")}, ensure_ascii=False))
     print(out)
 
 if __name__ == "__main__":

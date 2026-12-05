@@ -4,6 +4,9 @@
 #include "AnimNotifyState_AttackTrace.h"
 #include "CombatCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/AssetManager.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
 namespace DuelRules
@@ -101,6 +104,31 @@ void Prepare(ACombatCharacter& Character)
 	Character.GroggyClip = Stagger->GetInt() != 0 ? LoadObject<UAnimSequenceBase>(nullptr,
 		TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Broken_Root.GhostSamurai_DefenseR_Broken_Root")) : nullptr;
 	Character.GroggyRootScale = StaggerScale->GetFloat();
+	// Knockback: the template launched every landed hit's victim 300 cm/s upward, so blows popped fighters into the air and
+	// onto each other. In the duel a hit only shoves the victim back along the ground.
+	static IConsoleVariable* Launch = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.HitLaunch"), 0.f,
+		TEXT("Upward knockback of a landed hit, cm/s (template 300). Read at spawn."));
+	static IConsoleVariable* Shove = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.HitShove"), 250.f,
+		TEXT("Backward knockback of a landed hit, cm/s (template 250). Read at spawn."));
+	Character.SetHitKnockback(Shove->GetFloat(), Launch->GetFloat());
+	static IConsoleVariable* Flat = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.FlatKnockback"), 1,
+		TEXT("1: knockback a fighter receives has no vertical part (a low blade no longer throws the victim up). Read at spawn."));
+	Character.bFlatKnockback = Flat->GetInt() != 0;
+	// The katana in the hand (SM_Katana01, BlockAllDynamic) blocked pawns while the capsules pass through each other: a
+	// swing that cut into the opponent made the engine push the opponent out of the blade (often upward, up to metres),
+	// or the opponent stepped up onto the blade. Hits are decided by the attack traces, not by the blade's collision.
+	static IConsoleVariable* Blade = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.BladeBlocksPawn"), 0,
+		TEXT("1: the held katana still blocks characters (template). 0: it ignores them. Read at spawn."));
+	if (Blade->GetInt() == 0)
+	{
+		TArray<UStaticMeshComponent*> Props;
+		Character.GetComponents(Props);
+		for (UStaticMeshComponent* Prop : Props)
+		{
+			Prop->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+			Prop->CanCharacterStepUpOn = ECB_No;
+		}
+	}
 	Character.DeathFromFront.Reset();
 	Character.DeathFromBehind.Reset();
 	Character.DeathClipOverride = Pick->GetInt();
@@ -163,6 +191,37 @@ bool PlayDodge(ACombatCharacter& Character, int32 Direction)
 	const FString Path = FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Dodge/GhostSamurai_APose_Dodge_%s_Root"),
 		Directions[FMath::Clamp(Direction, 0, 2)]);
 	return Character.PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path)) != nullptr;
+}
+
+TArray<FSoftObjectPath> PreloadPaths()
+{
+	TArray<FSoftObjectPath> Paths;
+	auto Add = [&Paths](const FString& Folder, const FString& Name) { Paths.Emplace(Folder + Name + TEXT(".") + Name); };
+	for (const TCHAR* Name : OpeningAttacks)
+		if (Name) Add(TEXT("/Game/DuelPlay/"), FString(TEXT("AM_Boss_")) + Name);
+	const FString Root = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/");
+	for (const TCHAR* Dir : {TEXT("B"), TEXT("L"), TEXT("R")}) Add(Root + TEXT("Dodge/"), FString(TEXT("GhostSamurai_APose_Dodge_")) + Dir + TEXT("_Root"));
+	for (const TCHAR* Clip : {TEXT("LAttack_RFail"), TEXT("RAttack_LFail")}) Add(TEXT("/Game/CombatSandbox/"), FString(TEXT("AS_Deflect_Attacker_")) + Clip);
+	static const TCHAR* Dirs[8] = {TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL")};
+	for (int32 Dir = 0; Dir < 8; ++Dir)
+	{
+		const FString Loop = Dir == 0 ? FString(TEXT("F_Loop")) : FString(Dirs[Dir]);
+		Add(Root + TEXT("Movement/Walk/"), TEXT("GhostSamurai_APose_Strafe_Walk_") + Loop + TEXT("_Root"));
+		Add(Root + TEXT("Movement/Run/"), TEXT("GhostSamurai_APose_Strafe_Run_") + Loop + TEXT("_Root"));
+		Add(Root + TEXT("Movement/Crouch/"), TEXT("GhostSamurai_Crouch_Walk_") + Loop + TEXT("_Root"));
+		Add(Root + TEXT("Defense/DefenseR/"), FString(TEXT("GhostSamurai_DefenseR_Walk_")) + Dirs[Dir] + TEXT("_Root"));
+	}
+	Add(Root + TEXT("Movement/Crouch/"), TEXT("GhostSamurai_Crouch_Loop_Root"));
+	for (int32 Index : {4, 5, 6, 9}) Add(Root + TEXT("Die/"), FString::Printf(TEXT("GhostSamurai_APose_Die%02d_Root"), Index));
+	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Broken_Root"));
+	Add(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Common/EquipAndUnarm/"), TEXT("GhostSamurai_APose_Unarm_1_Root"));
+	// Niagara systems (NS_*) the attack montages and hits fire: slash trails/bursts and the damage effect.
+	Add(TEXT("/Game/Variant_Combat/VFX/"), TEXT("NS_Damage"));
+	TArray<FAssetData> Effects;
+	UAssetManager::Get().GetAssetRegistry().GetAssetsByPath(TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash"), Effects, true);
+	for (const FAssetData& Effect : Effects)
+		if (Effect.AssetClassPath.GetAssetName() == TEXT("NiagaraSystem")) Paths.Add(Effect.GetSoftObjectPath());
+	return Paths;
 }
 
 void PunishDodge(ACombatCharacter& Attacker)
