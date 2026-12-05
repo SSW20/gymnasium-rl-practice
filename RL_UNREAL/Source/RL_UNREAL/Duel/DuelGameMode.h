@@ -86,6 +86,10 @@ private:
 	/** Each fighter's sword tip relative to its capsule (world axes) at the last two post-tick frames: the swing's motion. */
 	FVector SwingTip[2] = {FVector::ZeroVector, FVector::ZeroVector}, SwingVel[2] = {FVector::ZeroVector, FVector::ZeroVector};
 	bool bSwingTip[2] = {false, false};
+	/** Spacing guard (duel.MinSpacing): each fighter's location after the last post-tick (for this frame's approach). */
+	FVector SpacingLast[2] = {FVector::ZeroVector, FVector::ZeroVector};
+	bool bSpacingLast[2] = {false, false};
+	void KeepSpacing();
 	/** Offsets for both sword hands (world, cm) from the blades as animated without them; false if unknown. */
 	bool ClashOffsets(FVector Offset[2], FVector* Contact = nullptr, float* Gap = nullptr, float* Natural = nullptr) const;
 	TWeakObjectPtr<ACombatCharacter> ClashFighters[2]; // defender, attacker

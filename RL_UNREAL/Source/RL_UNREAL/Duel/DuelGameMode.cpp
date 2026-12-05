@@ -774,6 +774,40 @@ int32 ADuelGameMode::HitSector(const ACombatCharacter& Defender, const AActor* A
 	return Sector;
 }
 
+static TAutoConsoleVariable<float> CVarDuelMinSpacing(TEXT("duel.MinSpacing"), 0.f,
+	TEXT("The boss's attack travel (clip root motion, lunges) stops this close (cm, capsule centres) to its opponent: the clips' lunges carried the attacker into the defender (window min distance 75 cm), the blades crossed inside the bodies. 0 = off."));
+
+static TAutoConsoleVariable<float> CVarDuelPlayerMinSpacing(TEXT("duel.PlayerMinSpacing"), 0.f, TEXT("duel.MinSpacing for the player's attacks (0 = off)."));
+
+void ADuelGameMode::KeepSpacing()
+{
+	ACombatCharacter* Fighters[2] = {Boss.Get(), PlayerCharacter()};
+	for (int32 i = 0; i < 2; ++i)
+	{
+		// The player's attacks have their own homing to duel.PlayerReach; holding them off too let the autopilot's chains land
+		// from farther and stun-lock the boss (it never got to decide: 0 boss attacks in 40 s).
+		const float Min = i == 0 ? CVarDuelMinSpacing.GetValueOnGameThread() : CVarDuelPlayerMinSpacing.GetValueOnGameThread();
+		ACombatCharacter* Self = Fighters[i];
+		ACombatCharacter* Other = Fighters[1 - i];
+		if (!Self) { bSpacingLast[i] = false; continue; }
+		const FVector Now = Self->GetActorLocation();
+		if (Min > 0.f && Other && bSpacingLast[i] && DuelMotion::Current(*Self) == ECombatMotion::Attack && !Self->bGroggy)
+		{
+			const FVector There = Other->GetActorLocation();
+			const float Dist = FVector::Dist2D(Now, There);
+			const float Approach = FVector::Dist2D(SpacingLast[i], There) - Dist; // how much of the closing this fighter did now
+			if (Dist < Min && Approach > 0.f)
+			{
+				const float Back = FMath::Min(Approach, Min - Dist);
+				const FVector Away = (Now - There).GetSafeNormal2D();
+				if (!Away.IsNearlyZero()) Self->SetActorLocation(Now + Away * Back, true);
+			}
+		}
+		SpacingLast[i] = Self->GetActorLocation();
+		bSpacingLast[i] = true;
+	}
+}
+
 void ADuelGameMode::ClashImpact()
 {
 	// The blade-on-blade moment holds for a beat (deflects have their slow motion instead).
@@ -866,6 +900,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 			bSwingTip[i] = true;
 		}
 	}
+	KeepSpacing();
 	if (ClashStart < 0.0) return;
 	if (ClashDelay > 0.f)
 	{

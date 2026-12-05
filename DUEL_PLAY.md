@@ -128,6 +128,8 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ClashWaitMax` | 0.15 | 패링/가드 접촉 후 칼이 실제로 교차할 때까지 팔 IK·히트스톱을 기다리는 최대 시간. 0 = 접촉 즉시 |
 | `duel.ParryHitStop` | 0.05 | 패링으로 칼이 맞닿는 순간 멈칫(실초) |
 | `duel.GuardHitStop` | 0.03 | 가드 막는 순간 멈칫(실초) |
+| `duel.MinSpacing` | 0 | 보스 공격의 전진(클립 루트모션)이 이 거리(cm)보다 가까이 못 들어오게 함. 지금은 공격 시 몸이 75cm까지 붙음. 100~125로 켜면 간격은 자연스러워지지만 학습된 보스가 공격을 덜 함(밸런스 변화) |
+| `duel.PlayerMinSpacing` | 0 | 같은 것, 플레이어 공격용 |
 | `duel.FixedStep` / `SnapTransitions` / `SnapEvery` | 0 / 0 / 3 | 점검용: 고정 프레임(1/x 초)으로 진행, 모든 모션 전환마다 스크린샷 N장(캐릭터 위치 포함) — `Tools/duel_transitions.py` |
 | `duel.DeflectAlign` / `DeflectAlignTime` | 1 / 0.12 | deflect 때 두 캐릭터가 이 시간(게임 초)에 걸쳐 번들 짝 동작의 상대 위치로 각자 절반씩 이동하고, 방어자는 방향도 맞춤. 짝 동작은 칼이 맞닿는 프레임(10.5/7)보다 0.12초 먼저 시작하므로 위치 맞춤이 접촉 순간 끝남 (시작 시점 기준: 앞 164/92 cm, 오른쪽 26/87 cm, 마주보기 180°) |
 | `duel.HitEscape` | 0.25 | 플레이어 피격 모션(약 1초)이 이 시간(초) 지나면 회피·가드로 끊을 수 있음 — 콤보 다음 타격(0.5~1초 뒤)을 피할 수 있게 (-1이면 끔) |
