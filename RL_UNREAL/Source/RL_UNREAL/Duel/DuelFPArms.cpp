@@ -197,7 +197,10 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	// moved so the anchor sits at a fixed place below and behind the eye.
 	const bool bShoulders = CVarDuelFPAnchor.GetValueOnGameThread() == 1;
 	const FVector HeadAt = bShoulders ? (Body->GetSocketLocation(ClavL) + Body->GetSocketLocation(ClavR)) * 0.5f : Body->GetSocketLocation(HeadBone);
-	const FVector Across = Body->GetSocketLocation(ClavR) - Body->GetSocketLocation(ClavL);
+	// The shoulder line from the shoulder joints (upperarm_l -> upperarm_r, ~35 cm apart). The clavicle bones start
+	// 5 cm apart near the sternum: their line swung tens of degrees with small offsets and turned / rolled the copy with it.
+	const bool bJoints = Body->GetBoneIndex(Upper[0]) != INDEX_NONE && Body->GetBoneIndex(Upper[1]) != INDEX_NONE;
+	const FVector Across = bJoints ? Body->GetSocketLocation(Upper[0]) - Body->GetSocketLocation(Upper[1]) : Body->GetSocketLocation(ClavR) - Body->GetSocketLocation(ClavL);
 	const FVector ChestForward = FVector::CrossProduct(FVector(Across.X, Across.Y, 0.f).GetSafeNormal(), FVector::UpVector);
 	const float ChestYaw = ChestForward.IsNearlyZero() ? Fighter.GetActorRotation().Yaw : ChestForward.Rotation().Yaw;
 	// Mode 0 turns the chest to the view (the clip's torso twist is lost: in attacks / parries the drawn arms and blade
