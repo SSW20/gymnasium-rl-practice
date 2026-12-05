@@ -16,6 +16,9 @@ class UDuelAnimInstance;
 namespace DuelRules
 {
 	extern const TCHAR* OpeningAttacks[23];
+	/** Deflect pairs start this many clip seconds before their blade contact (the alignment table in StartDeflect is
+	 *  measured for it: change both together). */
+	constexpr float DeflectLead = 0.12f;
 
 	/** What a fighter did with its attacks: current montage, hit-window ends (combo decision points), last group. */
 	struct FFighterLog

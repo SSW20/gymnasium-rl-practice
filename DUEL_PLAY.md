@@ -114,7 +114,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ClashShare` | 0.6 | 접점까지 거리 중 방어자가 움직이는 비율 (나머지는 공격자) |
 | `duel.ClashTrack` | 30 | 칼이 붙어 있는 동안 리액션 동작을 따라가는 속도(1/게임초). 0 = 처음 한 번만 맞춤 |
 | `duel.FixedStep` / `SnapTransitions` / `SnapEvery` | 0 / 0 / 3 | 점검용: 고정 프레임(1/x 초)으로 진행, 모든 모션 전환마다 스크린샷 N장(캐릭터 위치 포함) — `Tools/duel_transitions.py` |
-| `duel.DeflectAlign` / `DeflectAlignTime` | 1 / 0.15 | deflect 때 두 캐릭터가 번들 짝 동작의 상대 위치(공격자 앞 119/59 cm, 오른쪽 40/85 cm)로 각자 절반씩 이 시간(게임 초)에 걸쳐 이동 |
+| `duel.DeflectAlign` / `DeflectAlignTime` | 1 / 0.12 | deflect 때 두 캐릭터가 이 시간(게임 초)에 걸쳐 번들 짝 동작의 상대 위치로 각자 절반씩 이동하고, 방어자는 방향도 맞춤. 짝 동작은 칼이 맞닿는 프레임(10.5/7)보다 0.12초 먼저 시작하므로 위치 맞춤이 접촉 순간 끝남 (시작 시점 기준: 앞 164/92 cm, 오른쪽 26/87 cm, 마주보기 180°) |
 | `duel.HitEscape` | 0.25 | 플레이어 피격 모션(약 1초)이 이 시간(초) 지나면 회피·가드로 끊을 수 있음 — 콤보 다음 타격(0.5~1초 뒤)을 피할 수 있게 (-1이면 끔) |
 | `duel.BossWindupRate` / `SwingRate` / `RecoverRate` | 0.95 / 1.10 / 1.05 | 보스 공격 재생 속도: 준비 / 휘두름 / 회수 (예전 0.70 / 0.95 / 0.85는 너무 느렸음) |
 | `duel.BossMinReact` / `BossMinWindupRate` | 0.45 / 0.7 | 보스 공격 시작부터 첫 타격까지 최소 시간(초), 이를 위해 준비 동작을 늦출 때의 최저 속도 (예전 0.25는 슬로모션처럼 보였음) |

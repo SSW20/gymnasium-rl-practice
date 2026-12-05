@@ -361,21 +361,25 @@ static TAutoConsoleVariable<float> CVarDuelDeflectSlowHold(TEXT("duel.DeflectSlo
 static TAutoConsoleVariable<float> CVarDuelDeflectSlowRamp(TEXT("duel.DeflectSlowRamp"), 0.6f, TEXT("Real seconds the deflect slow motion eases back to full speed."));
 static TAutoConsoleVariable<int32> CVarDuelDeflectAlign(TEXT("duel.DeflectAlign"), 1,
 	TEXT("1: at a deflect both fighters ease (each half way, over duel.DeflectAlignTime game seconds) into the bundle pair's spacing, so the clash and the sidestep line up."));
-static TAutoConsoleVariable<float> CVarDuelDeflectAlignTime(TEXT("duel.DeflectAlignTime"), 0.15f, TEXT("Game seconds of the deflect alignment."));
+static TAutoConsoleVariable<float> CVarDuelDeflectAlignTime(TEXT("duel.DeflectAlignTime"), 0.12f, TEXT("Game seconds of the deflect alignment."));
 
 bool ADuelGameMode::StartDeflect(ACombatCharacter& Defender, ACombatCharacter& Attacker)
 {
 	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
 	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
 	const bool bScenario = ScenarioVar && ScenarioVar->GetInt() != 0;
-	// Where the defender stands from the attacker at the pair's clash: CombatShowcase's spacing (220 / 100 cm ahead, 40 / 85 cm
-	// to the attacker's right at its first frame) minus the attacker's travel to its contact frame (~101 / ~41 cm).
+	// Where the defender stands from the attacker, and which way it faces, when the pair starts (DeflectLead before the blade
+	// contact at frame 10.5 / 7): both clips played together from CombatShowcase's placement (220 / 100 cm ahead, 40 / 85 cm
+	// right, facing back) and moved by their own root motion, measured from the clips. At the contact itself the spacing
+	// is 120 / 46 ahead, 3 / 96 right, facing 169 / 180.
 	const int32 Side = Defender.LastDeflectSide;
 	DeflectShift[0] = DeflectShift[1] = FVector::ZeroVector;
 	DeflectAlignLeft = 0.f;
+	DeflectTurn = 0.f;
 	if (CVarDuelDeflectAlign.GetValueOnGameThread() != 0 && (Side == 0 || Side == 1))
 	{
-		static const float Ahead[2] = {119.f, 59.f}, Lateral[2] = {40.f, 85.f};
+		static const float Ahead[2] = {164.4f, 92.2f}, Lateral[2] = {26.2f, 86.7f}, Facing[2] = {180.f, 180.f};
+		DeflectTurn = FRotator::NormalizeAxis(Attacker.GetActorRotation().Yaw + Facing[Side] - Defender.GetActorRotation().Yaw);
 		const FVector Want = Attacker.GetActorLocation() + Attacker.GetActorForwardVector() * Ahead[Side] + Attacker.GetActorRightVector() * Lateral[Side];
 		FVector Shift = Want - Defender.GetActorLocation();
 		Shift.Z = 0.f;
@@ -387,7 +391,8 @@ bool ADuelGameMode::StartDeflect(ACombatCharacter& Defender, ACombatCharacter& A
 			DeflectFighters[0] = &Defender;
 			DeflectFighters[1] = &Attacker;
 		}
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric deflectalign side=%d shift=%.0f"), Side, Shift.Size2D());
+		else DeflectTurn = 0.f;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric deflectalign side=%d shift=%.0f turn=%.0f"), Side, Shift.Size2D(), DeflectTurn);
 	}
 	const float Dilation = CVarDuelDeflectSlowmo.GetValueOnGameThread();
 	if (!Settings || bScenario || Dilation <= 0.f || Dilation >= 1.f) return false;
@@ -446,6 +451,12 @@ void ADuelGameMode::UpdateDeflect(float DeltaSeconds)
 			const FVector Step = DeflectShift[Who] * Fraction;
 			DeflectShift[Who] -= Step;
 			if (Fighter && Fighter->GetHealthForShowcase() > 0.f) Fighter->SetActorLocation(Fighter->GetActorLocation() + Step, true);
+		}
+		if (ACombatCharacter* Defender = DeflectFighters[0].Get(); Defender && DeflectTurn != 0.f)
+		{
+			const float Turn = DeflectTurn * Fraction;
+			DeflectTurn -= Turn;
+			Defender->SetActorRotation(Defender->GetActorRotation() + FRotator(0.f, Turn, 0.f));
 		}
 		DeflectAlignLeft -= DeltaSeconds;
 	}
@@ -786,6 +797,8 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 	const bool bDeflect = bParry && Defender.bLastParryDeflected;
 	ClashHoldFor = bDeflect ? CVarDuelClashHoldDeflect.GetValueOnGameThread() : CVarDuelClashHold.GetValueOnGameThread();
 	ClashStart = GetWorld()->GetRealTimeSeconds();
+	// A deflect pair starts DeflectLead before its blade contact: the arms reach when the clips get there.
+	ClashDelay = bDeflect ? DuelRules::DeflectLead / FMath::Max(0.1f, Attacker.BreakDeflectRate) : 0.f;
 	ClashStartGap = Gap;
 	ClashMinGap = Gap;
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric clash who=%s parry=%d deflect=%d gap=%.0f"),
@@ -795,6 +808,12 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds)
 {
 	if (World != GetWorld() || ClashStart < 0.0) return;
+	if (ClashDelay > 0.f)
+	{
+		ClashDelay -= DeltaSeconds;
+		ClashStart = World->GetRealTimeSeconds();
+		return;
+	}
 	ACombatCharacter* Fighters[2] = {ClashFighters[0].Get(), ClashFighters[1].Get()};
 	const float In = FMath::Max(0.01f, CVarDuelClashIn.GetValueOnGameThread());
 	const float Out = FMath::Max(0.01f, CVarDuelClashOut.GetValueOnGameThread());

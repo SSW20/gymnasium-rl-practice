@@ -164,8 +164,11 @@ void Prepare(ACombatCharacter& Character)
 		// [0] blade on the attacker's left, [1] right; contact frames of the bundle's deflect pairs (CombatShowcase).
 		for (const TCHAR* Clip : {TEXT("LAttack_RFail"), TEXT("RAttack_LFail")})
 			Character.BreakDeflectClips.Add(LoadObject<UAnimSequenceBase>(nullptr, *FString::Printf(TEXT("/Game/CombatSandbox/AS_Deflect_Attacker_%s"), Clip)));
-		Character.BreakDeflectStarts[0] = 10.f / 30.f;
-		Character.BreakDeflectStarts[1] = 5.f / 30.f;
+		// Closest blade approach of each pair played together from frame 0 (component-space blades, root motion included):
+		// LAttack 13.9 cm at frame 10.5, RAttack 7.2 cm at frame 7 (the showcase's 10 / 5 were 18 / 75 cm). Both halves start
+		// DuelRules::DeflectLead clip seconds before it, so the fighters have eased into the pair's spacing when it comes.
+		Character.BreakDeflectStarts[0] = 10.5f / 30.f - DeflectLead;
+		Character.BreakDeflectStarts[1] = 7.f / 30.f - DeflectLead;
 		if (!Character.BreakDeflectClips[0] || !Character.BreakDeflectClips[1]) Character.BreakDeflectClips.Reset();
 		// The defender's halves of the same pairs (DuelPlay copies of the bundle clips with root motion on: the sidestep moves
 		// the capsule). Missing: the defender falls back to the R2L parry.

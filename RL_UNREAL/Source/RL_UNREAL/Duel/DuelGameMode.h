@@ -85,6 +85,7 @@ private:
 	FVector ClashApplied[2] = {FVector::ZeroVector, FVector::ZeroVector}; // world offset the hands got last frame
 	FVector ClashLocal[2] = {FVector::ZeroVector, FVector::ZeroVector}; // the clash offsets in each fighter's mesh space
 	bool bClashSolved = false;
+	float ClashDelay = 0.f; // game seconds before the arms start to reach
 	double ClashStart = -1.0; // real seconds
 	float ClashHoldFor = 0.f;
 	float ClashStartGap = 0.f, ClashMinGap = 0.f;
@@ -93,6 +94,7 @@ private:
 	TWeakObjectPtr<ACombatCharacter> DeflectFighters[2]; // defender, attacker
 	FVector DeflectShift[2] = {FVector::ZeroVector, FVector::ZeroVector};
 	float DeflectAlignLeft = 0.f; // game seconds
+	float DeflectTurn = 0.f; // degrees the defender still turns to the pair's relative facing
 	double SlowStart = 0.0;
 	float SlowSaved = 1.f;
 	float SlowDilation = 1.f;

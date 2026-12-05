@@ -951,8 +951,10 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	}
 	if (!ReactionMontage && bLastParryDeflected && Side >= 0 && DeflectDefenderClips.IsValidIndex(Side) && DeflectDefenderClips[Side])
 	{
-		// The defender's half of the pair: its first frame is the clash, played at the attacker's rate so both stay in step.
-		ReactionMontage = PlayMotion(ECombatMotion::Parry, DeflectDefenderClips[Side], 0.06f, 0.25f, CombatSource->BreakDeflectRate, 1, 0.f);
+		// The defender's half of the pair, from the same contact time as the attacker's half: the bundle authored the two
+		// clips together from frame 0, so they are in step only at equal times (from frame 0 the blades were 90-125 cm apart).
+		ReactionMontage = PlayMotion(ECombatMotion::Parry, DeflectDefenderClips[Side], 0.06f, 0.25f, CombatSource->BreakDeflectRate, 1,
+			CombatSource->BreakDeflectStarts[Side]);
 		if (ReactionMontage && DeflectPassSeconds > 0.f)
 		{
 			IgnoreForDeflect(*CombatSource, true);
