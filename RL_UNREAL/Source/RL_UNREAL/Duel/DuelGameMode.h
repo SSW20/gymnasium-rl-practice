@@ -74,11 +74,17 @@ public:
 	/** Blade clash (parried or guarded blow): both sword arms reach (IK) so the blades meet where they pass closest, held
 	 *  through the impact and released; EffectAt becomes the contact point (the sparks). duel.Clash*. */
 	void StartClash(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry, FVector& EffectAt);
+	/** Hit reaction side from the attacker's swing (duel.HitBySwing): the blade travelling across the defender toward its left
+	 *  came from its right (1), toward its right from its left (3), otherwise front (0); a blow from behind stays back (2). */
+	int32 HitSector(const ACombatCharacter& Defender, const AActor* Attacker) const;
 private:
 	bool bFixedStepSet = false;
 	/** Runs after every actor ticked and the poses were evaluated (the bones then show what the IK was given). */
 	void UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds);
 	FDelegateHandle ClashTickHandle;
+	/** Each fighter's sword tip relative to its capsule (world axes) at the last two post-tick frames: the swing's motion. */
+	FVector SwingTip[2] = {FVector::ZeroVector, FVector::ZeroVector}, SwingVel[2] = {FVector::ZeroVector, FVector::ZeroVector};
+	bool bSwingTip[2] = {false, false};
 	/** Offsets for both sword hands (world, cm) from the blades as animated without them; false if unknown. */
 	bool ClashOffsets(FVector Offset[2], FVector* Contact = nullptr, float* Gap = nullptr) const;
 	TWeakObjectPtr<ACombatCharacter> ClashFighters[2]; // defender, attacker

@@ -750,6 +750,26 @@ void ApplyClash(ACombatCharacter* Fighter, const FVector& WorldOffset, float Wei
 }
 }
 
+static TAutoConsoleVariable<int32> CVarDuelHitBySwing(TEXT("duel.HitBySwing"), 1,
+	TEXT("1: the hit reaction's side follows the attacker's swing (blade crossing toward the defender's left -> hit from the right, and the reverse; thrusts and vertical cuts -> front). 0: by where the attacker stands (they face each other, so nearly always one side)."));
+static TAutoConsoleVariable<float> CVarDuelHitSwingSide(TEXT("duel.HitSwingSide"), 0.55f,
+	TEXT("Share of the blade tip's speed that must run sideways across the defender for a side hit reaction (else front)."));
+
+int32 ADuelGameMode::HitSector(const ACombatCharacter& Defender, const AActor* Attacker) const
+{
+	if (CVarDuelHitBySwing.GetValueOnGameThread() == 0 || !Attacker) return -1;
+	const int32 Who = Attacker == Boss.Get() ? 0 : Attacker == PlayerCharacter() ? 1 : -1;
+	if (Who < 0 || !bSwingTip[Who]) return -1;
+	const FVector Local = Defender.GetActorTransform().InverseTransformPositionNoScale(Attacker->GetActorLocation());
+	if (Local.X < 0.f && FMath::Abs(Local.Y) < -Local.X) return 2; // from behind
+	const FVector Swing = Defender.GetActorTransform().InverseTransformVectorNoScale(SwingVel[Who]);
+	const float Speed = Swing.Size();
+	int32 Sector = 0;
+	if (Speed > 150.f && FMath::Abs(Swing.Y) >= CVarDuelHitSwingSide.GetValueOnGameThread() * Speed) Sector = Swing.Y < 0.f ? 1 : 3;
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric hitdir who=%s sector=%d side=%.0f speed=%.0f"), &Defender == Boss.Get() ? TEXT("boss") : TEXT("player"), Sector, Swing.Y, Speed);
+	return Sector;
+}
+
 bool ADuelGameMode::ClashOffsets(FVector Offset[2], FVector* Contact, float* Gap) const
 {
 	ACombatCharacter* Defender = ClashFighters[0].Get();
@@ -810,7 +830,21 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 
 void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds)
 {
-	if (World != GetWorld() || ClashStart < 0.0) return;
+	if (World != GetWorld()) return;
+	if (DeltaSeconds > 1e-4f)
+	{
+		const ACombatCharacter* Swingers[2] = {Boss.Get(), PlayerCharacter()};
+		for (int32 i = 0; i < 2; ++i)
+		{
+			FVector Base, Tip;
+			if (!Swingers[i] || !BladeOf(*Swingers[i], Base, Tip)) { bSwingTip[i] = false; continue; }
+			const FVector Rel = Tip - Swingers[i]->GetActorLocation();
+			SwingVel[i] = bSwingTip[i] ? (Rel - SwingTip[i]) / DeltaSeconds : FVector::ZeroVector;
+			SwingTip[i] = Rel;
+			bSwingTip[i] = true;
+		}
+	}
+	if (ClashStart < 0.0) return;
 	if (ClashDelay > 0.f)
 	{
 		ClashDelay -= DeltaSeconds;

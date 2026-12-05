@@ -115,6 +115,12 @@ void Prepare(ACombatCharacter& Character)
 		ADuelGameMode* Gm = Defender.GetWorld() ? Defender.GetWorld()->GetAuthGameMode<ADuelGameMode>() : nullptr;
 		if (ACombatCharacter* By = Cast<ACombatCharacter>(Attacker); Gm && By) Gm->StartClash(Defender, *By, bParry, EffectAt);
 	};
+	// Hit reactions follow the blow's swing (DuelGameMode::HitSector).
+	Character.HitSectorHook = [](const ACombatCharacter& Defender, const AActor* Source)
+	{
+		const ADuelGameMode* Gm = Defender.GetWorld() ? Defender.GetWorld()->GetAuthGameMode<ADuelGameMode>() : nullptr;
+		return Gm ? Gm->HitSector(Defender, Source) : -1;
+	};
 	// Locomotion in the base pose carries the fighter by its root motion, like the montages it replaces.
 	if (UAnimInstance* Instance = Anim(Character))
 		Instance->SetRootMotionMode(AnimLoco(Character) ? ERootMotionMode::RootMotionFromEverything : ERootMotionMode::RootMotionFromMontagesOnly);

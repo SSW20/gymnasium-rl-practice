@@ -416,6 +416,8 @@ public:
 	/** Playable duel: told when a blow is parried (bParry) or guarded; may move the contact effect (EffectAt, the blow's
 	 *  impact on the body) to where the blades meet. Unset elsewhere. */
 	TFunction<void(ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)> DefendContactHook;
+	/** Optional: which hit reaction a blow from Source plays (0 front, 1 right, 2 back, 3 left; -1 = by where Source stands). */
+	TFunction<int32(const ACombatCharacter& Defender, const AActor* Source)> HitSectorHook;
 	/** What the current motion is (kept by the router): ActiveMotion holds while ActiveMotionMontage is the active montage. */
 	ECombatMotion ActiveMotion = ECombatMotion::Other;
 	TWeakObjectPtr<UAnimMontage> ActiveMotionMontage;

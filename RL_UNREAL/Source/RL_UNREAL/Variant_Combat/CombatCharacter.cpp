@@ -636,7 +636,8 @@ void ACombatCharacter::PlayHitReaction(AActor* Source)
 	if (Source && DirectionalHits.Num() == 3)
 	{
 		const FVector Local = GetActorTransform().InverseTransformPositionNoScale(Source->GetActorLocation());
-		const int32 Sector = (FMath::RoundToInt(FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)) / 90.) + 4) % 4;
+		int32 Sector = (FMath::RoundToInt(FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)) / 90.) + 4) % 4;
+		if (HitSectorHook) if (const int32 Hooked = HitSectorHook(*this, Source); Hooked >= 0 && Hooked < 4) Sector = Hooked;
 		if (Sector && DirectionalHits[Sector - 1]) Reaction = DirectionalHits[Sector - 1];
 	}
 	if (PlayMotion(ECombatMotion::Hit, Reaction, 0.04f, 0.10f))
