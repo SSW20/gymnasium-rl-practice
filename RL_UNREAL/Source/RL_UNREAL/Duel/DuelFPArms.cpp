@@ -2,6 +2,7 @@
 
 #include "CombatCharacter.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Camera/CameraTypes.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -37,6 +38,12 @@ static TAutoConsoleVariable<int32> CVarDuelFPSlashFx(TEXT("duel.FPSlashFx"), 1,
 static TAutoConsoleVariable<float> CVarDuelFPArmClear(TEXT("duel.FPArmClear"), 26.f,
 	TEXT("First-person arms: elbows, hands and the blade in front of the eye are kept this far (cm) from it by moving the whole copy forward along the view (a deflect raised the forearm 13-17 cm in front of the eye); 0 = off."));
 static TAutoConsoleVariable<float> CVarDuelFPArmPushMax(TEXT("duel.FPArmPushMax"), 20.f, TEXT("First-person arms: most the copy is moved forward (cm) for duel.FPArmClear."));
+static TAutoConsoleVariable<float> CVarDuelFPSwingTilt(TEXT("duel.FPSwingTilt"), 24.f,
+	TEXT("First-person arms: during a montage, most (degrees) the whole copy tilts about its shoulders to bring a blade swung out of the view (over the shoulder, overhead, low behind) back into it; 0 = off."));
+static TAutoConsoleVariable<int32> CVarDuelFPSwingTiltLog(TEXT("duel.FPSwingTiltLog"), 0, TEXT("First-person arms: 1 logs the swing tilt search (DuelMetric fptilt, every 10th search)."));
+static TAutoConsoleVariable<float> CVarDuelFPSwingTiltEase(TEXT("duel.FPSwingTiltEase"), 8.f, TEXT("First-person arms: speed (1/s) of the swing tilt in and out."));
+static TAutoConsoleVariable<int32> CVarDuelFPAlignMode(TEXT("duel.FPAlignMode"), 0,
+	TEXT("First-person arms: 0 the copy's chest is turned to the view's yaw (the clip's torso twist is lost); 1 the capsule's facing is turned to it and the twist kept (the drawn arms follow the real ones)."));
 static TAutoConsoleVariable<float> CVarDuelFPUpright(TEXT("duel.FPUpright"), 1.f,
 	TEXT("First-person arms: 0..1, how far the copy's chest is also stood upright (the clip's lean and roll taken out) besides turned to the view's yaw."));
 static TAutoConsoleVariable<float> CVarDuelFPShoulderDown(TEXT("duel.FPShoulderDown"), 20.f, TEXT("First-person arms (anchor 1): shoulders this far (cm) below the eye."));
@@ -146,6 +153,7 @@ void FDuelFPArms::Disable(ACombatCharacter& Fighter)
 	if (Arms.IsValid()) Arms->SetVisibility(false, true);
 	HandShift = HandShiftLeft = FVector::ZeroVector;
 	CopyPush = 0.f;
+	TiltPitch = TiltYaw = 0.f;
 }
 
 void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View, float DeltaSeconds)
@@ -160,6 +168,7 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 		bActive = true;
 		HandShift = HandShiftLeft = FVector::ZeroVector;
 		CopyPush = 0.f;
+		TiltPitch = TiltYaw = 0.f;
 		SetBodyHidden(Fighter, true);
 		Mesh->SetVisibility(true, true);
 	}
@@ -174,7 +183,11 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	const FVector Across = Body->GetSocketLocation(ClavR) - Body->GetSocketLocation(ClavL);
 	const FVector ChestForward = FVector::CrossProduct(FVector(Across.X, Across.Y, 0.f).GetSafeNormal(), FVector::UpVector);
 	const float ChestYaw = ChestForward.IsNearlyZero() ? Fighter.GetActorRotation().Yaw : ChestForward.Rotation().Yaw;
-	const float Turn = FRotator::NormalizeAxis(View.Rotation.Yaw - ChestYaw) * FMath::Clamp(CVarDuelFPAlign.GetValueOnGameThread(), 0.f, 1.f);
+	// Mode 0 turns the chest to the view (the clip's torso twist is lost: in attacks / parries the drawn arms and blade
+	// were 70-90 deg off the real ones); mode 1 turns the capsule's facing to the view and keeps the twist.
+	const bool bKeepTwist = CVarDuelFPAlignMode.GetValueOnGameThread() == 1;
+	const float FromYaw = bKeepTwist ? Fighter.GetActorRotation().Yaw : ChestYaw;
+	const float Turn = FRotator::NormalizeAxis(View.Rotation.Yaw - FromYaw) * FMath::Clamp(CVarDuelFPAlign.GetValueOnGameThread(), 0.f, 1.f);
 	FQuat Spin(FVector::UpVector, FMath::DegreesToRadians(Turn));
 	// Upright: also take out the clip's lean and roll (a dodge tipped the copy's chest, bringing a shoulder plate up into the view).
 	const float Upright = FMath::Clamp(CVarDuelFPUpright.GetValueOnGameThread(), 0.f, 1.f);
@@ -185,9 +198,24 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 		if (!ChestUp.IsNearlyZero() && !FVector::Parallel(Across.GetSafeNormal(), ChestUp.GetSafeNormal()))
 		{
 			const FQuat Chest = FRotationMatrix::MakeFromYZ(Across, ChestUp).ToQuat();
-			const FQuat Want = FRotationMatrix::MakeFromYZ(FRotator(0.f, View.Rotation.Yaw + 90.f, 0.f).Vector(), FVector::UpVector).ToQuat();
-			const FQuat Full = Want * Chest.Inverse();
-			Spin = FQuat::Slerp(Spin, Full, Upright).GetNormalized();
+			if (bKeepTwist)
+			{
+				// Only the lean / roll: the turned chest is stood up about its own (flattened) across axis.
+				const FQuat Turned = Spin * Chest;
+				const FVector TurnedAcross = Turned.GetAxisY();
+				const FVector Flat(TurnedAcross.X, TurnedAcross.Y, 0.f);
+				if (!Flat.IsNearlyZero())
+				{
+					const FQuat Want = FRotationMatrix::MakeFromYZ(Flat, FVector::UpVector).ToQuat();
+					Spin = (FQuat::Slerp(FQuat::Identity, Want * Turned.Inverse(), Upright) * Spin).GetNormalized();
+				}
+			}
+			else
+			{
+				const FQuat Want = FRotationMatrix::MakeFromYZ(FRotator(0.f, View.Rotation.Yaw + 90.f, 0.f).Vector(), FVector::UpVector).ToQuat();
+				const FQuat Full = Want * Chest.Inverse();
+				Spin = FQuat::Slerp(Spin, Full, Upright).GetNormalized();
+			}
 		}
 	}
 	const FVector ViewYaw = FRotator(0.f, View.Rotation.Yaw, 0.f).Vector();
@@ -266,11 +294,27 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	// The copy's katana sweeping past the eye: the hands go forward until the blade is duel.FPBladeClear in front of it.
 	const float Clear = CVarDuelFPBladeClear.GetValueOnGameThread();
 	const UStaticMeshComponent* Sword = Katana.Get();
-	const USkeletalMeshSocket* Socket = Sword ? Mesh->GetSocketByName(Sword->GetAttachSocketName()) : nullptr;
-	if (Clear > 0.f && Sword && Socket && Sword->GetStaticMesh() && Mesh->GetBoneIndex(Socket->BoneName) != INDEX_NONE)
+	// The copy's katana in the world from fresh bone transforms (the component's own cache, and so the katana's, is
+	// refreshed only at the end of the frame). It rides weapon_r, a bone, not a socket: looking it up as a socket failed
+	// and every blade step below was skipped until this was fixed.
+	auto SwordTransform = [&](FTransform& Out) -> bool
 	{
-		// Fresh transforms (the component's own cache is refreshed only at the end of the frame).
-		const FTransform Blade = Sword->GetRelativeTransform() * Socket->GetSocketLocalTransform() * Mesh->GetBoneTransformByName(Socket->BoneName, EBoneSpaces::WorldSpace);
+		if (!Sword || !Sword->GetStaticMesh()) return false;
+		const FName At = Sword->GetAttachSocketName();
+		if (const USkeletalMeshSocket* S = Mesh->GetSocketByName(At))
+		{
+			if (Mesh->GetBoneIndex(S->BoneName) == INDEX_NONE) return false;
+			Out = Sword->GetRelativeTransform() * S->GetSocketLocalTransform() * Mesh->GetBoneTransformByName(S->BoneName, EBoneSpaces::WorldSpace);
+			return true;
+		}
+		if (Mesh->GetBoneIndex(At) == INDEX_NONE) return false;
+		Out = Sword->GetRelativeTransform() * Mesh->GetBoneTransformByName(At, EBoneSpaces::WorldSpace);
+		return true;
+	};
+	FTransform Blade0T;
+	if (Clear > 0.f && SwordTransform(Blade0T))
+	{
+		const FTransform& Blade = Blade0T;
 		const float Length = Sword->GetStaticMesh()->GetBoundingBox().Max.Y;
 		float Push = 0.f;
 		for (int32 i = 0; i <= 6; ++i)
@@ -324,9 +368,9 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			}
 			if (Mesh->GetBoneIndex(Hand[Side]) != INDEX_NONE) Points.Add(Mesh->GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace).GetLocation());
 		}
-		if (Sword && Socket && Sword->GetStaticMesh() && Mesh->GetBoneIndex(Socket->BoneName) != INDEX_NONE)
+		FTransform Blade;
+		if (SwordTransform(Blade))
 		{
-			const FTransform Blade = Sword->GetRelativeTransform() * Socket->GetSocketLocalTransform() * Mesh->GetBoneTransformByName(Socket->BoneName, EBoneSpaces::WorldSpace);
 			const float Length = Sword->GetStaticMesh()->GetBoundingBox().Max.Y;
 			for (int32 i = 0; i <= 6; ++i) Points.Add(Blade.TransformPosition(FVector(0.f, FMath::Lerp(0.f, Length, i / 6.f), 0.f)));
 		}
@@ -342,5 +386,93 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	}
 	CopyPush = Need >= CopyPush || Ease <= 0.f || DeltaSeconds <= 0.f ? Need : FMath::FInterpTo(CopyPush, Need, DeltaSeconds, Ease);
 	if (CopyPush > 0.1f) Mesh->SetWorldLocation(Mesh->GetComponentLocation() + Forward * CopyPush);
+
+	// Swings carrying the blade out of the view (over the shoulder, overhead, low behind): during a montage the whole copy
+	// tilts about its shoulders (pitch about the view's right axis, yaw about its up axis, up to duel.FPSwingTilt degrees)
+	// by the smallest turn that brings the blade's middle into the view without losing a hand that was in it or bringing
+	// anything within duel.FPArmClear of the eye. The arm's own pose (wrists, grip) is untouched.
+	const float TiltMax = CVarDuelFPSwingTilt.GetValueOnGameThread();
+	float WantPitch = 0.f, WantYaw = 0.f;
+	if (CVarDuelFPSwingTiltLog.GetValueOnGameThread())
+	{
+		static int32 Every = 0;
+		if ((++Every % 30) == 0)
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric fptiltgate idle=%d sword=%d socket=%d hands=%d montage=%s"), bIdle ? 1 : 0, Sword ? 1 : 0, Sword && (Mesh->GetSocketByName(Sword->GetAttachSocketName()) || Mesh->GetBoneIndex(Sword->GetAttachSocketName()) != INDEX_NONE) ? 1 : 0, bHands ? 1 : 0,
+				Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("-"));
+	}
+	FTransform Blade;
+	if (TiltMax > 0.f && !bIdle && bHands && SwordTransform(Blade))
+	{
+		// Bone transforms are read through the component, which already carries the push.
+		const FVector Pushed = Forward * CopyPush;
+		const float Length = Sword->GetStaticMesh()->GetBoundingBox().Max.Y;
+		FVector BladePts[5];
+		for (int32 i = 0; i < 5; ++i) BladePts[i] = Blade.TransformPosition(FVector(0.f, FMath::Lerp(Length * 0.2f, Length, i / 4.f), 0.f));
+		const FVector HandPts[2] = {Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace).GetLocation(),
+			Mesh->GetBoneTransformByName(Hand[1], EBoneSpaces::WorldSpace).GetLocation()};
+		// Elbows and upper arms are only checked for nearness (a tilt brought the left elbow to the eye in 9% of attack frames).
+		TArray<FVector, TInlineAllocator<4>> LimbPts;
+		for (int32 Side = 0; Side < 2; ++Side)
+			if (Mesh->GetBoneIndex(Lower[Side]) != INDEX_NONE && Mesh->GetBoneIndex(Upper[Side]) != INDEX_NONE)
+			{
+				const FVector Elbow = Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetLocation();
+				LimbPts.Add(Elbow);
+				LimbPts.Add((Elbow + Mesh->GetBoneTransformByName(Upper[Side], EBoneSpaces::WorldSpace).GetLocation()) * 0.5f);
+			}
+		const FVector Pivot = HeadTarget + Pushed;
+		auto InView = [&](const FVector& W)
+		{
+			const FVector P = W - View.Location;
+			const float X = FVector::DotProduct(P, Forward);
+			return X > 10.f && FMath::Abs(FVector::DotProduct(P, Right)) < X * HalfW * 0.95f && FMath::Abs(FVector::DotProduct(P, Up)) < X * HalfH * 0.95f;
+		};
+		auto TooNear = [&](const FVector& W)
+		{
+			const FVector P = W - View.Location;
+			return ArmClear > 0.f && FVector::DotProduct(P, Forward) > 0.f && P.Size() < ArmClear * 0.9f;
+		};
+		auto Score = [&](float PitchDeg, float YawDeg, int32& BladeIn, int32& HandsIn, bool& bNear)
+		{
+			const FQuat Q = FQuat(Up, FMath::DegreesToRadians(YawDeg)) * FQuat(Right, FMath::DegreesToRadians(PitchDeg));
+			BladeIn = HandsIn = 0; bNear = false;
+			for (const FVector& B : BladePts) { const FVector W = Pivot + Q.RotateVector(B - Pivot); BladeIn += InView(W); bNear |= TooNear(W); }
+			for (const FVector& H : HandPts) { const FVector W = Pivot + Q.RotateVector(H - Pivot); HandsIn += InView(W); bNear |= TooNear(W); }
+			for (const FVector& L : LimbPts) bNear |= TooNear(Pivot + Q.RotateVector(L - Pivot));
+		};
+		int32 Blade0, Hands0; bool bNear0;
+		Score(0.f, 0.f, Blade0, Hands0, bNear0);
+		if (Blade0 < 2)
+		{
+			float Best = TNumericLimits<float>::Max();
+			int32 BestBlade = Blade0;
+			const int32 Steps = 4;
+			for (int32 a = -Steps; a <= Steps; ++a)
+				for (int32 b = -Steps; b <= Steps; ++b)
+				{
+					const float Pi = TiltMax * a / Steps, Ya = TiltMax * b / Steps;
+					int32 BladeIn, HandsIn; bool bNear;
+					Score(Pi, Ya, BladeIn, HandsIn, bNear);
+					if (bNear || HandsIn < Hands0) continue;
+					const float Cost = FMath::Square(Pi) + FMath::Square(Ya);
+					const int32 Got = FMath::Min(BladeIn, 3);
+					if (Got > BestBlade || (Got == BestBlade && Got > Blade0 && Cost < Best)) { BestBlade = Got; Best = Cost; WantPitch = Pi; WantYaw = Ya; }
+				}
+			static int32 LogEvery = 0;
+			if (CVarDuelFPSwingTiltLog.GetValueOnGameThread() && (++LogEvery % 10) == 0)
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric fptilt blade0=%d hands0=%d near0=%d best=%d pitch=%.0f yaw=%.0f push=%.1f"), Blade0, Hands0, bNear0 ? 1 : 0, BestBlade, WantPitch, WantYaw, CopyPush);
+		}
+	}
+	const float TiltEase = CVarDuelFPSwingTiltEase.GetValueOnGameThread();
+	TiltPitch = TiltEase > 0.f && DeltaSeconds > 0.f ? FMath::FInterpTo(TiltPitch, WantPitch, DeltaSeconds, TiltEase) : WantPitch;
+	TiltYaw = TiltEase > 0.f && DeltaSeconds > 0.f ? FMath::FInterpTo(TiltYaw, WantYaw, DeltaSeconds, TiltEase) : WantYaw;
+	if (FMath::Abs(TiltPitch) > 0.05f || FMath::Abs(TiltYaw) > 0.05f)
+	{
+		const FQuat Q = FQuat(Up, FMath::DegreesToRadians(TiltYaw)) * FQuat(Right, FMath::DegreesToRadians(TiltPitch));
+		const FVector Pivot = HeadTarget + Forward * CopyPush;
+		FTransform T = Mesh->GetComponentTransform();
+		T.SetLocation(Pivot + Q.RotateVector(T.GetLocation() - Pivot));
+		T.SetRotation(Q * T.GetRotation());
+		Mesh->SetWorldTransform(T);
+	}
 	MoveSlashFx(*Body, true);
 }
