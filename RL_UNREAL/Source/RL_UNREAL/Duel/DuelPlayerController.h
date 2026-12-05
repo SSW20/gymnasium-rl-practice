@@ -106,6 +106,10 @@ private:
 	float MeshYawSpeed = 0.f; // degrees per second of the offset (it starts with the turn speed the body had at the snap)
 	/** Lock-on facing turn (eased spring, duel.TurnSpring). */
 	DuelRules::FYawSpring FacingSpring;
+	/** Attack homing (magnetism) in the wind-up before each hit window: eased slide toward the boss and turn onto it. */
+	void UpdateAttackHoming(ACombatCharacter& Fighter, float DeltaSeconds);
+	int32 HomingOrdinal = -1, HomingInstance = -1;
+	float HomingUsed = 0.f;
 	FRotator MeshBaseRotation = FRotator::ZeroRotator;
 	bool bMeshBaseSet = false;
 	void SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds);

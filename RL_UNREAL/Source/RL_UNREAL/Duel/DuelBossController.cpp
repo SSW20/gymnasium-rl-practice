@@ -35,7 +35,7 @@ static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLea
 // like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.
 static TAutoConsoleVariable<int32> CVarDuelBossReachAssist(TEXT("duel.BossReachAssist"), 1, TEXT("1: boss attacks track the player before each hit window."));
 static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160.f, TEXT("Distance (cm) the reach assist closes in to."));
-static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 240.f, TEXT("Reach assist slide speed (cm per second of montage time)."));
+static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 320.f, TEXT("Reach assist top slide speed (cm per second of montage time; eased in, so it travels about as far as the old constant 240)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
 static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 180.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
@@ -327,8 +327,13 @@ void ADuelBossController::Refresh()
 				if (Position >= Hit - CVarDuelBossAssistLead.GetValueOnGameThread())
 				{
 					const float MontageDelta = GetWorld()->GetDeltaSeconds() * BossAnim->Montage_GetPlayRate(Attack) * Attack->RateScale;
-					const float Step = FMath::Min3(CVarDuelBossAssistSpeed.GetValueOnGameThread() * MontageDelta,
-						Distance - CVarDuelBossReach.GetValueOnGameThread(), CVarDuelBossAssistMax.GetValueOnGameThread() - AssistUsed);
+					// Eased: the slide speeds up over the first half of the lead and slows as the gap closes (it used to start and
+					// stop at full speed).
+					const float Lead = CVarDuelBossAssistLead.GetValueOnGameThread();
+					const float Ease = FMath::SmoothStep(Hit - Lead, Hit - Lead * 0.5f, Position);
+					const float Step = FMath::Min3(CVarDuelBossAssistSpeed.GetValueOnGameThread() * MontageDelta * Ease,
+						(Distance - CVarDuelBossReach.GetValueOnGameThread()) * (1.f - FMath::Exp(-12.f * MontageDelta)),
+						CVarDuelBossAssistMax.GetValueOnGameThread() - AssistUsed);
 					if (Step > 0.f) { MoveFighter(B, Toward, Step); AssistUsed += Step; }
 					if (Position < Hit)
 						B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), CVarDuelBossTrackTurn.GetValueOnGameThread()), 0.f));

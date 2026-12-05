@@ -52,6 +52,13 @@ static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitc
 static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
 static TAutoConsoleVariable<float> CVarDuelPlayerSnapSmooth(TEXT("duel.PlayerSnapSmooth"), 0.18f, TEXT("Seconds the player's mesh takes to catch up with the instant turn toward the boss when an action starts (0 = the mesh snaps too)."));
+static TAutoConsoleVariable<int32> CVarDuelPlayerReachAssist(TEXT("duel.PlayerReachAssist"), 1,
+	TEXT("1: the player's attacks home in during the wind-up before each hit window: an eased slide toward the boss down to duel.PlayerReach and a turn onto it (only within duel.PlayerAssistRange)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerReach(TEXT("duel.PlayerReach"), 150.f, TEXT("Distance (cm) the player's attack homing closes in to."));
+static TAutoConsoleVariable<float> CVarDuelPlayerAssistSpeed(TEXT("duel.PlayerAssistSpeed"), 300.f, TEXT("Top speed of the player's attack homing slide (cm per montage second)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerAssistMax(TEXT("duel.PlayerAssistMax"), 90.f, TEXT("Most the player's attack homing slides per hit window (cm)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerAssistLead(TEXT("duel.PlayerAssistLead"), 0.3f, TEXT("Montage seconds before a hit window where the player's attack homing starts."));
+static TAutoConsoleVariable<float> CVarDuelPlayerAssistRange(TEXT("duel.PlayerAssistRange"), 380.f, TEXT("Beyond this distance (cm) the player's attacks do not home in."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
 ADuelGameMode* ADuelPlayerController::Mode() const
@@ -853,6 +860,8 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 				CVarDuelPlayerTurnRate.GetValueOnGameThread() * Freedom), 0.f));
 	}
 
+	UpdateAttackHoming(*Fighter, DeltaSeconds);
+
 	// Guard: hold the right mouse button; pressing it again after a hit or an attack re-enters the guard.
 	if (KeyPressed(EKeys::RightMouseButton)) { bGuardHeld = true; Guard(*Fighter); }
 	else if (bGuardHeld && KeyDown(EKeys::RightMouseButton) && !Fighter->IsDefending() && (CanAct(*Fighter) || EscapeHit(*Fighter))) Guard(*Fighter);
@@ -881,4 +890,34 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::Three)) Attack(*Fighter, 7);
 	if (KeyPressed(EKeys::R)) Attack(*Fighter, 18);
 	if (KeyPressed(EKeys::F)) Attack(*Fighter, 19);
+}
+
+void ADuelPlayerController::UpdateAttackHoming(ACombatCharacter& Fighter, float DeltaSeconds)
+{
+	ADuelGameMode* Gm = Mode();
+	UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	UAnimMontage* Attack = Gm ? Gm->PlayerLog.Attack.Get() : nullptr;
+	if (!Gm || !Gm->Boss || !Instance || !Attack || Instance->GetCurrentActiveMontage() != Attack || Fighter.bGroggy
+		|| CVarDuelPlayerReachAssist.GetValueOnGameThread() == 0) return;
+	const FVector Delta = Gm->Boss->GetActorLocation() - Fighter.GetActorLocation();
+	const float Distance = Delta.Size2D();
+	const FVector Toward = Delta.GetSafeNormal2D();
+	if (Toward.IsNearlyZero() || Distance > CVarDuelPlayerAssistRange.GetValueOnGameThread()) return;
+	const float Position = Instance->Montage_GetPosition(Attack);
+	int32 Ordinal = 0;
+	const float Hit = DuelRules::UpcomingHit(Attack, Position, &Ordinal);
+	const FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Attack);
+	const int32 InstanceId = Playing ? Playing->GetInstanceID() : -1;
+	if (Ordinal != HomingOrdinal || InstanceId != HomingInstance) { HomingOrdinal = Ordinal; HomingInstance = InstanceId; HomingUsed = 0.f; }
+	const float Lead = CVarDuelPlayerAssistLead.GetValueOnGameThread();
+	if (Hit <= 0.f || Position < Hit - Lead) return;
+	const float MontageDelta = DeltaSeconds * Instance->Montage_GetPlayRate(Attack) * Attack->RateScale;
+	const float Ease = FMath::SmoothStep(Hit - Lead, Hit - Lead * 0.5f, Position);
+	const float Step = FMath::Min3(CVarDuelPlayerAssistSpeed.GetValueOnGameThread() * MontageDelta * Ease,
+		(Distance - CVarDuelPlayerReach.GetValueOnGameThread()) * (1.f - FMath::Exp(-12.f * MontageDelta)),
+		CVarDuelPlayerAssistMax.GetValueOnGameThread() - HomingUsed);
+	if (Step > 0.f) { DuelRules::MoveFighter(Fighter, Toward, Step); HomingUsed += Step; }
+	if (Position < Hit)
+		Fighter.SetActorRotation(FRotator(0.f, FacingSpring.Assist(Fighter.GetActorRotation().Yaw, Toward.Rotation().Yaw, DeltaSeconds,
+			CVarDuelPlayerTurnRate.GetValueOnGameThread() * 0.5f * Ease), 0.f));
 }

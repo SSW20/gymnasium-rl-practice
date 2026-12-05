@@ -109,6 +109,8 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.CutSlashFx` | 1 | 공격이 피격·가드피격·튕김·체간붕괴(디플렉트)·사망으로 끊기면 칼 궤적 이펙트 방출을 멈춤 (이미 그려진 궤적은 페이드아웃) |
 | `duel.TurnSpring` | 9 | 상대를 향해 도는 회전을 임계감쇠 스프링으로 처리(rad/s). 회전이 부드럽게 가속·감속하며, 기존 회전속도 CVar는 최고속도로 쓰임. 0 = 예전 등속 회전 |
 | `duel.RecoverTurnTime` | 0.3 | 공격의 마지막 타격 구간이 끝난 뒤 이 시간(몽타주 초)에 걸쳐 상대 쪽으로 도는 회전이 서서히 켜짐. 회피·패리·가드피격·피격은 클립의 45%→75% 구간에서 서서히 켜짐 (두 캐릭터 모두, 동작 위에 더해지는 회전) |
+| `duel.PlayerReachAssist` | 1 | 플레이어 공격의 호밍: 각 타격 구간 직전(`duel.PlayerAssistLead` 0.3 몽타주 초)부터 보스 쪽으로 부드럽게 미끄러지며(최고 `duel.PlayerAssistSpeed` 300 cm/s, 구간당 최대 `duel.PlayerAssistMax` 90 cm, `duel.PlayerReach` 150 cm까지) 보스를 향해 회전. `duel.PlayerAssistRange` 380 cm보다 멀면 작동 안 함 |
+| `duel.BossAssistSpeed` | 320 | 보스 공격 호밍의 최고 미끄러짐 속도(가속·감속이 들어가서 예전 등속 240과 비슷한 거리) |
 | `duel.Clash` | 1 | 패리·가드 때 두 칼이 실제로 맞닿도록 양팔 IK로 칼을 가장 가까운 지점까지 붙이고, 불꽃도 그 접점에서 남 (AnimBP 재빌드 `duel.BuildAnimBP` 필요) |
 | `duel.ClashIn` / `duel.ClashHold` / `duel.ClashHoldDeflect` / `duel.ClashOut` | 0.05 / 0.12 / 0.25 / 0.3 | 칼이 붙는 시간 / 붙어 있는 시간(가드·패리) / 디플렉트 때 붙어 있는 시간 / 떨어지는 시간 (실제 초) |
 | `duel.ClashReach` | 45 | 칼을 붙이려고 손을 옮기는 최대 거리(cm, 한 사람당) |
