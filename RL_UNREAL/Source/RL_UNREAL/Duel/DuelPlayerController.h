@@ -41,7 +41,15 @@ public:
 	/** Parry window the player gets: wider than the default 0.10 s so a human can time it. */
 	float PlayerParryWindow = 0.30f;
 
+	/** Inspection (duel.SnapTransitions): Count screenshots <Prefix>_<centiseconds>.png from now, every duel.SnapEvery frames.
+	 *  Ignored while an earlier burst is still queued. */
+	void SnapBurst(const FString& Prefix, int32 Count, int32 Every = 0, bool bPreempt = false, AActor* Subject = nullptr);
+
 private:
+	/** Deflect camera: the yaw the camera held before the deflect took over. */
+	int32 SnapInterval = 0; // frames between the current burst's shots (0 = duel.SnapEvery)
+	bool bDeflectCam = false;
+	FRotator DeflectCamFrom = FRotator::ZeroRotator;
 	ADuelGameMode* Mode() const;
 	bool CanAct(ACombatCharacter& Fighter) const;
 	bool CanCancel(ACombatCharacter& Fighter) const;
@@ -65,6 +73,7 @@ private:
 	int32 WatchedShots = 0;
 	double WatchedEndAt = -1.0;
 	TArray<FString> SnapQueue;
+	TWeakObjectPtr<AActor> SnapSubject; // "{p}" in a shot name becomes its pelvis's screen position (x_y pixels)
 	uint64 LastSnapFrame = 0;
 	double SnapOrigin = 0.0;
 	bool bAuto = false;

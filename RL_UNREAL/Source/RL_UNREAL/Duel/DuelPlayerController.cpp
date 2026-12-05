@@ -38,6 +38,12 @@ static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"),
 	TEXT("An attack or dodge pressed while the player is still busy is played as soon as the player is free, if that is within this many seconds (0 = presses while busy are dropped)."));
 static TAutoConsoleVariable<float> CVarDuelParryMotionLock(TEXT("duel.ParryMotionLock"), 0.35f,
 	TEXT("Montage seconds of the player's parry motion before an attack or dodge may cut it (a guard / re-parry may at any time)."));
+static TAutoConsoleVariable<int32> CVarDuelSnapEvery(TEXT("duel.SnapEvery"), 3, TEXT("Frames between queued screenshots (scenarios, duel.SnapTransitions)."));
+static TAutoConsoleVariable<int32> CVarDuelSnapTransitions(TEXT("duel.SnapTransitions"), 0,
+	TEXT("Inspection: screenshots taken from the start of every motion transition (0 = off; pair with duel.FixedStep and duel.SnapEvery 1-2)."));
+static TAutoConsoleVariable<float> CVarDuelCamDeflectArm(TEXT("duel.CamDeflectArm"), 250.f, TEXT("Camera arm length during a deflect (normal duel.CamArm)."));
+static TAutoConsoleVariable<float> CVarDuelCamDeflectYaw(TEXT("duel.CamDeflectYaw"), 70.f, TEXT("Degrees the deflect camera swings around the clash (side-on view of both fighters)."));
+static TAutoConsoleVariable<float> CVarDuelCamDeflectPitch(TEXT("duel.CamDeflectPitch"), -6.f, TEXT("Camera pitch during a deflect."));
 static TAutoConsoleVariable<float> CVarDuelHitEscape(TEXT("duel.HitEscape"), 0.25f,
 	TEXT("Montage seconds of the player's hit reaction (about 1 s) after which a dodge or a guard cuts it, so a combo's next hit can be evaded (-1 = never)."));
 static TAutoConsoleVariable<float> CVarDuelDeflectMotionLock(TEXT("duel.DeflectMotionLock"), 0.7f,
@@ -191,17 +197,36 @@ void ADuelPlayerController::Snap(const FString& Name)
 	SnapQueue.Add(Name);
 }
 
+void ADuelPlayerController::SnapBurst(const FString& Prefix, int32 Count, int32 Every, bool bPreempt, AActor* Subject)
+{
+	if (bPreempt) SnapQueue.Reset();
+	if (!SnapQueue.IsEmpty()) return;
+	SnapInterval = Every;
+	SnapSubject = Subject;
+	SnapOrigin = GetWorld()->GetTimeSeconds();
+	for (int32 i = 0; i < Count; ++i) SnapQueue.Add(Prefix + (Subject ? TEXT("_{t}_p{p}") : TEXT("_{t}")));
+}
+
 void ADuelPlayerController::FlushSnaps()
 {
 	// One screenshot request per few frames; the file lands in Saved/DuelShots/auto/<name>.png.
-	if (SnapQueue.Num() == 0 || GFrameCounter < LastSnapFrame + 3) return;
+	if (SnapQueue.Num() == 0 || GFrameCounter < LastSnapFrame + FMath::Max(1, SnapInterval > 0 ? SnapInterval : CVarDuelSnapEvery.GetValueOnGameThread())) return;
 	// "{t}" in a name becomes the game time since SnapOrigin in centiseconds, measured when the shot is actually taken.
 	const FString Stamp = FString::Printf(TEXT("%03d"), FMath::Clamp(int32((GetWorld()->GetTimeSeconds() - SnapOrigin) * 100.0), 0, 999));
 	SnapQueue[0].ReplaceInline(TEXT("{t}"), *Stamp);
+	if (SnapQueue[0].Contains(TEXT("{p}")))
+	{
+		// Where the subject is on screen, so the inspection tool can crop a close-up of it.
+		FVector2D Screen(-1.0, -1.0);
+		if (const ACharacter* Subject = Cast<ACharacter>(SnapSubject.Get()))
+			ProjectWorldLocationToScreen(Subject->GetMesh()->GetSocketLocation(TEXT("pelvis")), Screen);
+		SnapQueue[0].ReplaceInline(TEXT("{p}"), *FString::Printf(TEXT("%d_%d"), int32(Screen.X), int32(Screen.Y)));
+	}
 	const FString File = FPaths::ProjectSavedDir() / TEXT("DuelShots/auto") / (SnapQueue[0] + TEXT(".png"));
 	FScreenshotRequest::RequestScreenshot(File, false, false);
 	UE_LOG(LogTemp, Display, TEXT("DuelSnap %s"), *SnapQueue[0]);
 	SnapQueue.RemoveAt(0);
+	if (SnapQueue.IsEmpty()) SnapInterval = 0;
 	LastSnapFrame = GFrameCounter;
 }
 
@@ -710,15 +735,29 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	SmoothMeshYaw(*Fighter, DeltaSeconds);
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
 	const bool bDead = Fighter->GetHealthForShowcase() <= 0.f;
+	// Deflect camera: through the slow motion the camera closes in on the clash and swings to the side (weight eased by the
+	// game mode in real time, so it is smooth at any world speed).
+	const float Cine = bDead ? 0.f : Gm->DeflectCamWeight();
+	if (Cine <= 0.f) bDeflectCam = false;
 	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
 	{
 		// Dead: the camera rises and backs off so the body, which falls under the shoulder camera, stays in view.
 		const float Arm = bDead ? CVarDuelCamDeathArm.GetValueOnGameThread() : CVarDuelCamArm.GetValueOnGameThread();
-		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, Arm, DeltaSeconds, bDead ? 1.5f : 6.f);
+		// The swing to the side leads and the close-in follows (closing in first put the player's back across the frame).
+		if (Cine > 0.f) Boom->TargetArmLength = FMath::Lerp(Arm, CVarDuelCamDeflectArm.GetValueOnGameThread(), Cine * Cine);
+		else Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, Arm, DeltaSeconds, bDead ? 1.5f : 6.f);
 		// The shoulder offset is in the camera's frame: looking down at the body it would push the body to the bottom edge
 		// (under the HUD), so it eases out when dead and the body is centred.
 		const FVector Shoulder(0.f, CVarDuelCamSide.GetValueOnGameThread(), CVarDuelCamHeight.GetValueOnGameThread());
-		Boom->SocketOffset = bDead ? FMath::VInterpTo(Boom->SocketOffset, FVector::ZeroVector, DeltaSeconds, 1.5f) : Shoulder;
+		Boom->SocketOffset = bDead ? FMath::VInterpTo(Boom->SocketOffset, FVector::ZeroVector, DeltaSeconds, 1.5f)
+			: FMath::Lerp(Shoulder, FVector(0.f, 0.f, 10.f), Cine);
+		if (!bDead) Boom->TargetOffset = (Gm->DeflectFocus() - Fighter->GetActorLocation()) * Cine;
+		// A fast camera move smears the shot with motion blur: hold it down while the deflect camera moves.
+		if (UCameraComponent* View = Fighter->GetFollowCamera())
+		{
+			View->PostProcessSettings.bOverride_MotionBlurAmount = Cine > 0.f;
+			View->PostProcessSettings.MotionBlurAmount = 0.1f;
+		}
 		// The Die clips carry the body up to 2 m from where the capsule stopped: aim at the pelvis instead.
 		if (bDead && Fighter->GetMesh()->DoesSocketExist(TEXT("pelvis")))
 		{
@@ -738,7 +777,15 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 
 	// Camera: locked on the boss, or free mouse look.
 	if (KeyPressed(EKeys::Tab) || KeyPressed(EKeys::MiddleMouseButton)) bLockOn = !bLockOn;
-	if (bLockOn && Gm->Boss)
+	if (Cine > 0.f)
+	{
+		// Deflect: from the view held at the clash to a low side-on view of both fighters and back (the lock direction
+		// flips as the attacker stumbles past, so it is not followed until the shot has eased out).
+		if (!bDeflectCam) { bDeflectCam = true; DeflectCamFrom = GetControlRotation(); }
+		const FRotator Shot(CVarDuelCamDeflectPitch.GetValueOnGameThread(), Gm->DeflectYaw + CVarDuelCamDeflectYaw.GetValueOnGameThread(), 0.f);
+		SetControlRotation(FQuat::Slerp(DeflectCamFrom.Quaternion(), Shot.Quaternion(), FMath::Sqrt(Cine)).Rotator());
+	}
+	else if (bLockOn && Gm->Boss)
 	{
 		const FVector Delta = Gm->Boss->GetActorLocation() - Fighter->GetActorLocation();
 		FRotator Target = Delta.GetSafeNormal2D().Rotation();

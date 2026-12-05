@@ -29,9 +29,14 @@
 #include "Misc/Parse.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
 
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelGodPosture(TEXT("duel.GodPosture"), 1, TEXT("With duel.God: 1 refill posture too; 0 health only (posture breaks and deflects still happen)."));
+static TAutoConsoleVariable<float> CVarDuelFixedStep(TEXT("duel.FixedStep"), 0.f,
+	TEXT("Inspection: advance the game a fixed 1/x s per frame (e.g. 60), whatever the real frame time; 0 = real time."));
+// Transition numbers run on across rounds (the game mode is recreated with the level), so screenshot names stay unique.
+static int32 GTransitionCount = 0;
 static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<int32> CVarDuelPreload(TEXT("duel.Preload"), 1, TEXT("1: stream all duel animations asynchronously when the level starts (no blocking loads mid-fight)."));
@@ -219,6 +224,9 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		if (Player) SpawnBoss();
 		return;
 	}
+	// Inspection: a fixed game step, so the screenshots of duel.SnapTransitions (slow frames) do not change what they show.
+	if (const float Fixed = CVarDuelFixedStep.GetValueOnGameThread(); Fixed > 0.f) { FApp::SetUseFixedTimeStep(true); FApp::SetFixedDeltaTime(1.0 / Fixed); bFixedStepSet = true; }
+	else if (bFixedStepSet) { FApp::SetUseFixedTimeStep(false); bFixedStepSet = false; }
 	UpdateHitStop(Player);
 	UpdateDeflect(DeltaSeconds);
 	if (bOver)
@@ -385,7 +393,42 @@ bool ADuelGameMode::StartDeflect(ACombatCharacter& Defender, ACombatCharacter& A
 	SlowStart = GetWorld()->GetRealTimeSeconds();
 	bSlowing = true;
 	Settings->SetTimeDilation(SlowSaved * Dilation);
+	DeflectFighters[0] = &Defender;
+	DeflectFighters[1] = &Attacker;
+	if (ACombatCharacter* Player = PlayerCharacter(); Player && Boss)
+		DeflectYaw = (Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D().Rotation().Yaw;
+	// Inspection: the whole deflect shot, every 4 frames (it takes priority over transition bursts).
+	static IConsoleVariable* SnapVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.SnapTransitions"));
+	if (SnapVar && SnapVar->GetInt() > 0)
+		if (ADuelPlayerController* Pc = Cast<ADuelPlayerController>(GetWorld()->GetFirstPlayerController()))
+			Pc->SnapBurst(FString::Printf(TEXT("deflect%04d"), ++GTransitionCount), 26, 4, true);
 	return true;
+}
+
+void ADuelGameMode::EndPlay(const EEndPlayReason::Type Reason)
+{
+	// The fixed step is engine-wide: never leave the editor running on it after Play stops.
+	if (bFixedStepSet) { FApp::SetUseFixedTimeStep(false); bFixedStepSet = false; }
+	Super::EndPlay(Reason);
+}
+
+float ADuelGameMode::DeflectCamWeight() const
+{
+	if (!bSlowing) return 0.f;
+	const float T = float(GetWorld()->GetRealTimeSeconds() - SlowStart);
+	const float Hold = CVarDuelDeflectSlowHold.GetValueOnGameThread(), Ramp = FMath::Max(0.01f, CVarDuelDeflectSlowRamp.GetValueOnGameThread());
+	constexpr float In = 0.25f;
+	if (T < In) return FMath::SmoothStep(0.f, 1.f, T / In);
+	if (T < Hold) return 1.f;
+	return 1.f - FMath::SmoothStep(0.f, 1.f, (T - Hold) / Ramp);
+}
+
+FVector ADuelGameMode::DeflectFocus() const
+{
+	const ACombatCharacter* A = DeflectFighters[0].Get();
+	const ACombatCharacter* B = DeflectFighters[1].Get();
+	if (!A || !B) return PlayerCharacter() ? PlayerCharacter()->GetActorLocation() : FVector::ZeroVector;
+	return (A->GetActorLocation() + B->GetActorLocation()) * 0.5 + FVector(0.0, 0.0, 30.0);
 }
 
 void ADuelGameMode::UpdateDeflect(float DeltaSeconds)
@@ -570,7 +613,7 @@ void ADuelGameMode::FlushTransition(FTurnTrack& Track, const TCHAR* Who)
 	if (Track.TransAt < 0.0) return;
 	Track.TransBodyPeaks.Add(Track.TransBody);
 	Track.TransHandPeaks.Add(Track.TransHand);
-	UE_LOG(LogTemp, Display, TEXT("DuelMetric transition who=%s from=%s to=%s body=%.0f hand=%.0f"), Who, *Track.TransFrom, *Track.TransTo, Track.TransBody, Track.TransHand);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric transition who=%s from=%s to=%s body=%.0f hand=%.0f seq=%d peak=%.3f"), Who, *Track.TransFrom, *Track.TransTo, Track.TransBody, Track.TransHand, Track.TransSeq, Track.TransPeakAt);
 	Track.TransAt = -1.0;
 }
 
@@ -606,6 +649,14 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 		Track.TransTo = Label(Active, Loco);
 		Track.TransAt = Now;
 		Track.TransBody = Track.TransHand = 0.f;
+		Track.TransSeq = ++GTransitionCount;
+		// Inspection: a burst of screenshots from the start of the transition (use with duel.FixedStep so capturing does not
+		// change the animation's timing). Skipped while the previous burst is still being taken.
+		static IConsoleVariable* SnapVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.SnapTransitions"));
+		const int32 Shots = SnapVar ? SnapVar->GetInt() : 0;
+		if (Shots > 0)
+			if (ADuelPlayerController* Pc = Cast<ADuelPlayerController>(GetWorld()->GetFirstPlayerController()))
+				Pc->SnapBurst(FString::Printf(TEXT("tr%04d_%s_%s_to_%s"), Track.TransSeq, Who, *Track.TransFrom, *Track.TransTo), Shots, 0, false, &Fighter);
 	}
 	Track.LastActive = Active;
 	Track.LastLoco = Loco;

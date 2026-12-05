@@ -21,6 +21,8 @@ static TAutoConsoleVariable<float> CVarDuelSettleSpeed(TEXT("duel.SettleSpeed"),
 	TEXT("Sword-hand speed (cm/s, in the body's own space) below which a swing has followed through: a combo cut or an attack cancel may start."));
 static TAutoConsoleVariable<float> CVarDuelSettleMaxWait(TEXT("duel.SettleMaxWait"), 0.35f,
 	TEXT("Longest wait (montage seconds after a hit window closed) for the hand to settle before a queued cut runs anyway."));
+static TAutoConsoleVariable<int32> CVarDuelLocoPhaseSync(TEXT("duel.LocoPhaseSync"), 1,
+	TEXT("1: a new walk / run / guard-walk loop starts at the foot phase the previous loop had reached (normalized time) instead of its first frame."));
 static TAutoConsoleVariable<float> CVarDuelHitHold(TEXT("duel.HitHold"), 0.3f,
 	TEXT("A hit reaction is not restarted by another hit during its first this-many seconds."));
 
@@ -63,11 +65,24 @@ bool Inertial(const ACombatCharacter& Character)
 	return CVarDuelInertialize.GetValueOnGameThread() != 0 && Cast<UDuelAnimInstance>(AnimOf(Character)) != nullptr;
 }
 
+/** Normalized time (0..1) of the looping clip the fighter is playing now (walk loop, guard walk), or -1. */
+float LoopPhase(const UAnimInstance& Instance)
+{
+	const UAnimMontage* Active = Instance.GetCurrentActiveMontage();
+	if (!Active || Active->SlotAnimTracks.IsEmpty() || Active->SlotAnimTracks[0].AnimTrack.AnimSegments.IsEmpty()) return -1.f;
+	const FAnimSegment& Segment = Active->SlotAnimTracks[0].AnimTrack.AnimSegments[0];
+	const float Length = Segment.AnimEndTime - Segment.AnimStartTime;
+	if (Segment.LoopingCount <= 1 || Length <= 0.f) return -1.f;
+	return FMath::Fmod(Instance.Montage_GetPosition(Active), Length) / Length;
+}
+
 FMontageBlendSettings Settings(float Seconds, bool bInertial)
 {
 	FMontageBlendSettings Blend;
 	Blend.Blend.BlendTime = FMath::Max(0.f, Seconds);
 	Blend.BlendMode = bInertial ? EMontageBlendMode::Inertialization : EMontageBlendMode::Standard;
+	// A crossfade eases in and out: a linear weight starts and stops moving at once, a visible kick at both ends.
+	Blend.Blend.BlendOption = EAlphaBlendOption::HermiteCubic;
 	return Blend;
 }
 
@@ -156,6 +171,9 @@ UAnimMontage* Play(ACombatCharacter& Character, ECombatMotion Kind, UAnimSequenc
 	UAnimInstance* Instance = AnimOf(Character);
 	ECombatMotion From;
 	if (!Instance || !Clip || !Admit(Character, *Instance, Kind, Clip, From)) return nullptr;
+	// Changing walk direction (or walk <-> run) swapped loops from their first frame, so the feet jumped to the other step.
+	if (Start <= 0.f && Loops > 1 && CVarDuelLocoPhaseSync.GetValueOnGameThread() != 0 && Clip->GetPlayLength() > 0.f)
+		if (const float Phase = LoopPhase(*Instance); Phase >= 0.f) Start = Phase * Clip->GetPlayLength();
 	UAnimMontage* Montage = Instance->PlaySlotAnimationAsDynamicMontage_WithBlendSettings(Clip, TEXT("DefaultSlot"),
 		Settings(ChooseBlend(From, Kind, BlendIn), Inertial(Character)), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
 	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; StateOf(Character).PendingStop.Reset(); }

@@ -23,6 +23,7 @@ public:
 
 	virtual void StartPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 
 	DuelRules::FFighterLog PlayerLog;
@@ -65,7 +66,13 @@ public:
 	/** Deflect (the posture-breaking parry): the world slows to duel.DeflectSlowmo over the clash and eases back, and the
 	 *  two fighters ease into the bundle pair's relative spacing (duel.DeflectAlign). False when slow motion is off. */
 	bool StartDeflect(ACombatCharacter& Defender, ACombatCharacter& Attacker);
+	/** Deflect camera weight 0..1 (eases in, holds through the slow motion, eases out with it) and the clash point it frames. */
+	float DeflectCamWeight() const;
+	FVector DeflectFocus() const;
+	/** Yaw from the defender to the attacker at the clash (the deflect camera's base, so it does not swing as they pass). */
+	float DeflectYaw = 0.f;
 private:
+	bool bFixedStepSet = false;
 	void UpdateDeflect(float DeltaSeconds);
 	TWeakObjectPtr<ACombatCharacter> DeflectFighters[2]; // defender, attacker
 	FVector DeflectShift[2] = {FVector::ZeroVector, FVector::ZeroVector};
@@ -118,6 +125,8 @@ private:
 		FString TransFrom, TransTo;
 		double TransAt = -1.0;
 		float TransBody = 0.f, TransHand = 0.f;
+		float TransPeakAt = 0.f; // seconds after the change where the body peak came
+		int32 TransSeq = 0; // matches the duel.SnapTransitions screenshots (tr<seq>_...)
 		TArray<float> TransBodyPeaks, TransHandPeaks, SteadyBody, SteadyHand;
 	};
 	void TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds);
