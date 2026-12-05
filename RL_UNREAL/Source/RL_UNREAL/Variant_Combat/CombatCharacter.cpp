@@ -976,11 +976,16 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	if (!ReactionMontage && ParrySuccessSequence)
 	{
 		auto* Reaction = ParryReactionOverride.Get();
-		if (!Reaction) Reaction = BasicParries[(UsesLeftGuard() ? 3 : 0) + FMath::RandRange(0, 2)].Get();
+		const int32 Pick = (UsesLeftGuard() ? 3 : 0) + FMath::RandRange(0, 2);
+		float Start = ParryReactionOverride ? ParryReactionStart : 0.f;
+		if (!Reaction)
+		{
+			Reaction = BasicParries[Pick].Get();
+			if (Reaction && BasicParryStarts.IsValidIndex(Pick)) Start = BasicParryStarts[Pick];
+		}
 		if (!Reaction) Reaction = ParrySuccessSequence.Get();
-		const float Start = ParryReactionOverride ? ParryReactionStart : 0.f;
 		ReactionMontage = PlayMotion(ECombatMotion::Parry, Reaction,
-			Start > 0.f ? 0.08f : ParryReactionBlendIn, 0.25f, ParryReactionRate, 1, Start);
+			Start > 0.f ? FMath::Max(0.08f, ParryReactionBlendIn) : ParryReactionBlendIn, 0.25f, ParryReactionRate, 1, Start);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Parry reaction: %s"), *Reaction->GetName());
 	}
 	if (bParryKeepsAttack) ParryReactionMontage = ReactionMontage;

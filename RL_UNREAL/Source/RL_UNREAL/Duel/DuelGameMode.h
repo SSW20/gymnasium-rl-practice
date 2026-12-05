@@ -81,20 +81,26 @@ private:
 	bool bFixedStepSet = false;
 	/** Runs after every actor ticked and the poses were evaluated (the bones then show what the IK was given). */
 	void UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds);
+	void ClashImpact();
 	FDelegateHandle ClashTickHandle;
 	/** Each fighter's sword tip relative to its capsule (world axes) at the last two post-tick frames: the swing's motion. */
 	FVector SwingTip[2] = {FVector::ZeroVector, FVector::ZeroVector}, SwingVel[2] = {FVector::ZeroVector, FVector::ZeroVector};
 	bool bSwingTip[2] = {false, false};
 	/** Offsets for both sword hands (world, cm) from the blades as animated without them; false if unknown. */
-	bool ClashOffsets(FVector Offset[2], FVector* Contact = nullptr, float* Gap = nullptr) const;
+	bool ClashOffsets(FVector Offset[2], FVector* Contact = nullptr, float* Gap = nullptr, float* Natural = nullptr) const;
 	TWeakObjectPtr<ACombatCharacter> ClashFighters[2]; // defender, attacker
 	FVector ClashApplied[2] = {FVector::ZeroVector, FVector::ZeroVector}; // world offset the hands got last frame
 	FVector ClashLocal[2] = {FVector::ZeroVector, FVector::ZeroVector}; // the clash offsets in each fighter's mesh space
 	bool bClashSolved = false;
 	float ClashDelay = 0.f; // game seconds before the arms start to reach
+	/** Parry / guard: the contact fires when the blade touches the defender's body, the blades cross ~0.1 s later. The arms,
+	 *  the hit stop wait for that (natural gap stops shrinking), at most duel.ClashWaitMax game seconds. */
+	bool bClashWaitCross = false;
+	float ClashWaitLeft = 0.f, ClashWaitLast = 0.f, ClashWaited = 0.f;
 	double ClashStart = -1.0; // real seconds
 	float ClashHoldFor = 0.f;
 	float ClashStartGap = 0.f, ClashMinGap = 0.f;
+	float ClashGameSince = 0.f, ClashNaturalMin = 0.f, ClashNaturalAt = 0.f; // the blades as animated (no IK): closest, when (game s)
 	bool bClashParry = false;
 	bool bClashDeflect = false;
 	void UpdateDeflect(float DeltaSeconds);

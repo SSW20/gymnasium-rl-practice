@@ -34,8 +34,8 @@ static TAutoConsoleVariable<float> CVarDuelBossTurnRate(TEXT("duel.BossTurnRate"
 // Attack tempo by phase instead of one slow-motion rate: a slow, readable wind-up, a crisp swing, a moderate recovery.
 static TAutoConsoleVariable<int32> CVarDuelBossTempo(TEXT("duel.BossTempo"), 1, TEXT("1: boss attack play rate follows the phase (WindupRate / SwingRate / RecoverRate); 0: constant AttackRate."));
 static TAutoConsoleVariable<float> CVarDuelBossWindupRate(TEXT("duel.BossWindupRate"), 0.95f, TEXT("Boss attack play rate until SwingLead seconds before a hit window."));
-static TAutoConsoleVariable<float> CVarDuelBossSwingRate(TEXT("duel.BossSwingRate"), 1.10f, TEXT("Boss attack play rate from SwingLead before a hit window to its end."));
-static TAutoConsoleVariable<float> CVarDuelBossRecoverRate(TEXT("duel.BossRecoverRate"), 1.05f, TEXT("Boss attack play rate after the last hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossSwingRate(TEXT("duel.BossSwingRate"), 1.0f, TEXT("Boss attack play rate from SwingLead before a hit window to its end."));
+static TAutoConsoleVariable<float> CVarDuelBossRecoverRate(TEXT("duel.BossRecoverRate"), 1.0f, TEXT("Boss attack play rate after the last hit window."));
 static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLead"), 0.12f, TEXT("Montage seconds before a hit window where the swing tempo starts."));
 // Reach assist (tracking): shortly before and during each hit window the boss closes in on the player and keeps turning toward them,
 // like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.

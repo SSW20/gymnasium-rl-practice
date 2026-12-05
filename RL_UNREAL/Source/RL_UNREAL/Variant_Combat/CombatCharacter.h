@@ -394,6 +394,9 @@ public:
 	bool bParryKeepsAttack = false;
 	float ParryReactionRate = 1.f;
 	float ParryReactionBlendIn = 0.25f;
+	/** Optional clip time each BasicParries clip starts from at the contact (its sweep reaches the block pose at the contact
+	 *  instead of whipping out after it); empty = from frame 0. */
+	TArray<float> BasicParryStarts;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> BreakDeflectClips;
 	float BreakDeflectStarts[2] = {0.f, 0.f};
 	float BreakDeflectRate = 1.f;

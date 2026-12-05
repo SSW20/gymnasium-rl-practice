@@ -723,6 +723,10 @@ static TAutoConsoleVariable<float> CVarDuelClashTrack(TEXT("duel.ClashTrack"), 3
 	TEXT("While the blades are held together, how fast (1/game s) the reach follows the blades as the reaction clips move them; 0 = aimed once."));
 static TAutoConsoleVariable<float> CVarDuelClashBounce(TEXT("duel.ClashBounce"), 18.f,
 	TEXT("Parry / guard impact: as the blades part, the attacker's sword hand is knocked back (and up) this far (cm), the defender's 40% of it, then both settle; not on deflects (their clips knock the sword away)."));
+static TAutoConsoleVariable<float> CVarDuelParryHitStop(TEXT("duel.ParryHitStop"), 0.05f, TEXT("Real seconds the world nearly freezes when blades meet on a parry (0 = off)."));
+static TAutoConsoleVariable<float> CVarDuelGuardHitStop(TEXT("duel.GuardHitStop"), 0.03f, TEXT("Real seconds the world nearly freezes when a blow is guarded (0 = off)."));
+static TAutoConsoleVariable<float> CVarDuelClashWaitMax(TEXT("duel.ClashWaitMax"), 0.15f,
+	TEXT("Parry / guard: game seconds the blade clash (arm reach, hold, hit stop) may wait after the contact for the blades as animated to cross (the contact fires when the blade touches the body, ~0.1 s before). 0 = at the contact."));
 static TAutoConsoleVariable<float> CVarDuelClashShare(TEXT("duel.ClashShare"), 0.6f, TEXT("Part of the way the defender's blade travels to the clash (the attacker's blade the rest)."));
 
 namespace
@@ -770,7 +774,16 @@ int32 ADuelGameMode::HitSector(const ACombatCharacter& Defender, const AActor* A
 	return Sector;
 }
 
-bool ADuelGameMode::ClashOffsets(FVector Offset[2], FVector* Contact, float* Gap) const
+void ADuelGameMode::ClashImpact()
+{
+	// The blade-on-blade moment holds for a beat (deflects have their slow motion instead).
+	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
+	if (bClashDeflect || (ScenarioVar && ScenarioVar->GetInt() != 0)) return;
+	if (const float Stop = bClashParry ? CVarDuelParryHitStop.GetValueOnGameThread() : CVarDuelGuardHitStop.GetValueOnGameThread(); Stop > 0.f)
+		TriggerHitStop(Stop);
+}
+
+bool ADuelGameMode::ClashOffsets(FVector Offset[2], FVector* Contact, float* Gap, float* Natural) const
 {
 	ACombatCharacter* Defender = ClashFighters[0].Get();
 	ACombatCharacter* Attacker = ClashFighters[1].Get();
@@ -788,6 +801,7 @@ bool ADuelGameMode::ClashOffsets(FVector Offset[2], FVector* Contact, float* Gap
 	FMath::SegmentDistToSegmentSafe(Base[0], Tip[0], Base[1], Tip[1], OnDefender, OnAttacker);
 	FVector Between = OnAttacker - OnDefender;
 	const float Length = Between.Size();
+	if (Natural) *Natural = Length;
 	const float Thickness = 1.5f; // the blades touch, they do not pass through each other
 	Between = Length > Thickness ? Between * (1.f - Thickness / Length) : FVector::ZeroVector;
 	const float Share = FMath::Clamp(CVarDuelClashShare.GetValueOnGameThread(), 0.f, 1.f);
@@ -824,6 +838,14 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 	ClashDelay = bDeflect ? DuelRules::DeflectLead / FMath::Max(0.1f, Attacker.BreakDeflectRate) : 0.f;
 	ClashStartGap = Gap;
 	ClashMinGap = Gap;
+	ClashGameSince = 0.f;
+	ClashNaturalMin = Gap;
+	ClashNaturalAt = 0.f;
+	bClashWaitCross = !bDeflect && CVarDuelClashWaitMax.GetValueOnGameThread() > 0.f;
+	ClashWaitLeft = CVarDuelClashWaitMax.GetValueOnGameThread();
+	ClashWaitLast = Gap;
+	ClashWaited = 0.f;
+	if (!bDeflect && !bClashWaitCross) ClashImpact();
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric clash who=%s parry=%d deflect=%d gap=%.0f"),
 		Defender.IsPlayerControlled() ? TEXT("player") : TEXT("boss"), bParry, bDeflect, Gap);
 }
@@ -851,7 +873,29 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 		ClashStart = World->GetRealTimeSeconds();
 		return;
 	}
+	if (bClashWaitCross)
+	{
+		// Wait for the blades as animated to cross (closest approach), then reach, hold and hit-stop there.
+		FVector Unused[2];
+		float Natural = 0.f;
+		const bool bKnown = ClashOffsets(Unused, nullptr, nullptr, &Natural);
+		ClashWaitLeft -= DeltaSeconds;
+		ClashWaited += DeltaSeconds;
+		const bool bCross = !bKnown || Natural < 12.f || (ClashWaited > 0.f && Natural > ClashWaitLast + 0.5f) || ClashWaitLeft <= 0.f;
+		ClashWaitLast = bKnown ? FMath::Min(ClashWaitLast, Natural) : ClashWaitLast;
+		ClashStart = World->GetRealTimeSeconds();
+		if (!bCross) return;
+		bClashWaitCross = false;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric clashcross waited=%.0fms natural=%.0f"), ClashWaited * 1000.f, Natural);
+		ClashImpact();
+	}
 	ACombatCharacter* Fighters[2] = {ClashFighters[0].Get(), ClashFighters[1].Get()};
+	ClashGameSince += DeltaSeconds;
+	{
+		FVector Unused[2];
+		float Natural = 0.f;
+		if (ClashOffsets(Unused, nullptr, nullptr, &Natural) && Natural < ClashNaturalMin) { ClashNaturalMin = Natural; ClashNaturalAt = ClashGameSince; }
+	}
 	const float In = FMath::Max(0.01f, CVarDuelClashIn.GetValueOnGameThread());
 	const float Out = FMath::Max(0.01f, CVarDuelClashOut.GetValueOnGameThread());
 	const float Since = float(World->GetRealTimeSeconds() - ClashStart);
@@ -923,7 +967,8 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 	}
 	if (bDone)
 	{
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric clashend parry=%d gap=%.0f held_gap=%.0f"), bClashParry, ClashStartGap, ClashMinGap);
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric clashend parry=%d gap=%.0f held_gap=%.0f natural_min=%.0f natural_at=%.0fms"), bClashParry, ClashStartGap, ClashMinGap,
+			ClashNaturalMin, ClashNaturalAt * 1000.f);
 		ClashStart = -1.0;
 		ClashApplied[0] = ClashApplied[1] = FVector::ZeroVector;
 	}

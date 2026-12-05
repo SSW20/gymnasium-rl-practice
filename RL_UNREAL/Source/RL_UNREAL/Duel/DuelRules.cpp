@@ -160,6 +160,15 @@ void Prepare(ACombatCharacter& Character)
 	Character.bParryKeepsAttack = ParryMode->GetInt() != 0;
 	Character.ParryReactionRate = Character.bParryKeepsAttack ? FMath::Max(0.1f, ParryRate->GetFloat()) : 1.f;
 	Character.ParryReactionBlendIn = Character.bParryKeepsAttack ? ParryBlend->GetFloat() : 0.25f;
+	// The parry clips (DefenseR/L_Parry01-03) whip the blade out at up to 54 m/s and reach their block pose only 0.10-0.13 s
+	// in (sweep stop, measured from the tip path): from frame 0 at the contact the defender's sword arrived 0.13-0.18 s after
+	// the attacker's, so the blades never met. They start duel.ParryImpactLead clip seconds before that stop instead.
+	static IConsoleVariable* ParryImpactLead = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.ParryImpactLead"), 0.08f,
+		TEXT("Clip seconds before the parry clip's block pose (its sweep stop) it starts from at the contact; negative = from frame 0 (old). Read at spawn."));
+	Character.BasicParryStarts.Reset();
+	if (Character.bParryKeepsAttack && ParryImpactLead->GetFloat() >= 0.f)
+		for (const float Stop : {0.133f, 0.100f, 0.133f, 0.100f, 0.100f, 0.100f}) // R01-03, L01-03
+			Character.BasicParryStarts.Add(FMath::Max(0.f, Stop - ParryImpactLead->GetFloat()));
 	Character.BreakDeflectRate = DeflectRate->GetFloat();
 	Character.DeflectParryStart = DeflectStart->GetFloat();
 	Character.BreakDeflectBlend = DeflectBlend->GetFloat();
