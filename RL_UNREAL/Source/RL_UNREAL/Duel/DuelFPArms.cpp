@@ -1,6 +1,7 @@
 #include "Duel/DuelFPArms.h"
 
 #include "CombatCharacter.h"
+#include "Animation/AnimInstance.h"
 #include "Camera/CameraTypes.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -18,6 +19,8 @@ static TAutoConsoleVariable<float> CVarDuelFPAlign(TEXT("duel.FPAlign"), 1.f,
 	TEXT("First-person arms: 0..1, how far the copy turns about the head so its chest faces the view (1 = always in front; 0 = the body's own facing)."));
 static TAutoConsoleVariable<float> CVarDuelFPHandSide(TEXT("duel.FPHandSide"), 0.8f, TEXT("First-person arms: the hands are kept within this fraction of the half view width."));
 static TAutoConsoleVariable<float> CVarDuelFPHandLow(TEXT("duel.FPHandLow"), 0.8f, TEXT("First-person arms: the hands are kept above this fraction of the half view height (below the centre)."));
+static TAutoConsoleVariable<float> CVarDuelFPIdleHandLow(TEXT("duel.FPIdleHandLow"), 0.4f,
+	TEXT("First-person arms: the hands' lower limit (fraction of the half view height below the centre) while standing or moving with no montage (the katana hangs at the hip, its blade under the view)."));
 static TAutoConsoleVariable<float> CVarDuelFPHandHigh(TEXT("duel.FPHandHigh"), 0.9f, TEXT("First-person arms: the hands are kept below this fraction of the half view height (above the centre)."));
 static TAutoConsoleVariable<float> CVarDuelFPHandDepth(TEXT("duel.FPHandDepth"), 30.f, TEXT("First-person arms: the hands stay at least this far (cm) in front of the eye."));
 static TAutoConsoleVariable<float> CVarDuelFPHandEase(TEXT("duel.FPHandEase"), 16.f, TEXT("First-person arms: speed (1/s) the hand pull eases in and out."));
@@ -237,6 +240,11 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	const FVector Up = FRotationMatrix(View.Rotation).GetScaledAxis(EAxis::Z);
 	const float HalfW = FMath::Tan(FMath::DegreesToRadians(View.FOV * 0.5f));
 	const float HalfH = HalfW / FMath::Max(1.f, View.AspectRatio > 0.f ? View.AspectRatio : 16.f / 9.f);
+	// Standing / moving (no montage) the katana hangs low at the hip and its blade points under the view: the hands sit
+	// higher (duel.FPIdleHandLow), eased in and out with the other pulls.
+	const UAnimInstance* Anim = Body->GetAnimInstance();
+	const bool bIdle = Anim && !Anim->IsAnyMontagePlaying();
+	const float HandLow = bIdle ? FMath::Min(CVarDuelFPHandLow.GetValueOnGameThread(), CVarDuelFPIdleHandLow.GetValueOnGameThread()) : CVarDuelFPHandLow.GetValueOnGameThread();
 	// View-space shift that brings a point inside the hand box (x: forward, y: right, z: up).
 	auto InBox = [&](const FVector& World)
 	{
@@ -245,7 +253,7 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 		const float Depth = FMath::Max(X, CVarDuelFPHandDepth.GetValueOnGameThread());
 		const float Side = HalfW * CVarDuelFPHandSide.GetValueOnGameThread() * Depth;
 		const float CY = FMath::Clamp(Y, -Side, Side);
-		const float CZ = FMath::Clamp(Z, -HalfH * CVarDuelFPHandLow.GetValueOnGameThread() * Depth, HalfH * CVarDuelFPHandHigh.GetValueOnGameThread() * Depth);
+		const float CZ = FMath::Clamp(Z, -HalfH * HandLow * Depth, HalfH * CVarDuelFPHandHigh.GetValueOnGameThread() * Depth);
 		return FVector(Depth - X, CY - Y, CZ - Z);
 	};
 	const bool bHands = Mesh->GetBoneIndex(Hand[0]) != INDEX_NONE && Mesh->GetBoneIndex(Hand[1]) != INDEX_NONE;

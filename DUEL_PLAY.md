@@ -148,6 +148,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPAlign` / `FPUpright` | 1 / 1 | 팔 복사본 가슴을 시선 방향(yaw)으로 돌리는 비율 / 클립의 기울기·롤까지 펴는 비율(0이면 회피 때 어깨 판이 화면을 가림) |
 | `duel.FPAnchor` / `FPShoulderDown` / `FPShoulderBack` | 1 / 20 / 10 | 1: 양 쇄골 중점을 눈 아래 N cm, 뒤 N cm에 고정(0: 머리 기준, `FPHeadBack` 12 / `FPHeadDown` 4) |
 | `duel.FPHandSide` / `FPHandLow` / `FPHandHigh` / `FPHandDepth` / `FPHandEase` | 0.8 / 0.8 / 0.9 / 30 / 16 | 손을 화면 폭·아래·위 비율 안, 눈앞 N cm 이상에 두도록 IK로 당김 / 당기기 속도 |
+| `duel.FPIdleHandLow` | 0.4 | 몽타주 없이 서 있거나 이동할 때의 손 높이 하한(칼이 허리 아래로 처져 화면 밖이던 것). 대기 중 칼 노출 0→62% |
 | `duel.FPBladeClear` | 28 | 칼날이 시야를 지날 때 눈앞 최소 거리(cm). 칼이 눈을 스치며 화면을 덮던 것 방지. 0=끔 |
 | `duel.FPArmClear` / `FPArmPushMax` | 26 / 20 | 화면 앞쪽의 팔꿈치·위팔 중간·손·칼날이 눈에서 N cm 안이면 팔 복사본 전체를 시선 방향 앞으로 밀어냄(최대 N cm, 천천히 복귀). 디플렉트에서 팔뚝이 눈앞 13~17cm에 오던 것 방지. 0=끔 |
 | `duel.FPTorso` / `FPCollapse` | 1 / head,thigh_l,thigh_r | 1: 팔 복사본의 몸통·목·머리·다리를 축소하고 쇄골부터 팔만 남김 / 0일 때 축소할 본 목록 |
