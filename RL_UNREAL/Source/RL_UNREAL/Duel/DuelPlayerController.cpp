@@ -610,7 +610,16 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		// Dead: the camera rises and backs off so the body, which falls under the shoulder camera, stays in view.
 		const float Arm = bDead ? CVarDuelCamDeathArm.GetValueOnGameThread() : CVarDuelCamArm.GetValueOnGameThread();
 		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, Arm, DeltaSeconds, bDead ? 1.5f : 6.f);
-		Boom->SocketOffset = FVector(0.f, CVarDuelCamSide.GetValueOnGameThread(), CVarDuelCamHeight.GetValueOnGameThread());
+		// The shoulder offset is in the camera's frame: looking down at the body it would push the body to the bottom edge
+		// (under the HUD), so it eases out when dead and the body is centred.
+		const FVector Shoulder(0.f, CVarDuelCamSide.GetValueOnGameThread(), CVarDuelCamHeight.GetValueOnGameThread());
+		Boom->SocketOffset = bDead ? FMath::VInterpTo(Boom->SocketOffset, FVector::ZeroVector, DeltaSeconds, 1.5f) : Shoulder;
+		// The Die clips carry the body up to 2 m from where the capsule stopped: aim at the pelvis instead.
+		if (bDead && Fighter->GetMesh()->DoesSocketExist(TEXT("pelvis")))
+		{
+			const FVector Body = Fighter->GetMesh()->GetSocketLocation(TEXT("pelvis")) - Fighter->GetActorLocation();
+			Boom->TargetOffset = FMath::VInterpTo(Boom->TargetOffset, Body, DeltaSeconds, 2.f);
+		}
 		Boom->bDoCollisionTest = false;
 		Boom->bEnableCameraRotationLag = false;
 	}
