@@ -94,6 +94,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.PlayerRecoveryCancel` | 0.35 | 플레이어 공격이 마지막 타격 후 이 시간(초)이 지나면 후딜(칼 거두기)을 공격·회피·가드·이동으로 끊을 수 있음 (-1이면 끔) |
 | `duel.MotionArbiter` | 1 | 모든 모션(공격·회피·걷기·가드·패링·피격·그로기·사망)을 한 곳(DuelMotion)에서 재생: 우선순위(사망 > 그로기/deflect > 피격 > 패링·가드피격 > 공격·회피 > 가드 > 걷기)와 "무엇에서 무엇으로" 가는지에 따른 전환 시간. 0이면 예전처럼 각자 직접 재생 (생성 때 읽음) |
 | `duel.MotionBlendScale` / `MotionEndBlend` / `HitHold` | 1 / 0.35 / 0.3 | 전환 시간 배율 / 공격 끝에서 기본 자세로 넘어가는 시간(초) / 피격 모션이 이 시간 안에는 다시 처음부터 재생되지 않음 |
+| `duel.SettleSpeed` / `SettleMaxWait` | 250 / 0.35 | 전환 시점: 콤보 끊기·공격→공격 캔슬·후딜에서 걷기는 칼 쥔 손이 이 속도(cm/s) 아래로 느려질 때(휘두름이 끝났을 때) 시작, 타격 구간 중엔 안 끊고, 다음 타격 직전이나 이 시간(초)이 지나면 그냥 시작. 회피·가드·패링·피격은 즉시 |
 | `duel.Inertialize` | 0 | 1: 전환을 크로스페이드 대신 관성 블렌드로 (듀얼 AnimBP의 Inertialization 노드 필요) |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |

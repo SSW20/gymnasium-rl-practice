@@ -38,8 +38,18 @@ namespace DuelMotion
 	/** What the fighter is doing now (Other when nothing plays). */
 	ECombatMotion Current(const ACombatCharacter& Character);
 
-	/** Per-frame upkeep (attack recoveries blend out into the base pose over duel.MotionEndBlend instead of their short asset blend). */
-	void Tick(ACombatCharacter& Character);
+	/** Per-frame upkeep: attack recoveries blend out into the base pose over duel.MotionEndBlend instead of their short
+	 *  asset blend; queued stops run once their transition point is reached. Call once per frame for each fighter. */
+	void Tick(ACombatCharacter& Character, float DeltaSeconds);
+
+	/** Transition point: true unless an attack is mid-swing. Inside a hit window never; otherwise once the sword hand has
+	 *  slowed below duel.SettleSpeed, the next window is about to open, or duel.SettleMaxWait has passed since the last
+	 *  window closed. Decisions that end an attack voluntarily (combo cut, attack-to-attack cancel, walking out of a
+	 *  recovery) wait for it; defence (dodge, guard, parry) and reactions do not. */
+	bool Settled(const ACombatCharacter& Character);
+
+	/** Stops the attack at its next transition point (now if already there); then runs Then. */
+	void StopWhenSettled(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut, TFunction<void()> Then = nullptr);
 
 	const TCHAR* Name(ECombatMotion Kind);
 }

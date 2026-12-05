@@ -433,7 +433,8 @@ void ADuelBossController::DoChain()
 	LastDecision = FString::Printf(TEXT("chain %d: %s"), Steps, Names[Action]);
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=2 action=%d (%s)"), Action, *LastDecision);
 	if (Action == 0) return;
-	DuelMotion::Stop(*Boss.Get(), Log.Attack.Get(), 0.30f);
+	// The cut waits for the swing's follow-through (DuelMotion transition point) instead of stopping at the window's end.
+	DuelMotion::StopWhenSettled(*Boss.Get(), Log.Attack.Get(), 0.30f);
 	Log.ChainEnds.Reset();
 	Move = Action >= 2 ? Action : 0;
 	NextDecision = Now + DecisionInterval;

@@ -497,7 +497,8 @@ void ADuelPlayerController::FlushBufferedPress(ACombatCharacter& Fighter)
 		BufferedAt = -1.0;
 		return;
 	}
-	if (!CanAct(Fighter) && !CanCancel(Fighter)) return;
+	// A buffered attack that would cancel another waits for its transition point (a dodge does not).
+	if (!CanAct(Fighter) && !(CanCancel(Fighter) && (BufferedAction < 0 || DuelMotion::Settled(Fighter)))) return;
 	const int32 Action = BufferedAction, Direction = BufferedDirection;
 	BufferedAt = -1.0;
 	const bool bDone = Action >= 0 ? Attack(Fighter, Action) : Dodge(Fighter, Direction);
@@ -510,6 +511,8 @@ bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 	if (!Gm) return false;
 	const bool bCancel = CanCancel(Fighter);
 	if (!CanAct(Fighter) && !bCancel) { NoteBusyPress(Fighter, Action, 0); return false; }
+	// Attack-to-attack cancels start at the swing's transition point (the press is buffered until then).
+	if (bCancel && !DuelMotion::Settled(Fighter)) { NoteBusyPress(Fighter, Action, 0); return false; }
 	if (const float Left = CooldownLeft(GetWorld(), Gm->PlayerLog, Action); Left > 0.f)
 	{
 		LastActionText = FString::Printf(TEXT("%s cooling down (%.1f s)"), OpeningAttacks[Action], Left);
@@ -625,16 +628,18 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	{
 		// The guard pose montage itself changes between the held guard and the 8 guard-walk loops.
 		// While the raise clip plays and the fighter stands still, let it finish; it hands over to the loop by itself.
-		if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current) && !(Mode == 0 && Fighter.IsGuardEntering()))
+		// Moving off while the raise clip plays: let the sword get up first (its first 0.25 s), then go to the guard walk.
+		const bool bRaising = Fighter.IsGuardEntering() && (Mode == 0 || Instance->Montage_GetPosition(Current) < 0.25f);
+		if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current) && !bRaising)
 		{
 			UAnimSequenceBase* Pose = Mode == 5 ? LoadMove(5, Dir) : GuardLoop.Get();
 			if (Pose)
 			{
 				Fighter.GuardPose = Pose;
-				Fighter.PlayGuardPose(0.2f, Current);
+				Fighter.PlayGuardPose(0.25f, Current);
 			}
 		}
-		LocoKey = Key;
+		if (!bRaising || Mode == 0) LocoKey = Key;
 		return Mode == 5;
 	}
 	if (Fighter.GuardPose != GuardLoop && GuardLoop) Fighter.GuardPose = GuardLoop;
@@ -721,7 +726,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	// montages carry their own root motion, so the capsule is only pushed by input when no animation is available.
 	// Movement input in an attack's recovery tail cuts it (duel.PlayerRecoveryCancel).
 	const bool bMoveKey = KeyDown(EKeys::W) || KeyDown(EKeys::A) || KeyDown(EKeys::S) || KeyDown(EKeys::D);
-	if (bMoveKey && !CanAct(*Fighter) && InRecovery(*Fighter))
+	if (bMoveKey && !CanAct(*Fighter) && InRecovery(*Fighter) && DuelMotion::Settled(*Fighter))
 		DuelMotion::Stop(*Fighter, Gm->PlayerLog.Attack.Get(), 0.25f);
 	if (CanAct(*Fighter))
 	{

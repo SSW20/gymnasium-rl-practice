@@ -282,8 +282,8 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	TrackWindows(*Player, *Boss, PlayerLog, PlayerWindow, 1);
 	TrackTurn(*Boss, BossTurn, DeltaSeconds);
 	TrackTurn(*Player, PlayerTurn, DeltaSeconds);
-	DuelMotion::Tick(*Boss);
-	DuelMotion::Tick(*Player);
+	DuelMotion::Tick(*Boss, DeltaSeconds);
+	DuelMotion::Tick(*Player, DeltaSeconds);
 	TrackSmooth(*Boss, BossTurn, DeltaSeconds);
 	TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
 	if (GetWorld()->GetTimeSeconds() >= NextSummary)

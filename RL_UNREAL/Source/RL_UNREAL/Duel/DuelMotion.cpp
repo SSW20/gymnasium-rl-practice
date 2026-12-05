@@ -4,6 +4,9 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
 #include "HAL/IConsoleManager.h"
+#include "Duel/DuelRules.h"
+#include "Animation/AnimNotifies/AnimNotifyState.h"
+#include "AnimNotifyState_AttackTrace.h"
 
 static TAutoConsoleVariable<int32> CVarDuelMotionArbiter(TEXT("duel.MotionArbiter"), 1,
 	TEXT("1: every clip either fighter starts goes through the duel's motion arbiter (priorities, transition blends); 0: played directly as before. Read at spawn."));
@@ -13,6 +16,10 @@ static TAutoConsoleVariable<int32> CVarDuelInertialize(TEXT("duel.Inertialize"),
 	TEXT("1: transitions are inertial blends instead of crossfades (needs the duel AnimBP's Inertialization node, duel.AnimBP)."));
 static TAutoConsoleVariable<float> CVarDuelMotionEndBlend(TEXT("duel.MotionEndBlend"), 0.35f,
 	TEXT("Seconds over which an attack's recovery hands over to the base pose at its end (the assets blend out over 0.1-0.25 s)."));
+static TAutoConsoleVariable<float> CVarDuelSettleSpeed(TEXT("duel.SettleSpeed"), 250.f,
+	TEXT("Sword-hand speed (cm/s, in the body's own space) below which a swing has followed through: a combo cut or an attack cancel may start."));
+static TAutoConsoleVariable<float> CVarDuelSettleMaxWait(TEXT("duel.SettleMaxWait"), 0.35f,
+	TEXT("Longest wait (montage seconds after a hit window closed) for the hand to settle before a queued cut runs anyway."));
 static TAutoConsoleVariable<float> CVarDuelHitHold(TEXT("duel.HitHold"), 0.3f,
 	TEXT("A hit reaction is not restarted by another hit during its first this-many seconds."));
 
@@ -20,6 +27,25 @@ namespace DuelMotion
 {
 namespace
 {
+/** Per fighter: the sword hand's speed and a stop waiting for its transition point. */
+struct FState
+{
+	FVector Hand = FVector::ZeroVector;
+	bool bHasHand = false;
+	float HandSpeed = 0.f;
+	TWeakObjectPtr<UAnimMontage> PendingStop;
+	float PendingBlend = 0.f;
+	double PendingSince = 0.0;
+	TFunction<void()> Then;
+};
+TMap<TWeakObjectPtr<const ACombatCharacter>, FState> States;
+
+FState& StateOf(const ACombatCharacter& Character)
+{
+	for (auto It = States.CreateIterator(); It; ++It) if (!It.Key().IsValid()) It.RemoveCurrent();
+	return States.FindOrAdd(TWeakObjectPtr<const ACombatCharacter>(&Character));
+}
+
 UAnimInstance* AnimOf(const ACombatCharacter& Character)
 {
 	return Character.GetMesh() ? Character.GetMesh()->GetAnimInstance() : nullptr;
@@ -121,7 +147,7 @@ UAnimMontage* Play(ACombatCharacter& Character, ECombatMotion Kind, UAnimSequenc
 	if (!Instance || !Clip || !Admit(Character, *Instance, Kind, Clip, From)) return nullptr;
 	UAnimMontage* Montage = Instance->PlaySlotAnimationAsDynamicMontage_WithBlendSettings(Clip, TEXT("DefaultSlot"),
 		Settings(ChooseBlend(From, Kind, BlendIn)), Settings(BlendOut), Rate, Loops, -1.f, Start);
-	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; }
+	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; StateOf(Character).PendingStop.Reset(); }
 	return Montage;
 }
 
@@ -133,6 +159,7 @@ UAnimMontage* PlayMontage(ACombatCharacter& Character, ECombatMotion Kind, UAnim
 	if (Instance->Montage_PlayWithBlendSettings(Montage, Settings(ChooseBlend(From, Kind, Montage->BlendIn.GetBlendTime())), Rate) <= 0.f) return nullptr;
 	Character.ActiveMotion = Kind;
 	Character.ActiveMotionMontage = Montage;
+	StateOf(Character).PendingStop.Reset();
 	return Montage;
 }
 
@@ -143,11 +170,69 @@ void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut)
 	Instance->Montage_StopWithBlendSettings(Settings(BlendOut * FMath::Max(0.f, CVarDuelMotionBlendScale.GetValueOnGameThread())), Montage);
 }
 
-void Tick(ACombatCharacter& Character)
+bool Settled(const ACombatCharacter& Character)
 {
-	// Attack recoveries end into the base pose: hand over earlier and slower than the assets' 0.1-0.25 s blend-out.
+	const UAnimInstance* Instance = AnimOf(Character);
+	if (!Instance || Current(Character) != ECombatMotion::Attack) return true;
+	const UAnimMontage* Montage = Character.ActiveMotionMontage.Get();
+	const float Position = Instance->Montage_GetPosition(Montage);
+	float End = 0.f;
+	const float Start = DuelRules::UpcomingHit(Montage, Position, nullptr, &End);
+	if (Start > 0.f && Position >= Start - 0.02f && Position <= End) return false; // mid hit window: never
+	if (Start > 0.f && Start - Position <= 0.08f) return true;                   // the next window is about to open
+	float LastEnd = -1.f;
+	for (const FAnimNotifyEvent& Event : Montage->Notifies)
+		if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass) && Event.GetTriggerTime() + Event.GetDuration() < Position)
+			LastEnd = FMath::Max(LastEnd, Event.GetTriggerTime() + Event.GetDuration());
+	if (LastEnd < 0.f) return true; // still winding up: nothing to follow through
+	if (Position - LastEnd >= CVarDuelSettleMaxWait.GetValueOnGameThread()) return true;
+	const FState* State = States.Find(TWeakObjectPtr<const ACombatCharacter>(&Character));
+	return State && State->bHasHand && State->HandSpeed < CVarDuelSettleSpeed.GetValueOnGameThread();
+}
+
+void StopWhenSettled(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut, TFunction<void()> Then)
+{
 	UAnimInstance* Instance = AnimOf(Character);
-	if (!Instance || Current(Character) != ECombatMotion::Attack) return;
+	if (!Instance || !Montage || !Instance->Montage_IsActive(Montage)) { if (Then) Then(); return; }
+	if (Settled(Character))
+	{
+		Stop(Character, Montage, BlendOut);
+		if (Then) Then();
+		return;
+	}
+	FState& State = StateOf(Character);
+	State.PendingStop = Montage;
+	State.PendingBlend = BlendOut;
+	State.PendingSince = Character.GetWorld()->GetTimeSeconds();
+	State.Then = MoveTemp(Then);
+}
+
+void Tick(ACombatCharacter& Character, float DeltaSeconds)
+{
+	UAnimInstance* Instance = AnimOf(Character);
+	if (!Instance) return;
+	FState& State = StateOf(Character);
+	const FVector Hand = Character.GetMesh()->GetBoneLocation(TEXT("hand_r"), EBoneSpaces::ComponentSpace);
+	if (State.bHasHand && DeltaSeconds > 0.004f) State.HandSpeed = float((Hand - State.Hand).Size() / DeltaSeconds);
+	State.Hand = Hand;
+	State.bHasHand = DeltaSeconds > 0.004f; // hit stop: no speed from a frozen frame
+
+	if (UAnimMontage* Pending = State.PendingStop.Get())
+	{
+		if (!Instance->Montage_IsActive(Pending)) { State.PendingStop.Reset(); if (State.Then) State.Then(); State.Then = nullptr; }
+		else if (Settled(Character))
+		{
+			const double Waited = Character.GetWorld()->GetTimeSeconds() - State.PendingSince;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric settledcut who=%s waited=%.2f hand=%.0f"), Who(Character), Waited, State.HandSpeed);
+			State.PendingStop.Reset();
+			Stop(Character, Pending, State.PendingBlend);
+			if (State.Then) State.Then();
+			State.Then = nullptr;
+		}
+	}
+
+	// Attack recoveries end into the base pose: hand over earlier and slower than the assets' 0.1-0.25 s blend-out.
+	if (Current(Character) != ECombatMotion::Attack) return;
 	UAnimMontage* Montage = Character.ActiveMotionMontage.Get();
 	FAnimMontageInstance* Playing = Montage ? Instance->GetActiveInstanceForMontage(Montage) : nullptr;
 	const float End = CVarDuelMotionEndBlend.GetValueOnGameThread();
