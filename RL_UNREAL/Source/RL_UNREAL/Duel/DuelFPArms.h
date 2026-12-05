@@ -40,6 +40,12 @@ private:
 	struct FStancePose { FString Spec; TArray<int32> Bones; TArray<FTransform> Local; };
 	FStancePose Stances[4]; // 0 right, 1 left, 2 top, 3 posture break
 	const FStancePose* LoadStance(const UPoseableMeshComponent& Mesh, int32 Index);
+	/** duel.FPIdlePose 3: the katana put in the view's frame (A: "ahead right up pitch yaw roll" of the hilt's top and the
+	 *  blade, then the elbow pole "out down ahead"), blended by W from the montage's hands / katana (RNow, LNow,
+	 *  SwordInHandNow) as one piece, both hands on the hilt by the clip's grip (FullR / FullL; duel.FPGripSwap puts the left hand by the guard),
+	 *  the arms by two-bone IK (elbows down and out, duel.FPGripPole), weighted by W. */
+	void GripStance(UPoseableMeshComponent& Mesh, const FMinimalViewInfo& View, const float A[9], const FQuat& Sway, const FVector& Pivot,
+		const FVector& CarryOff, const FTransform& FullR, const FTransform& FullL, const FTransform& RNow, const FTransform& LNow, const FTransform& SwordInHandNow, float W);
 	int32 StanceNow = 0, StancePrev = 0;
 	float StanceBlend = 1.f;
 	TWeakObjectPtr<UPoseableMeshComponent> Arms;
