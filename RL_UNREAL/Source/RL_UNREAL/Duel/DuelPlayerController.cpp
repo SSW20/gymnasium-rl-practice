@@ -831,6 +831,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	{
 		const float Forward = (KeyDown(EKeys::W) ? 1.f : 0.f) - (KeyDown(EKeys::S) ? 1.f : 0.f);
 		const float Right = (KeyDown(EKeys::D) ? 1.f : 0.f) - (KeyDown(EKeys::A) ? 1.f : 0.f);
+		FacingSpring.StopAssist();
 		if (bLockOn) FaceBoss(*Fighter, DeltaSeconds);
 		const bool bAnimated = UpdateLocomotion(*Fighter, Forward, Right);
 		if (!bAnimated && !Fighter->IsDefending() && (Forward != 0.f || Right != 0.f)) Fighter->DoMove(Right, Forward);
@@ -843,6 +844,13 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	{
 		StateText.Reset();
 		if (UDuelAnimInstance* Duel = DuelRules::AnimLoco(*Fighter)) Duel->SetLocomotion(UDuelAnimInstance::Idle, 0.f);
+		// Locked on: through the recovery of an attack, a dodge or a parry the body eases round to the boss on top of the
+		// clip, instead of waiting for the clip's end (the next action then snapped the rest).
+		const float Freedom = bLockOn && Gm->Boss ? DuelMotion::TurnFreedom(*Fighter) : 0.f;
+		const FVector ToBoss = Gm->Boss ? (Gm->Boss->GetActorLocation() - Fighter->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+		if (Freedom > 0.f && !ToBoss.IsNearlyZero())
+			Fighter->SetActorRotation(FRotator(0.f, FacingSpring.Assist(Fighter->GetActorRotation().Yaw, ToBoss.Rotation().Yaw, DeltaSeconds,
+				CVarDuelPlayerTurnRate.GetValueOnGameThread() * Freedom), 0.f));
 	}
 
 	// Guard: hold the right mouse button; pressing it again after a hit or an attack re-enters the guard.

@@ -26,6 +26,8 @@ static TAutoConsoleVariable<int32> CVarDuelLocoPhaseSync(TEXT("duel.LocoPhaseSyn
 	TEXT("1: a new walk / run / guard-walk loop starts at the foot phase the previous loop had reached (normalized time) instead of its first frame."));
 static TAutoConsoleVariable<float> CVarDuelHitHold(TEXT("duel.HitHold"), 0.3f,
 	TEXT("A hit reaction is not restarted by another hit during its first this-many seconds."));
+static TAutoConsoleVariable<float> CVarDuelRecoverTurnTime(TEXT("duel.RecoverTurnTime"), 0.3f,
+	TEXT("Montage seconds after an attack's last hit window over which the fighter's turn toward its opponent eases in (DuelMotion::TurnFreedom)."));
 static TAutoConsoleVariable<int32> CVarDuelCutSlashFx(TEXT("duel.CutSlashFx"), 1,
 	TEXT("1: when an attack is interrupted by a reaction (hit, guard hit, recoil, deflect / guard break, death) its sword-trail effects stop emitting (what is drawn fades), so the trail does not keep painting over the new motion."));
 
@@ -233,6 +235,28 @@ bool Settled(const ACombatCharacter& Character)
 	if (Position - LastEnd >= CVarDuelSettleMaxWait.GetValueOnGameThread()) return true;
 	const FState* State = States.Find(TWeakObjectPtr<const ACombatCharacter>(&Character));
 	return State && State->bHasHand && State->HandSpeed < CVarDuelSettleSpeed.GetValueOnGameThread();
+}
+
+float TurnFreedom(const ACombatCharacter& Character)
+{
+	const UAnimInstance* Instance = AnimOf(Character);
+	const UAnimMontage* Montage = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (!Montage || Character.GetHealthForShowcase() <= 0.f) return Montage ? 0.f : 1.f;
+	const ECombatMotion Kind = Current(Character);
+	if (Kind == ECombatMotion::Locomotion || Kind == ECombatMotion::Guard) return 1.f;
+	if (Kind == ECombatMotion::Death || (Kind == ECombatMotion::Groggy && Character.bGroggy)) return 0.f;
+	const float Position = Instance->Montage_GetPosition(Montage);
+	if (Kind == ECombatMotion::Attack || Kind == ECombatMotion::Other)
+	{
+		float LastEnd = -1.f;
+		for (const FAnimNotifyEvent& Event : Montage->Notifies)
+			if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass))
+				LastEnd = FMath::Max(LastEnd, Event.GetTriggerTime() + Event.GetDuration());
+		if (LastEnd >= 0.f)
+			return FMath::SmoothStep(0.f, 1.f, (Position - LastEnd) / FMath::Max(0.05f, CVarDuelRecoverTurnTime.GetValueOnGameThread()));
+	}
+	const float Length = Montage->GetPlayLength();
+	return Length > 0.f ? FMath::SmoothStep(0.45f, 0.75f, Position / Length) : 1.f;
 }
 
 void StopWhenSettled(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut, TFunction<void()> Then)

@@ -373,6 +373,23 @@ void FYawSpring::Observe(float Yaw, float DeltaSeconds)
 	bHasLast = true;
 }
 
+float FYawSpring::Assist(float Yaw, float Target, float DeltaSeconds, float MaxRate)
+{
+	const float Stiffness = FMath::Max(1.f, CVarDuelTurnSpring.GetValueOnGameThread());
+	if (MaxRate <= 0.f || DeltaSeconds <= 0.f) { Assisting = 0.f; return Yaw; }
+	const float Error = FRotator::NormalizeAxis(Target - Yaw);
+	float Moved = 0.f;
+	for (float Left = DeltaSeconds; Left > 1e-5f;)
+	{
+		const float Dt = FMath::Min(Left, 1.f / 60.f);
+		Assisting += (Stiffness * Stiffness * (Error - Moved) - 2.f * Stiffness * Assisting) * Dt;
+		Assisting = FMath::Clamp(Assisting, -MaxRate, MaxRate);
+		Moved += Assisting * Dt;
+		Left -= Dt;
+	}
+	return Yaw + Moved;
+}
+
 float FYawSpring::Step(float Yaw, float Target, float DeltaSeconds, float MaxRate)
 {
 	if (MaxRate <= 0.f) return Target;

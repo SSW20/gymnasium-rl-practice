@@ -58,7 +58,10 @@ constexpr int32 OpeningLows = 48;
 
 ADuelBossController::ADuelBossController()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// Every frame (Tick: Refresh + locomotion): the facing turn, the wind-up tracking and the attack tempo used to run only
+	// when the behavior tree polled the boss (~every 4th frame), so the boss turned in 6-degree steps.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
 	Random.Initialize(4242);
 }
 
@@ -328,7 +331,7 @@ void ADuelBossController::Refresh()
 						Distance - CVarDuelBossReach.GetValueOnGameThread(), CVarDuelBossAssistMax.GetValueOnGameThread() - AssistUsed);
 					if (Step > 0.f) { MoveFighter(B, Toward, Step); AssistUsed += Step; }
 					if (Position < Hit)
-						B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), CVarDuelBossTrackTurn.GetValueOnGameThread()), 0.f));
+						B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), CVarDuelBossTrackTurn.GetValueOnGameThread()), 0.f));
 				}
 			}
 			const float Lead = CVarDuelBossSwingLead.GetValueOnGameThread();
@@ -351,12 +354,13 @@ void ADuelBossController::Refresh()
 		}
 	}
 
-	// Face the player whenever the boss is free to act.
-	if (!IsBlocked() && !Toward.IsNearlyZero())
-	{
-		const float Rate = CVarDuelBossTurnRate.GetValueOnGameThread();
-		B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate), 0.f));
-	}
+	// Face the player whenever the boss is free to act; through the recovery of an attack, a dodge or a parry the turn eases
+	// in on top of the clip (it used to wait for the clip's end, so the next attack started facing away).
+	const float Rate = CVarDuelBossTurnRate.GetValueOnGameThread();
+	if (Toward.IsNearlyZero()) {}
+	else if (!IsBlocked()) { Facing.StopAssist(); B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate), 0.f)); }
+	else if (const float Freedom = Now >= FrozenUntil && !B.bGroggy ? DuelMotion::TurnFreedom(B) : 0.f; Freedom > 0.f)
+		B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate * Freedom), 0.f));
 }
 
 bool ADuelBossController::IsBlocked()

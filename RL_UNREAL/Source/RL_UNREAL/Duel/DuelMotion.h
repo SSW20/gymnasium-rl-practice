@@ -47,6 +47,11 @@ namespace DuelMotion
 	 *  window closed. Decisions that end an attack voluntarily (combo cut, attack-to-attack cancel, walking out of a
 	 *  recovery) wait for it; defence (dodge, guard, parry) and reactions do not. */
 	bool Settled(const ACombatCharacter& Character);
+	/** How freely (0..1) the fighter may turn toward its opponent during the motion it plays: 1 with none (or a loop), 0 while
+	 *  an attack still has hit windows or a dodge / reaction is in its first part, easing to 1 through the recovery (attack:
+	 *  over duel.RecoverTurnTime after its last hit window; dodge / parry / guard hit / recoil / hit: from 45% to 75% of the
+	 *  clip). Staggers and death: 0. */
+	float TurnFreedom(const ACombatCharacter& Character);
 
 	/** Stops the attack at its next transition point (now if already there); then runs Then. */
 	void StopWhenSettled(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut, TFunction<void()> Then = nullptr);

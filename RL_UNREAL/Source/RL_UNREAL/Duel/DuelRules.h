@@ -77,5 +77,10 @@ namespace DuelRules
 		float Step(float Yaw, float Target, float DeltaSeconds, float MaxRate);
 		/** The yaw was set instantly (a snap): no speed carried over. */
 		void Reset(float Yaw) { Last = Yaw; bHasLast = true; Velocity = 0.f; }
+		/** While a clip plays (its root motion may turn the fighter too): an added turn toward Target with its own eased
+		 *  speed (Assisting), capped at MaxRate. Returns the yaw this frame. */
+		float Assist(float Yaw, float Target, float DeltaSeconds, float MaxRate);
+		void StopAssist() { Assisting = 0.f; }
+		float Assisting = 0.f;
 	};
 }
