@@ -68,7 +68,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossSwingLead` | 0.12 | 타격 구간 몇 초 전부터 휘두름 속도로 바꿀지 |
 | `duel.BossMinReact` | 0.45 | 보스 공격 시작부터 첫 타격까지 최소 시간(초). 빠른 시작기의 예비동작을 늘려 맞춤 |
 | `duel.BossReachAssist` | 1 | 타격 직전 보스가 플레이어 쪽으로 붙고 방향을 트는 보정 (0이면 학습 때처럼 없음) |
-| `duel.BossReach` / `BossAssistSpeed` / `BossAssistMax` / `BossAssistLead` / `BossTrackTurn` | 160 / 240 / 80 / 0.35 / 180 | 보정 목표 거리(cm), 속도(cm/s), 타격 구간당 최대 이동(cm), 시작 시점(타격 몇 초 전), 회전 속도(°/s) |
+| `duel.BossReach` / `BossAssistSpeed` / `BossAssistMax` / `BossAssistLead` / `BossTrackTurn` | 160 / 320 / 80 / 0.35 / 360 | 보정 목표 거리(cm), 속도(cm/s), 타격 구간당 최대 이동(cm), 시작 시점(타격 몇 초 전), 회전 속도(°/s) |
 | `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
 | `duel.PlayerSnapSmooth` | 0.18 | 공격·가드·회피 시작 때 판정은 즉시 보스를 향하고, 몸(메시)은 이 시간(초) 동안 따라 돎 (0이면 몸도 즉시) |
 | `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 480 / 35 / 60 / -34 | 3인칭 카메라 |
