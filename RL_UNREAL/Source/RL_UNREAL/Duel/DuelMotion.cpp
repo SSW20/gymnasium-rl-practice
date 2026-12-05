@@ -16,6 +16,8 @@ static TAutoConsoleVariable<float> CVarDuelMotionBlendScale(TEXT("duel.MotionBle
 	TEXT("Scale on every transition time the arbiter picks."));
 static TAutoConsoleVariable<int32> CVarDuelInertialize(TEXT("duel.Inertialize"), 1,
 	TEXT("1: transitions are inertial blends instead of crossfades (needs the duel AnimBP's Inertialization node, duel.AnimBP)."));
+static TAutoConsoleVariable<int32> CVarDuelInertialOverlap(TEXT("duel.InertialOverlap"), 1,
+	TEXT("1: a transition requested while the fighter's previous inertial blend is still running (a later frame, within its time) crossfades instead: a second inertialization on top of a running one snapped the pose in 2 frames (walk -> SPAttack02 right after SPAttack01: head 1170 m/s^2, crossfade 70). 0: always inertial."));
 static TAutoConsoleVariable<float> CVarDuelMotionEndBlend(TEXT("duel.MotionEndBlend"), 0.35f,
 	TEXT("Seconds over which an attack's recovery hands over to the base pose at its end (the assets blend out over 0.1-0.25 s)."));
 static TAutoConsoleVariable<float> CVarDuelSettleSpeed(TEXT("duel.SettleSpeed"), 250.f,
@@ -45,6 +47,9 @@ struct FState
 	float PendingBlend = 0.f;
 	double PendingSince = 0.0;
 	TFunction<void()> Then;
+	/** The running inertial blend: requested at (game time), lasts until. */
+	double InertialAt = -1.0;
+	double InertialUntil = -1.0;
 };
 TMap<TWeakObjectPtr<const ACombatCharacter>, FState> States;
 
@@ -68,6 +73,26 @@ const TCHAR* Who(const ACombatCharacter& Character)
 bool Inertial(const ACombatCharacter& Character)
 {
 	return CVarDuelInertialize.GetValueOnGameThread() != 0 && Cast<UDuelAnimInstance>(AnimOf(Character)) != nullptr;
+}
+
+/** Inertial for a transition requested now (Seconds long) unless another inertial blend from an earlier frame is still running:
+ *  then a crossfade (it blends from the pose the running blend shows). Requests in the same frame merge into one blend. */
+bool InertialFor(const ACombatCharacter& Character, float Seconds)
+{
+	if (!Inertial(Character)) return false;
+	const UWorld* World = Character.GetWorld();
+	if (!World) return true;
+	FState& State = StateOf(Character);
+	const double Now = World->GetTimeSeconds();
+	const bool bSameFrame = FMath::IsNearlyEqual(Now, State.InertialAt, 1e-5);
+	if (!bSameFrame && Now < State.InertialUntil && CVarDuelInertialOverlap.GetValueOnGameThread() != 0)
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("DuelMetric inertialoverlap who=%s left=%.2f"), Who(Character), State.InertialUntil - Now);
+		return false;
+	}
+	if (!bSameFrame) { State.InertialAt = Now; State.InertialUntil = Now; }
+	State.InertialUntil = FMath::Max(State.InertialUntil, Now + Seconds);
+	return true;
 }
 
 /** Normalized time (0..1) of the looping clip the fighter is playing now (walk loop, guard walk), or -1. */
@@ -193,7 +218,7 @@ UAnimMontage* Play(ACombatCharacter& Character, ECombatMotion Kind, UAnimSequenc
 	if (Start <= 0.f && Loops > 1 && CVarDuelLocoPhaseSync.GetValueOnGameThread() != 0 && Clip->GetPlayLength() > 0.f)
 		if (const float Phase = LoopPhase(*Instance); Phase >= 0.f) Start = Phase * Clip->GetPlayLength();
 	UAnimMontage* Montage = Instance->PlaySlotAnimationAsDynamicMontage_WithBlendSettings(Clip, TEXT("DefaultSlot"),
-		Settings(ChooseBlend(From, Kind, BlendIn), Inertial(Character)), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
+		[&] { const float In = ChooseBlend(From, Kind, BlendIn); return Settings(In, InertialFor(Character, In)); }(), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
 	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; StateOf(Character).PendingStop.Reset(); }
 	return Montage;
 }
@@ -203,7 +228,8 @@ UAnimMontage* PlayMontage(ACombatCharacter& Character, ECombatMotion Kind, UAnim
 	UAnimInstance* Instance = AnimOf(Character);
 	ECombatMotion From;
 	if (!Instance || !Montage || !Admit(Character, *Instance, Kind, Montage, From)) return nullptr;
-	if (Instance->Montage_PlayWithBlendSettings(Montage, Settings(ChooseBlend(From, Kind, Montage->BlendIn.GetBlendTime()), Inertial(Character)), Rate) <= 0.f) return nullptr;
+	const float In = ChooseBlend(From, Kind, Montage->BlendIn.GetBlendTime());
+	if (Instance->Montage_PlayWithBlendSettings(Montage, Settings(In, InertialFor(Character, In)), Rate) <= 0.f) return nullptr;
 	Character.ActiveMotion = Kind;
 	Character.ActiveMotionMontage = Montage;
 	StateOf(Character).PendingStop.Reset();
@@ -214,7 +240,8 @@ void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut)
 {
 	UAnimInstance* Instance = AnimOf(Character);
 	if (!Instance || !Montage || !Instance->Montage_IsActive(Montage)) return;
-	Instance->Montage_StopWithBlendSettings(Settings(BlendOut * FMath::Max(0.f, CVarDuelMotionBlendScale.GetValueOnGameThread()), Inertial(Character)), Montage);
+	const float Out = BlendOut * FMath::Max(0.f, CVarDuelMotionBlendScale.GetValueOnGameThread());
+	Instance->Montage_StopWithBlendSettings(Settings(Out, InertialFor(Character, Out)), Montage);
 }
 
 bool Settled(const ACombatCharacter& Character)
@@ -308,6 +335,6 @@ void Tick(ACombatCharacter& Character, float DeltaSeconds)
 	if (!Playing || Playing->IsStopped() || End <= Montage->BlendOut.GetBlendTime()) return;
 	const float Rate = FMath::Max(0.05f, Playing->GetPlayRate() * Montage->RateScale);
 	if ((Montage->GetPlayLength() - Playing->GetPosition()) / Rate <= End)
-		Instance->Montage_StopWithBlendSettings(Settings(End, Inertial(Character)), Montage);
+		Instance->Montage_StopWithBlendSettings(Settings(End, InertialFor(Character, End)), Montage);
 }
 }
