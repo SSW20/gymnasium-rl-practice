@@ -25,8 +25,23 @@ LOG = TRAINING / "selfplay_pool_log.md"
 
 PREFIX = "pv"   # model name prefix of this chain
 SOURCE = None   # prefix whose models 0..BASE seed this chain (None: v0..v5 of the first chain)
+REPEAT_SCALE = 0.0  # -RepeatRead: same attack group twice in a row deals this factor (0: off); state carries the group
+GUARD_BREAK = 0.0  # -GuardBreak: SPAttack guarded hits cost x times the posture
+DODGE_PUNISH = 0.0  # -DodgePunish: dodged attacker loses x posture (combos), x/2 (singles)
+HARD = False  # -HardOpponents: scripted archetypes become extreme (turtle almost always guards, dodger almost always dodges)
+SCRIPTED_SHARE = 0.0  # -OppScriptedShare: fraction of training rounds against the scripted archetypes instead of pool tables
+OPP_POWER = 0.0  # -OppPower: scripted archetypes deal x times the damage
+TYPED = False  # -TypedCounter: fast type-specific counters, twice-as-fast aggressor
+COMBO_CAP = 0.0  # -ComboTotalCap: hit scales of a multi-hit montage sum to at most this (0: off)
+HABIT = False  # -OpponentHabit: opening state carries what the opponent did against recent attacks
+DIVERSITY = 0.0  # learner --diversity-bonus for opening training
+DUEL_HP = 0.0  # -DuelHP for every game (0: blueprint default 5)
+RAMP = False  # -ComboRamp: combo hits deal 0.6, 0.7, 0.8, 0.9, 1.0
+COMBO_SCALE = 1.0  # -ComboDamageScale for every game of this chain
 SP_SCALE = 1.0  # -SingleDamageScale for every game of this chain
 BASE = 5  # existing v0..v5 form the starting pool; v5 was trained under the evaluation conditions
+ALPHA_START, ALPHA_FINAL = 0.08, 0.02  # learner learning rate schedule
+SEED_OFFSET = 0  # added to the training seeds (retries after a bad version use another one)
 OPENING_ROUNDS = 3000
 DEFENSE_ROUNDS = 3000
 MID_EVERY = 500
@@ -34,7 +49,7 @@ EVAL_ROUNDS = 144
 WORKERS = 4  # parallel Unreal instances per training run (must divide the round counts)
 
 sys.path.insert(0, str(ROOT))
-from export_tables import main as export_tables, expand_defense  # noqa: E402
+from export_tables import main as export_tables, expand_defense, expand_opening  # noqa: E402
 
 _port = [9300]
 _ROUND = re.compile(r"Duel round=(\d+) result=(\d) boss=([\d.]+) opponent=([\d.]+)")
@@ -68,7 +83,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=
             f"-SplitEval={EVAL_ROUNDS // workers}", f"-SplitTrain={split_train // workers}",
             f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
-            f"-SingleDamageScale={SP_SCALE}", "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
+            f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), *(["-RepeatRead", f"-RepeatScale={REPEAT_SCALE}"] if REPEAT_SCALE else []), *([f"-ComboTotalCap={COMBO_CAP}"] if COMBO_CAP else []), *([f"-OppScriptedShare={SCRIPTED_SHARE}"] if SCRIPTED_SHARE and split_train > 1 else []), *(["-HardOpponents"] if HARD else []), *([f"-OppPower={OPP_POWER}"] if OPP_POWER else []), *(["-TypedCounter"] if TYPED else []),*([f"-GuardBreak={GUARD_BREAK}"] if GUARD_BREAK else []), *([f"-DodgePunish={DODGE_PUNISH}"] if DODGE_PUNISH else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
             "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
@@ -122,14 +137,15 @@ def train_step(version, opponent):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     cur_open = MODELS / f"{PREFIX}{version}_opening_q.npy"
     cur_def = MODELS / f"{PREFIX}{version}_defense_q.npy"
-    seed = 100 + version
+    seed = 100 + version + SEED_OFFSET
     # 1. opening table
     name = f"pp-{PREFIX}{version + 1}-open"
     port = next_port(WORKERS)
     run = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run, cur_def, "--opening", cur_open, "--rounds", OPENING_ROUNDS, "--eval-rounds", EVAL_ROUNDS,
                "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS, "--collapse-share", 1.01,
-               "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS]
+               "--alpha-start", ALPHA_START, "--alpha-final", ALPHA_FINAL, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS,
+               "--diversity-bonus", DIVERSITY]
     finish([run_multi(name, learner, [unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
                                       for i in range(WORKERS)])])
     new_open = run / "opening_q.npy"
@@ -139,7 +155,7 @@ def train_step(version, opponent):
     run2 = TRAINING / "runs" / f"duel-{name}-{stamp}"
     learner = [run2, cur_def, "--opening", new_open, "--train-defense", "--rounds", DEFENSE_ROUNDS,
                "--eval-rounds", EVAL_ROUNDS, "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS,
-               "--collapse-share", 1.01, "--alpha-start", 0.08, "--alpha-final", 0.02, "--epsilon-start", 0.25, "--optimistic", 0.15,
+               "--collapse-share", 1.01, "--alpha-start", ALPHA_START, "--alpha-final", ALPHA_FINAL, "--epsilon-start", 0.25, "--optimistic", 0.15,
                "--seed", seed + 50, "--port", port, "--workers", WORKERS]
     finish([run_multi(name, learner, [unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
                                       for i in range(WORKERS)])])
@@ -148,7 +164,7 @@ def train_step(version, opponent):
 
 
 def install(version, opening, defense):
-    np.save(MODELS / f"{PREFIX}{version}_opening_q.npy", np.load(opening))
+    np.save(MODELS / f"{PREFIX}{version}_opening_q.npy", expand_opening(np.load(opening)))
     np.save(MODELS / f"{PREFIX}{version}_defense_q.npy", expand_defense(np.load(defense)))
     export_tables(str(MODELS / f"{PREFIX}{version}_opening_q.npy"), str(MODELS / f"{PREFIX}{version}_defense_q.npy"),
                   str(MODELS / f"{PREFIX}{version}"))
@@ -195,7 +211,7 @@ def prepare_base():
 
 def main(last):
     P = PREFIX
-    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE})")
+    log(f"\n## pool self-play {P} started {time.strftime('%Y-%m-%d %H:%M:%S')} (up to {P}{last}, SP scale {SP_SCALE}, combo scale {COMBO_SCALE}, ramp {RAMP}, HP {DUEL_HP}, diversity {DIVERSITY}, habit {HABIT})")
     prepare_base()
     for version in range(BASE, last):
         pool = ",".join(f"{P}{i}" for i in range(version + 1))
@@ -232,4 +248,20 @@ if __name__ == "__main__":
         SOURCE = argv[3]
     if len(argv) > 4:
         SP_SCALE = float(argv[4])
+    if len(argv) > 5:
+        COMBO_SCALE = float(argv[5])
+    if len(argv) > 6:
+        RAMP = argv[6] == "ramp"
+    if len(argv) > 7:
+        DUEL_HP = float(argv[7])
+    if len(argv) > 8:
+        DIVERSITY = float(argv[8])
+    if len(argv) > 9:
+        HABIT = argv[9] == "habit"
+    if len(argv) > 10:
+        REPEAT_SCALE = float(argv[10])
+    if len(argv) > 11:
+        COMBO_CAP = float(argv[11])
+    if len(argv) > 12:
+        SCRIPTED_SHARE = float(argv[12])
     main(last)

@@ -21,6 +21,9 @@ DECLARE_LOG_CATEGORY_EXTERN(LogCombatCharacter, Log, All);
 class UNiagaraSystem;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FCombatParrySucceeded, AActor*, Attacker);
 
+/** What a played clip is, for the playable duel's motion arbiter (priority order: later = stronger). */
+enum class ECombatMotion : uint8 { Other, Locomotion, Guard, Attack, Dodge, Recoil, Parry, GuardHit, Hit, Groggy, Death };
+
 /**
  *  An enhanced Third Person Character with melee combat capabilities:
  *  - Combo attack string
@@ -125,9 +128,6 @@ protected:
 	/** Amount of damage a melee attack will deal */
 	UPROPERTY(EditAnywhere, Category="Melee Attack|Damage", meta = (ClampMin = 0, ClampMax = 100))
 	float MeleeDamage = 1.0f;
-
-	/** Duel experiments: multiplier on damage and posture loss of the attack being played (BossDuel -SingleDamageScale). */
-	float AttackDamageScale = 1.0f;
 
 	/** Amount of knockback impulse a melee attack will apply */
 	UPROPERTY(EditAnywhere, Category="Melee Attack|Damage", meta = (ClampMin = 0, ClampMax = 1000, Units = "cm/s"))
@@ -323,6 +323,18 @@ public:
 	float Posture = 10.f;
 	UPROPERTY(BlueprintReadOnly, Category="Combat|Posture")
 	bool bGroggy = false;
+
+	/** Duel experiments: multiplier on damage and posture loss of the attack being played (BossDuel -SingleDamageScale). */
+	float AttackDamageScale = 1.0f;
+	float ComboCapScale = 1.0f;
+	// -GuardBreak: posture lost by a defender per guarded hit of this attacker is multiplied by this.
+	float GuardBreakScale = 1.0f;
+	void ExtraPostureLoss(float Amount);
+
+	/** Duel experiments (-ComboRamp): hits of a multi-hit montage deal 0.6, 0.7, 0.8, 0.9, 1.0 x damage and posture loss. */
+	bool bComboRamp = false;
+	float LastHitScale = 1.0f;
+	float ComboRampScale() const;
 	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="1"))
 	float MaxPosture = 10.f;
 	UPROPERTY(EditDefaultsOnly, Category="Combat|Posture", meta=(ClampMin="0"))
@@ -344,13 +356,87 @@ public:
 	// The showcase selects each successful reaction explicitly; gameplay samples both.
 	TOptional<bool> DeflectOverride;
 	void PressGuardOnly();
+	/** Playable duel: is a defense press currently held, and is this montage the guard pose or a guard hit reaction. */
+	bool IsDefending() const { return DefensePressedAt >= 0.; }
+	bool IsGuardMontage(const UAnimMontage* Montage) const { return Montage && (Montage == GuardPoseMontage.Get() || Montage == GuardHitMontage.Get()); }
+	bool IsGuardPoseMontage(const UAnimMontage* Montage) const { return Montage && Montage == GuardPoseMontage.Get(); }
 	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr);
+	/** Playable duel: looping walk/run/crouch montage. It never counts as an action in progress. */
+	TWeakObjectPtr<UAnimMontage> LocomotionMontage;
+	const UAnimMontage* ActionMontage(const UAnimInstance* Instance) const;
+	/** Playable duel: slower guard raise / lower. */
+	void SetParryWindow(float Seconds) { ParryWindowSeconds = Seconds; }
+	float GuardBlendIn = 0.f;
+	float GuardBlendOut = 0.10f;
+	/** Playable duel: optional raise / lower transition clips played around the guard loop (purely visual; guard timing is unchanged). */
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardEnter;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardExit;
+	float GuardEnterBlendIn = 0.12f;
+	float GuardExitBlendIn = 0.12f;
+	bool IsGuardEntering() const { return GuardEnterMontage.IsValid() && GuardEnterMontage == GuardPoseMontage; }
+	/** Playable duel: death clips picked by where the killing blow came from (front → the body falls backward). The clip's
+	 *  root motion carries the fall and the last pose is held. Empty (training, default) = ragdoll as before. */
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeathFromFront;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeathFromBehind;
+	int32 DeathClipOverride = -1;
+	/** Playable duel: stagger played on a posture break (groggy time unchanged), with its root motion scaled. Null = stand idle (training). */
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GroggyClip;
+	float GroggyRootScale = 0.15f;
+	/** Playable duel (duel.ParryMode 1). A parry that leaves the attacker some posture only drains it: the attack keeps
+	 *  running, and the defender's parry motion (ParryReactionRate, ParryReactionBlendIn) counts as a guard, so the next hit
+	 *  can be guarded or parried again. A parry that empties the attacker's posture is a deflect: the attacker plays its
+	 *  deflect-fail clip (BreakDeflectClips by the side its blade is on: [0] left, [1] right; from BreakDeflectStarts, at
+	 *  BreakDeflectRate, root motion scaled by DeflectRootScale) instead of the groggy stagger, groggy lasting at least as
+	 *  long, and the defender plays the other half of the bundle's deflect pair (DeflectDefenderClips, same side, from its
+	 *  first frame = the clash, same rate; DeflectParryClip if missing). For DeflectPassSeconds the two capsules ignore each
+	 *  other so the pair's root motion plays out (the attacker stumbles past, the defender sidesteps). Off (training,
+	 *  showcase): every parry plays the short reaction as before. */
+	bool bParryKeepsAttack = false;
+	float ParryReactionRate = 1.f;
+	float ParryReactionBlendIn = 0.25f;
+	/** Optional clip time each BasicParries clip starts from at the contact (its sweep reaches the block pose at the contact
+	 *  instead of whipping out after it); empty = from frame 0. */
+	TArray<float> BasicParryStarts;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> BreakDeflectClips;
+	float BreakDeflectStarts[2] = {0.f, 0.f};
+	float BreakDeflectRate = 1.f;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectParryClip;
+	float DeflectParryStart = 0.f;  // clip time played at the clash (its sweep comes 0.13-0.2 s into the clip)
+	float BreakDeflectBlend = 0.06f; // blend from the attack into the deflect-fail clip
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeflectDefenderClips; // [side] as BreakDeflectClips
+	float DeflectRootScale = 1.f;
+	float DeflectPassSeconds = 1.2f;
+	/** Set on the defender by its last successful parry: it emptied the attacker's posture (deflect). */
+	bool bLastParryDeflected = false;
+	int32 LastDeflectSide = -1; // index into BreakDeflectClips of the last deflect
+	/** Playable duel: the hit reaction at whose position (seconds) the player may cut it with a dodge or a guard. */
+	bool IsHitReaction(const UAnimMontage* Montage) const { return Montage && ActiveMotion == ECombatMotion::Hit && Montage == ActiveMotionMontage.Get(); }
+	bool IsParryReaction(const UAnimMontage* Montage) const { return Montage && Montage == ParryReactionMontage.Get(); }
+	/** Every clip this character starts goes through PlayMotion, tagged with what it is. The playable duel installs
+	 *  MotionRouter (DuelMotion: priorities and transition blends); unset (training, showcase) the clip plays directly. */
+	TFunction<UAnimMontage*(ACombatCharacter&, ECombatMotion, UAnimSequenceBase*, float BlendIn, float BlendOut, float Rate, int32 Loops, float Start)> MotionRouter;
+	UAnimMontage* PlayMotion(ECombatMotion Kind, UAnimSequenceBase* Clip, float BlendIn, float BlendOut, float Rate = 1.f, int32 Loops = 1, float Start = 0.f);
+	/** Playable duel: told when a blow is parried (bParry) or guarded; may move the contact effect (EffectAt, the blow's
+	 *  impact on the body) to where the blades meet. Unset elsewhere. */
+	TFunction<void(ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)> DefendContactHook;
+	/** Optional: which hit reaction a blow from Source plays (0 front, 1 right, 2 back, 3 left; -1 = by where Source stands). */
+	TFunction<int32(const ACombatCharacter& Defender, const AActor* Source)> HitSectorHook;
+	/** What the current motion is (kept by the router): ActiveMotion holds while ActiveMotionMontage is the active montage. */
+	ECombatMotion ActiveMotion = ECombatMotion::Other;
+	TWeakObjectPtr<UAnimMontage> ActiveMotionMontage;
+	float DeathSettleSeconds = 2.7f;
+	/** Playable duel: knockback a landed hit gives (cm/s; launch is the upward part). Training keeps the defaults. */
+	void SetHitKnockback(float Knockback, float Launch) { MeleeKnockbackImpulse = Knockback; MeleeLaunchImpulse = Launch; }
+	/** Playable duel: knockback this fighter receives stays on the ground. A blade that meets the bottom of the capsule
+	 *  has an impact normal pointing down, so the template's "away from the impact" shove threw the victim upward. */
+	bool bFlatKnockback = false;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardPose;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardHitOverride;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> ParryReactionOverride;
 	float ParryReactionStart = 0.f;
 	bool PressAttackParry();
 	float GetHealthForShowcase() const { return CurrentHP; }
+	void SetDuelHP(float Value) { MaxHP = Value; CurrentHP = Value; }
 	bool bInterruptOnHitInDuel = false;
 	// Set by the current move when its attacker and defender reactions have been paired.
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectedAttackerReaction;
@@ -362,6 +448,9 @@ public:
 	void EndAttackTraceWindow(const UAnimNotifyState* Window);
 
 private:
+	TWeakObjectPtr<AActor> LastDamageSource;
+	FTimerHandle DeathSettleTimer;
+	bool PlayDeathClip();
 	bool TryGuardContact(AActor* Attacker);
 	bool TryParryMeleeContact(AActor* Attacker);
 	bool UsesLeftGuard() const;
@@ -387,11 +476,18 @@ private:
 	double ParryDeadline = -1.0;
 	double DefensePressedAt = -1.0;
 	TWeakObjectPtr<UAnimMontage> GuardPoseMontage;
+	TWeakObjectPtr<UAnimMontage> GuardEnterMontage;
+	TWeakObjectPtr<UAnimMontage> GuardExitMontage;
 	TWeakObjectPtr<UAnimMontage> AttackParryAttempt;
 	FTimerHandle AttackParryTimeout;
 	FTimerHandle GroggyTimer;
-	void LosePosture(float Amount);
+	FTimerHandle DeflectPassTimer;
+	/** Deflect pair: the capsules ignore each other until DeflectPassSeconds after the clash. */
+	void IgnoreForDeflect(ACombatCharacter& Other, bool bIgnore);
+	/** BreakClip (duel deflect): played instead of GroggyClip if this loss breaks the posture. */
+	void LosePosture(float Amount, UAnimSequenceBase* BreakClip = nullptr, float BreakStart = 0.f, float BreakRate = 1.f);
 	void RecoverPosture();
+	TWeakObjectPtr<UAnimMontage> ParryReactionMontage;
 	bool bParryArmed = false;
 
 	// Initial tuning values in montage seconds. The start is inclusive and the end is exclusive.

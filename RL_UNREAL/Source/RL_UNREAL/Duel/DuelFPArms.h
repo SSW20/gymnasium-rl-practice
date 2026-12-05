@@ -1,0 +1,54 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class ACombatCharacter;
+class UPoseableMeshComponent;
+class UStaticMeshComponent;
+class UNiagaraComponent;
+class USkeletalMeshComponent;
+struct FMinimalViewInfo;
+
+/**
+ * First-person arms (duel.FPArms, stage 2 of the first-person view). A view layer only: the fight still reads the full
+ * body (montages, notifies, traces, root motion); the player's own screen draws a copy of it.
+ *
+ * Every frame, while the camera manager builds the view, the copy takes the body's evaluated pose (so wind-up / hit /
+ * recovery timing, notifies and the clash IK are the body's own), is turned about its shoulders so the chest faces where
+ * the view looks (spins and turns of the body no longer carry the arms out of view) and is anchored with the shoulders
+ * below and behind the eye (duel.FPAnchor; anchored at the head instead, a leaning dodge brought the chest into the eye in
+ * 15% of the frames). The torso, legs and head shrink to nothing (duel.FPTorso), the arms stay from the shoulders out; the
+ * hands are pulled into the view by a two-bone IK when the clip carries them out of it (the same shift for both while they
+ * grip together, each on its own when apart). Its own katana rides its right hand. The body and its
+ * katana are hidden from the owner only (other views and the shadows keep them).
+ */
+struct FDuelFPArms
+{
+	void Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View, float DeltaSeconds);
+	void Disable(ACombatCharacter& Fighter);
+	bool IsActive() const { return bActive; }
+	/** duel.FPSnap weight of the last update (0..1): the eye follows the body's head more while it is up. */
+	float GetSnap() const { return bActive ? SnapW : 0.f; }
+
+private:
+	void Create(ACombatCharacter& Fighter);
+	void SetBodyHidden(ACombatCharacter& Fighter, bool bHidden);
+	/** Sword trails / bursts the montage notifies attach to the body move to the same socket of the copy (and back). */
+	void MoveSlashFx(USkeletalMeshComponent& Body, bool bToArms);
+	TWeakObjectPtr<UPoseableMeshComponent> Arms;
+	TWeakObjectPtr<UStaticMeshComponent> Katana;
+	TWeakObjectPtr<UStaticMeshComponent> BodyKatana;
+	TArray<TWeakObjectPtr<UNiagaraComponent>> MovedFx;
+	bool bActive = false;
+	FVector HandShift = FVector::ZeroVector; // view-space shift of the sword hand (eased)
+	float ArmTiltPitch = 0.f, ArmTiltYaw = 0.f; // hand mode 1: the copy's turn about its shoulders (eased, degrees)
+	float TiltPitch = 0.f, TiltYaw = 0.f; // the copy's swing tilt about its shoulders (eased, degrees)
+	float IdlePoseW = 0.f; // duel.FPIdlePose: how far the arms are in the first-person ready stance (eased 0..1)
+	// The left hand relative to the right hand, from the last two-handed pose of the clips (start: the guard clip's grip, logged as fpgrip).
+	FTransform IdleGripL = FTransform(FRotator(-15.148f, -162.589f, 165.102f), FVector(4.745f, 8.613f, -10.562f));
+	bool bIdleGripL = true;
+	float SnapW = 0.f; // duel.FPSnap: how far the visible katana is on the real one (active window / contacts)
+	FVector SnapFollow = FVector::ZeroVector; // the copy moved toward a hand it could not reach while snapped
+	float CopyPush = 0.f; // the whole copy moved forward along the view (eased out) to keep the arms off the eye
+	FVector HandShiftLeft = FVector::ZeroVector; // of the free hand when the hands are apart
+};

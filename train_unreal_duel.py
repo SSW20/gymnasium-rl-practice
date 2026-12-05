@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack, closing
 from pathlib import Path
 import json
+import math
 import socket
 import threading
 import time
@@ -83,6 +84,10 @@ def run_duels(options):
 
     visit_name = output_name.replace("_q.npy", "_visits.npy")
     collapse_share = options.collapse_share or (0.75 if options.train_defense else 0.5)
+    # --diversity-bonus b: while training the opening table, choosing attack a adds b * -ln(p_a) to its reward, where
+    # p_a is its recent share (exponentially decayed counts, Laplace smoothed). Frequent attacks pay less, rare ones more.
+    recent = np.zeros(23)
+    attack_ids = np.arange(5, 23)
 
     def merged(label):
         return [row for w in workers for row in getattr(w, label)]
@@ -264,14 +269,32 @@ def run_duels(options):
         if never_learned is not None and w.phase != "train" and table is learned_table:
             values = values.copy()
             values[(never_learned & (visits == 0))[row]] = 0.0
-        action = choose_opening_action(values, mask, w.rng, epsilon)
+        if options.near_delta and w.phase in ("play", "evaluation", "mid") and is_opening:
+            # uniform choice among the allowed actions whose value is within delta of the best
+            allowed = np.flatnonzero(mask)
+            near = allowed[values[allowed] >= values[allowed].max() - options.near_delta]
+            action = int(w.rng.choice(near))
+        elif options.temperature and w.phase in ("play", "evaluation", "mid") and is_opening:
+            # softmax sampling over the allowed actions: near-equal values mix, clear winners stay clear winners
+            allowed = np.flatnonzero(mask)
+            logits = values[allowed] / options.temperature
+            weights = np.exp(logits - logits.max())
+            action = int(w.rng.choice(allowed, p=weights / weights.sum()))
+        else:
+            action = choose_opening_action(values, mask, w.rng, epsilon)
         if action is None:
             raise RuntimeError("No allowed action")
         # 이동(번호 0~4)은 공격 사이에 여러 번 반복되므로 쏠림 판정에서 빼고 공격 선택만 센다.
         if w.phase == "mid" and is_learning_turn and (options.train_defense or action >= 5):
             w.mid_counts[action] += 1
         if w.phase == "train" and is_learning_turn:
-            w.learning_key, w.accumulated, w.discount = (*row, action), 0.0, 1.0
+            bonus = 0.0
+            if options.diversity_bonus and is_opening and action >= 5:
+                recent[:] *= options.diversity_decay
+                recent[action] += 1.0
+                share = (recent[action] + 1.0) / (recent[attack_ids].sum() + len(attack_ids))
+                bonus = options.diversity_bonus * -math.log(share)
+            w.learning_key, w.accumulated, w.discount = (*row, action), bonus, 1.0
             visits[w.learning_key] += 1
         if not is_opening:
             w.defense_action = action
@@ -281,8 +304,17 @@ def run_duels(options):
 
     def serve(w, server, writer):
         try:
+            server.settimeout(180)  # an Unreal instance that exited early must not hang the whole run
             while True:
-                conn, _ = server.accept()
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    with lock:
+                        w.finished = True
+                        print(f"worker {w.index} timed out waiting for Unreal; treating it as finished", flush=True)
+                        if all(other.finished for other in workers) and not stop_flag[0]:
+                            write_summary()
+                    return
                 with conn, conn.makefile("rb") as stream:
                     conn.settimeout(3)
                     fields = stream.readline(160).split()
@@ -329,6 +361,14 @@ if __name__ == "__main__":
                         help="Linearly decay the learning rate from 0.15 to this value over the training rounds")
     parser.add_argument("--optimistic", type=float, default=0.0,
                         help="Start never-learned (exactly zero) table entries at this value while training")
+    parser.add_argument("--temperature", type=float, default=0.0,
+                        help="Opening decisions in play/evaluation sample from softmax(Q / T) instead of taking the maximum")
+    parser.add_argument("--near-delta", type=float, default=0.0,
+                        help="Opening decisions in play/evaluation pick uniformly among actions within this value of the best")
+    parser.add_argument("--diversity-bonus", type=float, default=0.0,
+                        help="Opening training: reward b * -ln(recent share) for choosing an attack (spreads the attacks)")
+    parser.add_argument("--diversity-decay", type=float, default=0.998,
+                        help="Per attack decision decay of the recent attack counts used by the diversity bonus")
     parser.add_argument("--workers", type=int, default=1,
                         help="Unreal instances on ports port..port+workers-1; round counts are split evenly")
     parser.add_argument("--port", type=int, default=8765)

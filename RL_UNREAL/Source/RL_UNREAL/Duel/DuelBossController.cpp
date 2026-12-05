@@ -1,0 +1,633 @@
+#include "Duel/DuelBossController.h"
+
+#include "Duel/DuelAnimInstance.h"
+#include "Duel/DuelMotion.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "BehaviorTree/BehaviorTree.h"
+#include "BehaviorTree/BehaviorTreeComponent.h"
+#include "BehaviorTree/Composites/BTComposite_Selector.h"
+#include "BehaviorTree/Tasks/BTTask_Wait.h"
+#include "CombatCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Duel/DuelBTNodes.h"
+#include "Duel/DuelGameMode.h"
+#include "Duel/DuelPlayerController.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/Parse.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
+static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
+static TAutoConsoleVariable<int32> CVarDuelBossTurnInPlace(TEXT("duel.BossTurnInPlace"), 1,
+	TEXT("1: standing still with the player more than duel.BossTurnMin degrees off, the boss turns with the bundle's turn clips (TurnL/R 90 / 180, root motion: the feet step round) instead of pivoting on the spot; any action cuts the clip."));
+static TAutoConsoleVariable<float> CVarDuelBossTurnMin(TEXT("duel.BossTurnMin"), 50.f, TEXT("Facing error (degrees) from which a standing boss turns with a turn clip."));
+static TAutoConsoleVariable<float> CVarDuelBossTurnClipAssist(TEXT("duel.BossTurnClipAssist"), 0.75f,
+	TEXT("Share of duel.BossTurnRate the facing assist adds on top of a turn clip's root motion."));
+static TAutoConsoleVariable<float> CVarDuelBossTurnClipRate(TEXT("duel.BossTurnClipRate"), 1.3f, TEXT("Play rate of the boss's turn-in-place clips."));
+static TAutoConsoleVariable<float> CVarDuelBossTurnRate(TEXT("duel.BossTurnRate"), 480.f, TEXT("Degrees per second the boss turns toward the player when free (0 = snap)."));
+// Attack tempo by phase instead of one slow-motion rate: a slow, readable wind-up, a crisp swing, a moderate recovery.
+static TAutoConsoleVariable<int32> CVarDuelBossTempo(TEXT("duel.BossTempo"), 1, TEXT("1: boss attack play rate follows the phase (WindupRate / SwingRate / RecoverRate); 0: constant AttackRate."));
+static TAutoConsoleVariable<float> CVarDuelBossWindupRate(TEXT("duel.BossWindupRate"), 0.95f, TEXT("Boss attack play rate until SwingLead seconds before a hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossSwingRate(TEXT("duel.BossSwingRate"), 1.0f, TEXT("Boss attack play rate from SwingLead before a hit window to its end."));
+static TAutoConsoleVariable<float> CVarDuelBossRecoverRate(TEXT("duel.BossRecoverRate"), 1.0f, TEXT("Boss attack play rate after the last hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLead"), 0.12f, TEXT("Montage seconds before a hit window where the swing tempo starts."));
+// Reach assist (tracking): shortly before and during each hit window the boss closes in on the player and keeps turning toward them,
+// like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.
+static TAutoConsoleVariable<int32> CVarDuelBossReachAssist(TEXT("duel.BossReachAssist"), 1, TEXT("1: boss attacks track the player before each hit window."));
+static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160.f, TEXT("Distance (cm) the reach assist closes in to."));
+static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 320.f, TEXT("Reach assist top slide speed (cm per second of montage time; eased in, so it travels about as far as the old constant 240)."));
+static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
+static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
+static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 360.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
+static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
+static TAutoConsoleVariable<int32> CVarDuelBossLocoAnim(TEXT("duel.BossLocoAnim"), 1, TEXT("1: the boss's approach / retreat / strafe moves play the strafe-walk loops (root motion) instead of sliding."));
+static TAutoConsoleVariable<float> CVarDuelBossMoveSpeed(TEXT("duel.BossMoveSpeed"), 260.f, TEXT("Boss move speed in cm/s (training: 260)."));
+static TAutoConsoleVariable<float> CVarDuelParryStop(TEXT("duel.ParryStop"), 0.08f, TEXT("Real seconds the world nearly freezes on a parry (0 = off)."));
+static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"), 0.7f, TEXT("Seconds a parried attacker plays its recoil clip before blending out (0 = just stop the attack)."));
+static TAutoConsoleVariable<float> CVarDuelBossMinWindupRate(TEXT("duel.BossMinWindupRate"), 0.6f, TEXT("Slowest the BossMinReact stretch plays a wind-up (was 0.25: quick openers read as slow motion)."));
+static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.5f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
+
+using namespace DuelRules;
+
+namespace
+{
+constexpr float DecisionInterval = 0.28f;  // seconds between the boss's decisions
+constexpr float DefenseReaction = 0.15f;   // a threat must have been visible this long before the boss answers
+constexpr int32 OpeningLows = 48;
+}
+
+ADuelBossController::ADuelBossController()
+{
+	// Every frame (Tick: Refresh + locomotion): the facing turn, the wind-up tracking and the attack tempo used to run only
+	// when the behavior tree polled the boss (~every 4th frame), so the boss turned in 6-degree steps.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
+	Random.Initialize(4242);
+}
+
+ADuelGameMode* ADuelBossController::Mode() const
+{
+	return GetWorld() ? Cast<ADuelGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+}
+
+bool ADuelBossController::LoadTables()
+{
+	FString Prefix;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("BossTable="), Prefix))
+		Prefix = FPaths::Combine(FPaths::ProjectDir(), TEXT("DuelAI"), TEXT("tk23"));
+	FParse::Value(FCommandLine::Get(), TEXT("BossDelta="), TableDelta);
+	TArray<uint8> OpeningBytes, DefenseBytes;
+	if (!FFileHelper::LoadFileToArray(OpeningBytes, *(Prefix + TEXT("_opening.bin")))
+		|| !FFileHelper::LoadFileToArray(DefenseBytes, *(Prefix + TEXT("_defense.bin")))
+		|| OpeningBytes.Num() != 4 * 4 * 10 * OpeningLows * 23 * 4 || DefenseBytes.Num() != 4 * 9 * 3 * 9 * 5 * 4)
+	{
+		UE_LOG(LogTemp, Error, TEXT("DuelBoss: Q tables could not be loaded from %s_opening.bin / _defense.bin"), *Prefix);
+		return false;
+	}
+	Opening.SetNumUninitialized(OpeningBytes.Num() / 4);
+	FMemory::Memcpy(Opening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
+	Defense.SetNumUninitialized(DefenseBytes.Num() / 4);
+	FMemory::Memcpy(Defense.GetData(), DefenseBytes.GetData(), DefenseBytes.Num());
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f)"), *Prefix, TableDelta);
+	return true;
+}
+
+void ADuelBossController::BuildTree()
+{
+	UBehaviorTree* Tree = NewObject<UBehaviorTree>(this, TEXT("BT_DuelBoss"));
+	UBTComposite_Selector* Root = NewObject<UBTComposite_Selector>(Tree, TEXT("Selector_Boss"));
+	Root->NodeName = TEXT("Boss (tk23 Q-table policy)");
+	Tree->RootNode = Root;
+
+	const auto AddChild = [Tree, Root](UBTTaskNode* Task, TOptional<EDuelCondition> Condition)
+	{
+		FBTCompositeChild& Child = Root->Children.AddDefaulted_GetRef();
+		Child.ChildTask = Task;
+		if (Condition.IsSet())
+		{
+			UBTDecorator_DuelCondition* Decorator = NewObject<UBTDecorator_DuelCondition>(Tree);
+			Decorator->Condition = Condition.GetValue();
+			Child.Decorators.Add(Decorator);
+			Child.DecoratorOps.Add(FBTDecoratorLogic(EBTDecoratorLogic::And, 1));
+			Child.DecoratorOps.Add(FBTDecoratorLogic(EBTDecoratorLogic::Test, 0));
+		}
+	};
+	const auto Act = [Tree](EDuelAct What)
+	{
+		UBTTask_DuelAct* Task = NewObject<UBTTask_DuelAct>(Tree);
+		Task->Act = What;
+		return Task;
+	};
+	UBTTask_Wait* Wait = NewObject<UBTTask_Wait>(Tree);
+	Wait->WaitTime = 0.02f;
+	Wait->RandomDeviation = 0.f;
+	AddChild(Act(EDuelAct::Chain), EDuelCondition::ChainPoint);
+	AddChild(Wait, EDuelCondition::Blocked);
+	AddChild(Act(EDuelAct::Hold), EDuelCondition::Cooldown);
+	AddChild(Act(EDuelAct::Defend), EDuelCondition::Threat);
+	AddChild(Act(EDuelAct::Opening), TOptional<EDuelCondition>());
+	RunBehaviorTree(Tree);
+}
+
+void ADuelBossController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	ACombatCharacter* Fighter = Cast<ACombatCharacter>(InPawn);
+	if (!Fighter) return;
+	Boss = Fighter;
+	// Same raise / lower transition clips as the player (visual only; guard startup and parry timing are the trained ones).
+	if (CVarDuelBossGuardClips.GetValueOnGameThread() != 0)
+	{
+		const FString DefenseRoot = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/");
+		Fighter->GuardEnter = LoadObject<UAnimSequenceBase>(nullptr, *(DefenseRoot + TEXT("GhostSamurai_APose2DefenseR_Root.GhostSamurai_APose2DefenseR_Root")));
+		Fighter->GuardExit = LoadObject<UAnimSequenceBase>(nullptr, *(DefenseRoot + TEXT("GhostSamurai_DefenseR2APose_Root.GhostSamurai_DefenseR2APose_Root")));
+	}
+	Fighter->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnBossParried);
+	if (ACombatCharacter* Opponent = Mode() ? Mode()->PlayerCharacter() : nullptr)
+		Opponent->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnPlayerParried);
+	FParse::Value(FCommandLine::Get(), TEXT("BossRate="), AttackRate);
+	bTablesLoaded = LoadTables();
+	if (!bTablesLoaded) return;
+	FrozenUntil = GetWorld()->GetTimeSeconds() + StartFreezeSeconds;
+	NextDecision = FrozenUntil + 0.6;
+	BuildTree();
+}
+
+void ADuelBossController::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (Boss.IsValid()) Facing.Observe(Boss->GetActorRotation().Yaw, DeltaSeconds);
+	if (bTablesLoaded && Boss.IsValid())
+	{
+		Refresh();
+		UpdateLocomotion();
+	}
+}
+
+void ADuelBossController::OnUnPossess()
+{
+	if (ACombatCharacter* Fighter = Boss.Get()) Fighter->OnParrySucceeded.RemoveDynamic(this, &ADuelBossController::OnBossParried);
+	Super::OnUnPossess();
+}
+
+namespace
+{
+// A parried attack used to stop in 0.1 s and pop back to idle. Instead the attacker recoils with the deflect-fail clip of the
+// side its sword is on (the attacker half of the bundle's deflect pairs, from the contact frame), held for ParryRecoil seconds.
+void CutParriedAttack(UWorld& World, ACombatCharacter& Attacker, UAnimMontage* Attack, FTimerHandle& Timer)
+{
+	UAnimInstance* Instance = Anim(Attacker);
+	if (!Instance || !Attack || Attacker.bGroggy || Instance->GetCurrentActiveMontage() != Attack) return; // a posture break plays its own stagger
+	const float Hold = CVarDuelParryRecoil.GetValueOnGameThread();
+	const FVector Weapon = Attacker.GetMesh()->GetSocketLocation(TEXT("weapon_r"));
+	const bool bRight = Attacker.GetActorTransform().InverseTransformPositionNoScale(Weapon).Y >= 0.0;
+	static const TCHAR* Clips[2] = {TEXT("LAttack_RFail"), TEXT("RAttack_LFail")};
+	static const float Contacts[2] = {10.f / 30.f, 5.f / 30.f}; // contact frames of the deflect pairs (CombatShowcase)
+	UAnimSequenceBase* Recoil = Hold > 0.f ? LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/CombatSandbox/AS_Deflect_Attacker_%s"), Clips[bRight])) : nullptr;
+	UAnimMontage* Playing = Recoil ? DuelMotion::Play(Attacker, ECombatMotion::Recoil, Recoil, 0.08f, 0.30f, 1.f, 1, Contacts[bRight]) : nullptr;
+	if (!Playing) { DuelMotion::Stop(Attacker, Attack, 0.10f); return; }
+	TWeakObjectPtr<UAnimInstance> WeakInstance = Instance;
+	TWeakObjectPtr<UAnimMontage> WeakMontage = Playing;
+	World.GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateLambda([WeakInstance, WeakMontage]
+	{
+		if (WeakInstance.IsValid() && WeakMontage.IsValid()) WeakInstance->Montage_Stop(0.30f, WeakMontage.Get());
+	}), Hold, false);
+	UE_LOG(LogTemp, Display, TEXT("DuelParryRecoil %s clip=%s"), *Attacker.GetName(), *Recoil->GetName());
+}
+}
+
+namespace
+{
+// duel.ParryMode 1 (bParryKeepsAttack): an ordinary parry leaves the attack running (posture only), the deflect (the parry
+// that broke the posture) already plays its clips in CombatCharacter. Mode 0: every parry cuts the attack with a recoil.
+// Returns true when the parry was a deflect.
+bool ResolveParry(UWorld& World, ADuelGameMode* Gm, ACombatCharacter& Defender, ACombatCharacter& Attacker,
+	UAnimMontage* Attack, FTimerHandle& Timer, const TCHAR* Who)
+{
+	const bool bDeflect = Defender.bLastParryDeflected;
+	if (!Defender.bParryKeepsAttack) CutParriedAttack(World, Attacker, Attack, Timer);
+	// A deflect plays in slow motion (the sword knocked away, the sidestep) instead of the hit stop.
+	if (Gm && !(bDeflect && Gm->StartDeflect(Defender, Attacker)))
+		Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread() * (bDeflect ? 2.f : 1.f));
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric parry by=%s deflect=%d attacker_posture=%.1f keeps_attack=%d"),
+		Who, bDeflect, Attacker.Posture, Defender.bParryKeepsAttack && !bDeflect);
+	return bDeflect;
+}
+}
+
+void ADuelBossController::OnBossParried(AActor* Attacker)
+{
+	// The boss parried the player.
+	ADuelGameMode* Gm = Mode();
+	if (Gm && Player.IsValid() && Boss.IsValid())
+		ResolveParry(*GetWorld(), Gm, *Boss.Get(), *Player.Get(), Gm->PlayerLog.Attack.Get(), PlayerRecoilTimer, TEXT("boss"));
+}
+
+void ADuelBossController::OnPlayerParried(AActor* Attacker)
+{
+	// The player parried the boss: with a recoil (mode 0) its next decision waits for it; a deflect leaves it groggy anyway.
+	ADuelGameMode* Gm = Mode();
+	if (!Gm || !Boss.IsValid() || !Player.IsValid()) return;
+	ResolveParry(*GetWorld(), Gm, *Player.Get(), *Boss.Get(), Gm->BossLog.Attack.Get(), BossRecoilTimer, TEXT("player"));
+	if (!Player->bParryKeepsAttack) NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
+}
+
+int32 ADuelBossController::OpponentHabit() const
+{
+	// What the player has done against the boss's attacks so far: 1 mostly guards or parries, 2 mostly dodges.
+	const int32 Guards = OppReaction[1], Dodges = OppReaction[2];
+	return Guards >= 1 && Guards > Dodges ? 1 : Dodges >= 1 && Dodges > Guards ? 2 : 0;
+}
+
+int32 ADuelBossController::BossLow() const
+{
+	ADuelGameMode* Gm = Mode();
+	return int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + 6 * (Gm ? Gm->BossLog.LastGroup : 0);
+}
+
+void ADuelBossController::SampleReaction()
+{
+	// Once per boss hit, an instant before it lands: how does the player answer? (the opening table's cue slot)
+	ADuelGameMode* Gm = Mode();
+	ADuelPlayerController* PlayerController = Player.IsValid() ? Cast<ADuelPlayerController>(Player->GetController()) : nullptr;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (!Gm || !PlayerController || !Active || Active != Gm->BossLog.Attack.Get() || Distance >= 230.f) return;
+	int32 Ordinal = 0;
+	const float Position = Instance->Montage_GetPosition(Active);
+	const float Hit = UpcomingHit(Active, Position, &Ordinal);
+	const float Remaining = Hit - Position;
+	if (Hit <= 0.f || Remaining <= 0.f || Remaining > 0.06f) return;
+	if (SampledMontage.Get() == Active && SampledOrdinal == Ordinal) return;
+	SampledMontage = Active;
+	SampledOrdinal = Ordinal;
+	const bool bGuard = PlayerController->bGuardHeld || Now - PlayerController->LastGuardAt < 0.6;
+	const bool bDodge = Now - PlayerController->LastDodgeAt < 0.7;
+	OpponentCue = bGuard ? 1 : bDodge ? 2 : 3;
+	++OppReaction[OpponentCue];
+}
+
+void ADuelBossController::Refresh()
+{
+	if (RefreshedFrame == GFrameCounter) return;
+	RefreshedFrame = GFrameCounter;
+	bValid = false;
+	ADuelGameMode* Gm = Mode();
+	if (!Gm) return;
+	if (!Player.IsValid()) Player = Gm->PlayerCharacter();
+	if (!Boss.IsValid() || !Player.IsValid()) return;
+	ACombatCharacter& B = *Boss.Get();
+	ACombatCharacter& P = *Player.Get();
+	if (B.GetHealthForShowcase() <= 0.f || P.GetHealthForShowcase() <= 0.f) return;
+	bValid = true;
+	Now = GetWorld()->GetTimeSeconds();
+	const FVector Delta = P.GetActorLocation() - B.GetActorLocation();
+	Distance = Delta.Size2D();
+	Toward = Delta.GetSafeNormal2D();
+	SampleReaction();
+
+	// The player's attack as the boss sees it (training harness: Tick, boss branch).
+	UAnimInstance* PlayerAnim = Anim(P);
+	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
+	bPlayerAttack = Active && Active == Gm->PlayerLog.Attack.Get();
+	PlayerPosition = bPlayerAttack ? PlayerAnim->Montage_GetPosition(Active) : 0.f;
+	PlayerOrdinal = 0;
+	PlayerHit = bPlayerAttack ? UpcomingHit(Active, PlayerPosition, &PlayerOrdinal) : 0.f;
+	bThreat = bPlayerAttack && PlayerHit > 0.f && Distance < 225.f && PlayerPosition < PlayerHit + 0.04f
+		&& PlayerHit - PlayerPosition <= 0.45f && SectorOf(P, B) == 0;
+	const ADuelPlayerController* PlayerController = Cast<ADuelPlayerController>(P.GetController());
+	const bool bPlayerGuard = PlayerController && (PlayerController->bGuardHeld || P.IsDefending());
+	Phase = bThreat ? int32(PlayerPosition >= PlayerHit - 0.09f)
+		: bPlayerAttack ? (PlayerPosition < PlayerHit ? 5 : PlayerPosition < PlayerHit + 0.10f ? 6 : 7)
+		: P.bGroggy ? 9 : bPlayerGuard ? 4 : Distance > 150.f ? 1 : 0;
+
+	// Attack tempo by phase (play rate eased so the change never pops); the first-hit delay is logged either way.
+	if (UAnimInstance* BossAnim = Anim(B))
+	{
+		UAnimMontage* Attack = BossAnim->GetCurrentActiveMontage();
+		if (Attack && Attack == Gm->BossLog.Attack.Get())
+		{
+			const bool bTempo = CVarDuelBossTempo.GetValueOnGameThread() != 0;
+			const FAnimMontageInstance* Playing = BossAnim->GetActiveInstanceForMontage(Attack);
+			const int32 InstanceId = Playing ? Playing->GetInstanceID() : -1;
+			if (InstanceId != TempoInstance) { TempoInstance = InstanceId; TempoStart = Now; bTempoLogged = false; }
+			const float Position = BossAnim->Montage_GetPosition(Attack);
+			int32 Ordinal = 0;
+			const float Hit = UpcomingHit(Attack, Position, &Ordinal);
+			if (!bTempoLogged && Hit > 0.f && Ordinal == 0 && Position >= Hit)
+			{
+				bTempoLogged = true;
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric tempo attack=%s firsthit=%.2fs tempo=%d"), *Attack->GetName(), float(Now - TempoStart), int32(bTempo));
+			}
+			if (CVarDuelBossReachAssist.GetValueOnGameThread() != 0 && Hit > 0.f && !B.bGroggy && !Toward.IsNearlyZero())
+			{
+				// Track from AssistLead before the hit window until it closes (UpcomingHit keeps returning the open window).
+				if (Ordinal != AssistOrdinal || InstanceId != AssistInstance) { AssistOrdinal = Ordinal; AssistInstance = InstanceId; AssistUsed = 0.f; }
+				if (Position >= Hit - CVarDuelBossAssistLead.GetValueOnGameThread())
+				{
+					const float MontageDelta = GetWorld()->GetDeltaSeconds() * BossAnim->Montage_GetPlayRate(Attack) * Attack->RateScale;
+					// Eased: the slide speeds up over the first half of the lead and slows as the gap closes (it used to start and
+					// stop at full speed).
+					const float Lead = CVarDuelBossAssistLead.GetValueOnGameThread();
+					const float Ease = FMath::SmoothStep(Hit - Lead, Hit - Lead * 0.5f, Position);
+					const float Step = FMath::Min3(CVarDuelBossAssistSpeed.GetValueOnGameThread() * MontageDelta * Ease,
+						(Distance - CVarDuelBossReach.GetValueOnGameThread()) * (1.f - FMath::Exp(-12.f * MontageDelta)),
+						CVarDuelBossAssistMax.GetValueOnGameThread() - AssistUsed);
+					if (Step > 0.f) { MoveFighter(B, Toward, Step); AssistUsed += Step; }
+					if (Position < Hit)
+						B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), CVarDuelBossTrackTurn.GetValueOnGameThread()), 0.f));
+				}
+			}
+			const float Lead = CVarDuelBossSwingLead.GetValueOnGameThread();
+			const float Swing = FMath::Max(0.1f, CVarDuelBossSwingRate.GetValueOnGameThread());
+			float Target = Hit <= 0.f ? CVarDuelBossRecoverRate.GetValueOnGameThread() : Position < Hit - Lead ? CVarDuelBossWindupRate.GetValueOnGameThread() : Swing;
+			if (!bTempo) {}
+			else if (Hit > 0.f && Ordinal == 0 && Position < Hit - Lead)
+			{
+				// Stretch the wind-up so the first hit never lands sooner than BossMinReact after the attack started.
+				const float WindupLeft = Hit - Lead - Position;
+				const float TimeLeft = CVarDuelBossMinReact.GetValueOnGameThread() - Lead / Swing - float(Now - TempoStart);
+				if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, CVarDuelBossMinWindupRate.GetValueOnGameThread(), Target);
+				BossAnim->Montage_SetPlayRate(Attack, Target); // exact while stretching
+			}
+			else
+			{
+				const float Current = BossAnim->Montage_GetPlayRate(Attack);
+				BossAnim->Montage_SetPlayRate(Attack, FMath::FInterpTo(Current, Target, GetWorld()->GetDeltaSeconds(), 25.f));
+			}
+		}
+	}
+
+	// Face the player whenever the boss is free to act; through the recovery of an attack, a dodge or a parry the turn eases
+	// in on top of the clip (it used to wait for the clip's end, so the next attack started facing away).
+	const float Rate = CVarDuelBossTurnRate.GetValueOnGameThread();
+	if (Toward.IsNearlyZero()) {}
+	else if (!IsBlocked())
+	{
+		const float Error = FRotator::NormalizeAxis(Toward.Rotation().Yaw - B.GetActorRotation().Yaw);
+		if (!UpdateTurnInPlace(B, Error) && (Facing.StopAssist(), true))
+			B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate), 0.f));
+	}
+	else if (const float Freedom = Now >= FrozenUntil ? DuelMotion::TurnFreedom(B) : 0.f; Freedom > 0.f)
+		B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate * Freedom), 0.f));
+}
+
+bool ADuelBossController::UpdateTurnInPlace(ACombatCharacter& B, float Error)
+{
+	UAnimInstance* Instance = Anim(B);
+	if (!Instance) return false;
+	UAnimMontage* Turning = TurnMontage.Get();
+	if (Turning && !Instance->Montage_IsActive(Turning)) { TurnMontage.Reset(); Turning = nullptr; }
+	if (Turning)
+	{
+		// Facing the player (or past it): hand back to the eased facing spring.
+		const FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Turning);
+		if (Playing && !Playing->IsStopped() && (FMath::Abs(Error) < 12.f || FMath::Sign(Error) != TurnSign || Move != 0))
+		{
+			DuelMotion::Stop(B, Turning, 0.25f);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace end=%.0f"), Error);
+		}
+		if (!Playing || Playing->IsStopped()) return false; // blending out: the facing spring takes over
+		// The clip alone turns ~90 deg in 0.7 s: attacks started facing away (whiffs 1/6 -> 5/7). The eased facing assist runs on
+		// top of the clip's root motion, so the turn completes about as fast as the plain pivot while the feet step round.
+		const float Target = B.GetActorRotation().Yaw + Error;
+		B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Target, GetWorld()->GetDeltaSeconds(),
+			CVarDuelBossTurnRate.GetValueOnGameThread() * CVarDuelBossTurnClipAssist.GetValueOnGameThread()), 0.f));
+		return true;
+	}
+	if (CVarDuelBossTurnInPlace.GetValueOnGameThread() == 0 || FMath::Abs(Error) < CVarDuelBossTurnMin.GetValueOnGameThread()
+		|| Move != 0 || LocoMove != 0 || B.bGroggy || Instance->GetCurrentActiveMontage()) return false;
+	const TCHAR* Clip = Error > 0.f ? (Error > 135.f ? TEXT("TurnR180") : TEXT("TurnR90")) : (Error < -135.f ? TEXT("TurnL180") : TEXT("TurnL90"));
+	const FString Name = FString::Printf(TEXT("GhostSamurai_APose_%s_Root"), Clip);
+	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/%s.%s"), *Name, *Name));
+	UAnimMontage* Montage = Sequence ? DuelMotion::Play(B, ECombatMotion::Locomotion, Sequence, 0.2f, 0.25f, CVarDuelBossTurnClipRate.GetValueOnGameThread()) : nullptr;
+	if (!Montage) return false;
+	TurnMontage = Montage;
+	TurnSign = FMath::Sign(Error);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace clip=%s error=%.0f"), Clip, Error);
+	return true;
+}
+
+bool ADuelBossController::IsBlocked()
+{
+	Refresh();
+	if (!bValid) return true;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	if (Now < FrozenUntil || CVarDuelBossIdle.GetValueOnGameThread() != 0) return true; // the boss stands still for the first seconds of the fight
+	// The guard-lower clip and the turn-in-place clip never block a decision.
+	const UAnimMontage* Action = Instance ? Boss->ActionMontage(Instance) : nullptr;
+	return Boss->bGroggy || (Action && Action != TurnMontage.Get());
+}
+
+bool ADuelBossController::InCooldown()
+{
+	Refresh();
+	return bValid && Now < NextDecision;
+}
+
+bool ADuelBossController::IsChainPoint()
+{
+	Refresh();
+	ADuelGameMode* Gm = Mode();
+	if (!bValid || !Gm || Boss->bGroggy) return false;
+	DuelRules::FFighterLog& Log = Gm->BossLog;
+	if (Log.ChainEnds.Num() < 2 || Log.ChainNext >= Log.ChainEnds.Num() - 1) return false;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	const UAnimMontage* Playing = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	return Playing && Playing == Log.Attack.Get() && Instance->Montage_GetPosition(Playing) >= Log.ChainEnds[Log.ChainNext];
+}
+
+bool ADuelBossController::IsThreat()
+{
+	Refresh();
+	if (!bValid || !bThreat) { ThreatMontage.Reset(); ThreatOrdinal = -1; return false; }
+	ADuelGameMode* Gm = Mode();
+	UAnimInstance* PlayerAnim = Anim(*Player.Get());
+	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
+	if (ThreatMontage.Get() != Active || ThreatOrdinal != PlayerOrdinal)
+	{
+		ThreatMontage = const_cast<UAnimMontage*>(Active);
+		ThreatOrdinal = PlayerOrdinal;
+		ThreatSeenAt = Now;
+	}
+	const float Remaining = PlayerHit - PlayerPosition;
+	DefenseHitStep = FMath::Clamp(PlayerOrdinal, 0, 2) + 3 * AttackClass(Active);
+	DefenseTimeBucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
+	(void)Gm;
+	return true;
+}
+
+int32 ADuelBossController::Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta)
+{
+	// Same lookup as the Python learner's greedy choice, random among ties (unvisited rows are all zero).
+	float Best = -FLT_MAX;
+	for (int32 A = 0; A < Count; ++A)
+		if (Mask[A]) Best = FMath::Max(Best, Table[Base + A]);
+	TArray<int32, TInlineAllocator<23>> Ties;
+	for (int32 A = 0; A < Count; ++A)
+		if (Mask[A] && Table[Base + A] >= Best - Delta) Ties.Add(A);
+	return Ties.Num() ? Ties[Random.RandRange(0, Ties.Num() - 1)] : 0;
+}
+
+void ADuelBossController::DoChain()
+{
+	Refresh();
+	ADuelGameMode* Gm = Mode();
+	if (!bValid || !Gm || !bTablesLoaded) return;
+	DuelRules::FFighterLog& Log = Gm->BossLog;
+	const int32 Steps = ++Log.ChainNext;
+	const bool bLanded = Player->GetHealthForShowcase() < PlayerHpAtDecision;
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	TArray<bool> Mask;
+	Mask.Init(false, 23);
+	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
+	const int32 Row = (((Band * 4 + FMath::Clamp(Steps - 1, 0, 3)) * 10 + (bLanded ? 3 : 2)) * OpeningLows + BossLow()) * 23;
+	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	if (CVarDuelBossCycle.GetValueOnGameThread() != 0) Action = 0; // watch whole combos
+	PlayerHpAtDecision = Player->GetHealthForShowcase();
+	static const TCHAR* Names[] = {TEXT("keep combo"), TEXT("cut combo"), TEXT("cut + retreat"), TEXT("cut + strafe left"), TEXT("cut + strafe right")};
+	LastDecision = FString::Printf(TEXT("chain %d: %s"), Steps, Names[Action]);
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=2 action=%d (%s)"), Action, *LastDecision);
+	if (Action == 0) return;
+	// The cut waits for the swing's follow-through (DuelMotion transition point) instead of stopping at the window's end.
+	DuelMotion::StopWhenSettled(*Boss.Get(), Log.Attack.Get(), 0.30f);
+	Log.ChainEnds.Reset();
+	Move = Action >= 2 ? Action : 0;
+	NextDecision = Now + DecisionInterval;
+}
+
+void ADuelBossController::DoDefend()
+{
+	Refresh();
+	if (!bValid || !bTablesLoaded) return;
+	Boss->ReleaseDefense();
+	if (Now - ThreatSeenAt < DefenseReaction) return; // human-like reaction time
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	const int32 Level = Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2;
+	const int32 Row = ((((Band * 9 + DefenseHitStep) * 3 + DefenseTimeBucket) * 9) + Level * 3 + LastDefense) * 5;
+	TArray<bool> Mask;
+	Mask.Init(true, 5);
+	// Out of stamina (duel.BossStamina): no dodge, the table's best of taking it or guarding.
+	ADuelGameMode* StaminaGm = Mode();
+	const bool bWinded = StaminaGm && !HasStamina(StaminaGm->BossLog, true);
+	if (bWinded) Mask[2] = Mask[3] = Mask[4] = false;
+	const int32 Action = Choose(Defense, Row, 5, Mask, 0.f);
+	PlayerHpAtDecision = Player->GetHealthForShowcase();
+	Move = 0;
+	NextDecision = Now + DecisionInterval;
+	LastDefense = Action == 1 ? 1 : Action >= 2 ? 2 : 0;
+	static const TCHAR* Names[] = {TEXT("take it"), TEXT("guard / parry"), TEXT("back dodge"), TEXT("left dodge"), TEXT("right dodge")};
+	LastDecision = FString::Printf(TEXT("defense: %s"), Names[Action]);
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=1 action=%d (%s)"), Action, *LastDecision);
+	if (Action == 1) Boss->PressDefense();
+	else if (Action >= 2 && PlayDodge(*Boss.Get(), Action - 2))
+		if (ADuelGameMode* Gm = Mode())
+		{
+			if (StaminaOn(true)) SpendStamina(GetWorld(), Gm->BossLog, DodgeStaminaCost());
+			PunishDodge(*Player.Get(), *Boss.Get(), Gm->PlayerLog);
+		}
+}
+
+void ADuelBossController::DoOpening()
+{
+	Refresh();
+	ADuelGameMode* Gm = Mode();
+	if (!bValid || !Gm || !bTablesLoaded) return;
+	Boss->ReleaseDefense();
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	TArray<bool> Mask;
+	Mask.Init(true, 23);
+	// Attacks still cooling down (duel.SPCooldown) are masked: the table's next-best action is taken instead.
+	FString Cooling;
+	for (int32 A = 5; A < 23; ++A)
+		if (CooldownLeft(GetWorld(), Gm->BossLog, A) > 0.f) { Mask[A] = false; Cooling += FString::Printf(TEXT(" %d"), A); }
+	// Out of stamina (duel.BossStamina): every attack is masked, the table moves (waits, backs off, circles) to catch its breath.
+	const bool bWinded = !HasStamina(Gm->BossLog, true);
+	if (bWinded)
+	{
+		for (int32 A = 5; A < 23; ++A) Mask[A] = false;
+		DenyStamina(GetWorld(), Gm->BossLog, TEXT("boss"), TEXT("attack"));
+	}
+	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
+	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	if (!Cooling.IsEmpty())
+	{
+		int32 Wanted = 0;
+		for (int32 A = 1; A < 23; ++A) if (Opening[Row + A] > Opening[Row + Wanted]) Wanted = A;
+		if (!Mask[Wanted]) UE_LOG(LogTemp, Display, TEXT("DuelMetric cooldown who=boss wanted=%s took=%d"), OpeningAttacks[Wanted], Action);
+	}
+	if (CVarDuelBossCycle.GetValueOnGameThread() != 0)
+	{
+		static int32 CycleIndex = 0;
+		Action = Distance > 200.f ? 1 : 5 + (CycleIndex++ % 18);
+	}
+	PlayerHpAtDecision = Player->GetHealthForShowcase();
+	Move = 0;
+	NextDecision = Now + DecisionInterval;
+	++DecisionCount;
+	static const TCHAR* Moves[] = {TEXT("wait"), TEXT("approach"), TEXT("retreat"), TEXT("strafe left"), TEXT("strafe right")};
+	LastDecision = FString::Printf(TEXT("opening: %s%s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action], bWinded ? TEXT("  (catching breath)") : TEXT(""));
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=0 action=%d (%s) band=%d cue=%d phase=%d low=%d"), Action, *LastDecision, Band, OpponentCue, Phase, BossLow());
+	if (Action < 5) Move = Action;
+	else if (PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate) && StaminaOn(true))
+		{ SpendStamina(GetWorld(), Gm->BossLog, AttackStaminaCost(Action, 1)); Gm->BossLog.StaminaCharged = 0; }
+}
+
+void ADuelBossController::UpdateLocomotion()
+{
+	// The trained moves slide the boss at 260 cm/s (MoveFighter). Here the strafe-walk loop of the move carries it instead:
+	// its root motion (176.5 cm/s at rate 1) is played at 260/176.5, so the speed matches training and the feet stop sliding.
+	ACombatCharacter* B = Boss.Get();
+	UAnimInstance* Instance = B ? Anim(*B) : nullptr;
+	if (!Instance) return;
+	const bool bMoving = CVarDuelBossLocoAnim.GetValueOnGameThread() != 0 && bValid && Now < NextDecision && Move != 0
+		&& !B->bGroggy && !B->ActionMontage(Instance) && Now >= FrozenUntil && CVarDuelBossIdle.GetValueOnGameThread() == 0;
+	UAnimMontage* Loco = B->LocomotionMontage.Get();
+	if (UDuelAnimInstance* Duel = DuelRules::AnimLoco(*B))
+	{
+		// AnimBP locomotion: the strafe walk blend space at the training speed (root motion from the base pose).
+		if (Loco) { DuelMotion::Stop(*B, Loco, 0.25f); B->LocomotionMontage.Reset(); }
+		static const float Angles[5] = {0.f, 0.f, 180.f, -90.f, 90.f};
+		Duel->SetLocomotion(bMoving ? UDuelAnimInstance::Walk : UDuelAnimInstance::Idle, Angles[FMath::Clamp(Move, 0, 4)],
+			CVarDuelBossMoveSpeed.GetValueOnGameThread() / 176.5f);
+		LocoMove = bMoving ? Move : 0;
+		return;
+	}
+	if (!bMoving)
+	{
+		if (Loco) DuelMotion::Stop(*B, Loco, 0.25f);
+		B->LocomotionMontage.Reset();
+		LocoMove = 0;
+		return;
+	}
+	if (Loco && Move == LocoMove && Instance->Montage_IsActive(Loco)) return;
+	static const TCHAR* Dirs[5] = {nullptr, TEXT("F_Loop"), TEXT("B"), TEXT("L"), TEXT("R")};
+	const FString Name = FString::Printf(TEXT("GhostSamurai_APose_Strafe_Walk_%s_Root"), Dirs[FMath::Clamp(Move, 1, 4)]);
+	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/Walk/%s.%s"), *Name, *Name));
+	const float Rate = CVarDuelBossMoveSpeed.GetValueOnGameThread() / 176.5f;
+	B->LocomotionMontage = Sequence ? DuelMotion::Play(*B, ECombatMotion::Locomotion, Sequence, 0.2f, 0.25f, Rate, 100000) : nullptr;
+	LocoMove = Move;
+}
+
+bool ADuelBossController::DoHold(float DeltaSeconds)
+{
+	Refresh();
+	if (!bValid || Now >= NextDecision || IsBlocked()) return true;
+	UpdateLocomotion();
+	if (Move != 0 && DeltaSeconds > 0.f && !Boss->LocomotionMontage.IsValid() && !DuelRules::AnimLoco(*Boss.Get()))
+	{
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward);
+		const FVector Direction = Move == 1 ? Toward : Move == 2 ? -Toward : Move == 3 ? -Side : Side;
+		MoveFighter(*Boss.Get(), Direction, 260.f * DeltaSeconds);
+	}
+	return false;
+}

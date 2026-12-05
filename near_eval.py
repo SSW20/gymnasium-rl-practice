@@ -1,0 +1,58 @@
+"""Evaluate a version as boss with near-best sampling (--near-delta), against the pool or against scripted archetypes.
+
+Usage: python near_eval.py <prefix> <version> <pool_size|scripted> <delta> [delta ...]
+pool_size: boss vs table opponents prefix0..prefix{n-1}; 'scripted': boss vs the four scripted archetypes
+(no table opponent), which is where per-archetype differentiation can be measured.
+"""
+import collections
+import math
+import re
+import sys
+import time
+
+import selfplay_pool as s
+
+prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+deltas = [float(t) for t in sys.argv[4:]]
+s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
+s._port[0] = 9800  # keep clear of the training run ports
+s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0), "wk": (0.5, 2.0), "xk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
+if prefix == "xk":
+    s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
+if prefix == "uk":
+    s.GUARD_BREAK, s.DODGE_PUNISH = 3.0, 4.0
+if prefix == "wk":
+    s.GUARD_BREAK, s.DODGE_PUNISH = 3.0, 4.0
+if prefix == "vk":
+    s.GUARD_BREAK, s.DODGE_PUNISH = 5.0, 8.0
+if mode == "scripted":
+    s.EVAL_ROUNDS = 288  # more games: per-type shares are noisy at 144
+ARCH = ("aggressor", "turtle", "dodger", "punisher")
+for d in deltas:
+    name = f"pp-near{d}-{mode}-{prefix}{version}"
+    port = s.next_port()
+    run = s.TRAINING / "runs" / f"duel-{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    learner = [run, s.MODELS / f"{prefix}{version}_defense_q.npy", "--play", s.MODELS / f"{prefix}{version}_opening_q.npy",
+               "--eval-rounds", s.EVAL_ROUNDS, "--port", port, "--near-delta", d]
+    (s.TRAINING / f"Unreal-{name}.log").unlink(missing_ok=True)
+    pool = ",".join(f"{prefix}{i}" for i in range(int(mode))) if mode != "scripted" else prefix + "0"
+    args = s.unreal_args(name, port, 1, pool)
+    if mode == "scripted":
+        args = [a for a in args if not a.startswith(("-OppOpeningTable", "-OppDefenseTable", "-OppPool", "-OppEpsilon"))]
+    s.finish([s.run_pair(name, learner, args, port)])
+    text = (s.TRAINING / f"Unreal-{name}.log").read_text(encoding="utf-8", errors="ignore")
+    results = [int(m) for m in re.findall(r"Duel round=\d+ result=(\d)", text)][:s.EVAL_ROUNDS]
+    wins, losses = results.count(1), results.count(0)
+    rows = [(int(a), int(x)) for a, x in re.findall(r"BossAction round=\d+ archetype=(\d) kind=0 action=(\d+)", text) if int(x) >= 5]
+    tot = collections.Counter(x for _, x in rows)
+    n = sum(tot.values())
+    ent = lambda c: -sum(v / sum(c.values()) * math.log(v / sum(c.values())) for v in c.values()) / math.log(18) if c else 0
+    dists = [{x: collections.Counter(y for a, y in rows if a == k)[x] / max(1, sum(1 for a, _ in rows if a == k)) for x in range(5, 23)} for k in range(4)]
+    pairs = [0.5 * sum(abs(p[x] - q[x]) for x in p) for i, p in enumerate(dists) for q in dists[i + 1:]]
+    top = ", ".join(f"{a}:{c / n:.0%}" for a, c in tot.most_common(5)) if n else "-"
+    print(f"delta={d:<5} {mode} win {wins}/{len(results)} loss {losses} draw {len(results) - wins - losses} entropy {ent(tot):.2f} "
+          f"diff {sum(pairs) / len(pairs):.2f} top {top}", flush=True)
+    for k in range(4):
+        per = collections.Counter(x for a, x in rows if a == k)
+        if per:
+            print(f"    {ARCH[k]:<9} n={sum(per.values())} " + ", ".join(f"{a}:{c / sum(per.values()):.0%}" for a, c in per.most_common(3)), flush=True)

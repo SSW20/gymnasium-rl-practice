@@ -1,0 +1,124 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AIController.h"
+#include "Duel/DuelRules.h"
+#include "DuelBossController.generated.h"
+
+class ACombatCharacter;
+class ADuelGameMode;
+class ADuelPlayerController;
+
+/**
+ * AI controller of the duel boss. A Behavior Tree (built in code, see BuildTree) decides which branch runs, and each
+ * branch asks this controller to look up the trained Q table (tk23 by default):
+ *
+ *   Selector "Boss"
+ *     [Chain point]  -> Chain decision   (keep combo / cut / cut and back off / cut and strafe, after each hit window)
+ *     [Blocked]      -> Wait             (groggy or playing a montage)
+ *     [Cooldown]     -> Hold             (sliding approach / retreat / strafe until the next decision, 0.28 s)
+ *     [Threat]       -> Defend           (guard / parry / dodge B L R from the defense table)
+ *     (otherwise)    -> Opening          (wait / approach / retreat / strafe / one of 18 attacks from the opening table)
+ *
+ * The state rows are built exactly like the training harness (BossDuel.cpp) so that the table sees the same states.
+ */
+UCLASS()
+class ADuelBossController : public AAIController
+{
+	GENERATED_BODY()
+public:
+	ADuelBossController();
+
+	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnUnPossess() override;
+	/** Refreshes every frame (facing, attack tempo) even while the tree waits on a montage. */
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** Table pair to play; defaults to DuelAI/tk23_*.bin in the project folder, -BossTable=<path prefix> overrides. */
+	bool LoadTables();
+	void BuildTree();
+
+	// Conditions (decorators) and actions (tasks) of the tree.
+	bool IsChainPoint();
+	bool IsBlocked();
+	bool InCooldown();
+	bool IsThreat();
+	void DoChain();
+	void DoDefend();
+	void DoOpening();
+	/** Slides during the decision cooldown; true when the hold is over. */
+	bool DoHold(float DeltaSeconds);
+
+	/** Last decision, for the HUD and logs. */
+	FString LastDecision;
+	/** Greedy by default; >0 picks uniformly among actions within this distance of the best (opening only). */
+	float TableDelta = 0.f;
+	/** The boss does nothing for this long after spawning, so the player can get ready. */
+	float StartFreezeSeconds = 5.f;
+	/** Play rate of the boss's attack montages (1 = the speed the tables were trained at). -BossRate= overrides. */
+	float AttackRate = 0.75f;
+	double FrozenUntil = 0.0;
+
+	UFUNCTION() void OnBossParried(AActor* Attacker);
+	UFUNCTION() void OnPlayerParried(AActor* Attacker);
+
+private:
+	void Refresh();
+	int32 Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta);
+	int32 OpponentHabit() const;
+	int32 BossLow() const;
+	void SampleReaction();
+	ADuelGameMode* Mode() const;
+
+	TArray<float> Opening; // (4,4,10,48,23)
+	TArray<float> Defense; // (4,9,3,9,5)
+	FRandomStream Random;
+	bool bTablesLoaded = false;
+
+	uint64 RefreshedFrame = ~0ull;
+	bool bValid = false;
+	double Now = 0.0;
+	float Distance = 0.f;
+	/** Facing turn toward the player (eased spring, duel.TurnSpring). */
+	DuelRules::FYawSpring Facing;
+	/** Turn-in-place clip playing (duel.BossTurnInPlace): its root motion turns the boss, stopped once it faces the player. */
+	TWeakObjectPtr<UAnimMontage> TurnMontage;
+	float TurnSign = 0.f;
+	/** Starts / ends the turn-in-place clip; true while it turns the boss. */
+	bool UpdateTurnInPlace(ACombatCharacter& B, float Error);
+	FVector Toward = FVector::ZeroVector;
+	TWeakObjectPtr<ACombatCharacter> Boss;
+	TWeakObjectPtr<ACombatCharacter> Player;
+
+	// Player attack seen by the boss.
+	bool bPlayerAttack = false;
+	float PlayerPosition = 0.f;
+	float PlayerHit = 0.f;
+	int32 PlayerOrdinal = 0;
+	bool bThreat = false;
+	int32 Phase = 0;
+	TWeakObjectPtr<UAnimMontage> ThreatMontage;
+	int32 ThreatOrdinal = -1;
+	double ThreatSeenAt = 0.0;
+	int32 DefenseHitStep = 0;
+	int32 DefenseTimeBucket = 0;
+
+	// Decision bookkeeping.
+	double NextDecision = 0.0;
+	int32 Move = 0;
+	int32 LastDefense = 0;
+	float PlayerHpAtDecision = 0.f;
+	int32 OppReaction[4] = {}; // how the player answered boss attacks: 1 guard/parry, 2 dodge, 3 nothing
+	int32 OpponentCue = 0;
+	TWeakObjectPtr<UAnimMontage> SampledMontage;
+	int32 SampledOrdinal = -1;
+	int32 DecisionCount = 0;
+	int32 TempoInstance = -1; // montage instance whose tempo is being shaped
+	double TempoStart = 0.0;
+	bool bTempoLogged = false;
+	int32 AssistInstance = -1, AssistOrdinal = -1; // hit window the reach assist is working on
+	float AssistUsed = 0.f;
+	FTimerHandle BossRecoilTimer, PlayerRecoilTimer;
+	int32 LocoMove = 0; // move whose walk loop is playing
+	void UpdateLocomotion();
+};

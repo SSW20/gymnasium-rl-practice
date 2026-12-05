@@ -8,6 +8,9 @@ public class RL_UNREAL : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+		// Duel/ files use `using namespace DuelRules`, which collides with same-named helpers in BossDuel.cpp when unity-merged.
+		bUseUnity = false;
+
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",
 			"CoreUObject",
@@ -21,7 +24,13 @@ public class RL_UNREAL : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "Sockets", "Niagara" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Sockets", "Niagara", "AnimationCore" });
+
+		// Editor-only tools (Duel/DuelAnimBuild.cpp: builds the duel's AnimBP copy and blend spaces).
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "AnimGraph", "BlueprintGraph", "Kismet", "AssetTools" });
+		}
 
 		PublicIncludePaths.AddRange(new string[] {
 			"RL_UNREAL",
