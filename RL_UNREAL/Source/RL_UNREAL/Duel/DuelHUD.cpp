@@ -81,5 +81,7 @@ void ADuelHUD::DrawHUD()
 		DrawText(Controller->StateText, FLinearColor(0.7f, 0.85f, 1.f), 30.f, H - 134.f, nullptr, 1.0f);
 	if (!Gm->Banner.IsEmpty())
 		DrawText(Gm->Banner, Gm->Banner == TEXT("VICTORY") ? FLinearColor(1.f, 0.85f, 0.2f) : FLinearColor(0.9f, 0.1f, 0.1f),
-			W * 0.5f - 130.f, H * 0.4f, nullptr, 4.f);
+			// VICTORY under the boss HUD (at 40% it covered the fallen boss); YOU DIED in the empty band between the killer
+			// (top) and the player's body (bottom) of the death camera.
+			W * 0.5f - 130.f, Gm->Banner == TEXT("VICTORY") ? FMath::Max(H * 0.18f, 128.f) : H * 0.42f, nullptr, 4.f);
 }
