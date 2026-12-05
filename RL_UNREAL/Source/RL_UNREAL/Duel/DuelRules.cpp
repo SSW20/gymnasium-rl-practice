@@ -2,6 +2,7 @@
 
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
+#include "Duel/DuelGameMode.h"
 #include "Animation/AnimMontage.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "CombatCharacter.h"
@@ -108,6 +109,12 @@ void Prepare(ACombatCharacter& Character)
 		if (UClass* Class = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana.ABP_Duel_Katana_C")))
 			if (Character.GetMesh()->GetAnimClass() != Class) Character.GetMesh()->SetAnimInstanceClass(Class);
 	DuelMotion::Install(Character);
+	// Parried / guarded blows: the blades meet (arm IK) and the sparks fly where they touch.
+	Character.DefendContactHook = [](ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)
+	{
+		ADuelGameMode* Gm = Defender.GetWorld() ? Defender.GetWorld()->GetAuthGameMode<ADuelGameMode>() : nullptr;
+		if (ACombatCharacter* By = Cast<ACombatCharacter>(Attacker); Gm && By) Gm->StartClash(Defender, *By, bParry, EffectAt);
+	};
 	// Locomotion in the base pose carries the fighter by its root motion, like the montages it replaces.
 	if (UAnimInstance* Instance = Anim(Character))
 		Instance->SetRootMotionMode(AnimLoco(Character) ? ERootMotionMode::RootMotionFromEverything : ERootMotionMode::RootMotionFromMontagesOnly);
@@ -348,5 +355,39 @@ void PunishDodge(ACombatCharacter& Attacker, const ACombatCharacter& Dodger, FFi
 	Attacker.ExtraPostureLoss(Loss);
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric dodgepunish attacker=%s attack=%s idx=%d lead=%.2f loss=%.1f"), *Attacker.GetName(), *Active->GetName(),
 		Ordinal, HitStart - Position, Loss);
+}
+}
+
+static TAutoConsoleVariable<float> CVarDuelTurnSpring(TEXT("duel.TurnSpring"), 9.f,
+	TEXT("Stiffness (rad/s) of the fighters' facing turn: a critically damped spring, so a turn speeds up and settles instead of starting and stopping at full rate (the turn-rate CVars stay its top speed). 0 = constant-rate turns."));
+
+namespace DuelRules
+{
+void FYawSpring::Observe(float Yaw, float DeltaSeconds)
+{
+	if (bHasLast && DeltaSeconds > 0.f) Velocity = FMath::Clamp(FRotator::NormalizeAxis(Yaw - Last) / DeltaSeconds, -1440.f, 1440.f);
+	Last = Yaw;
+	bHasLast = true;
+}
+
+float FYawSpring::Step(float Yaw, float Target, float DeltaSeconds, float MaxRate)
+{
+	if (MaxRate <= 0.f) return Target;
+	const float Error = FRotator::NormalizeAxis(Target - Yaw);
+	const float Stiffness = CVarDuelTurnSpring.GetValueOnGameThread();
+	if (Stiffness <= 0.f || DeltaSeconds <= 0.f)
+		return Yaw + FMath::Clamp(Error, -MaxRate * DeltaSeconds, MaxRate * DeltaSeconds);
+	// Semi-implicit Euler in sub-steps of at most 1/60 s (stable for any frame time).
+	float Speed = Velocity, Moved = 0.f;
+	for (float Left = DeltaSeconds; Left > 1e-5f;)
+	{
+		const float Dt = FMath::Min(Left, 1.f / 60.f);
+		Speed += (Stiffness * Stiffness * (Error - Moved) - 2.f * Stiffness * Speed) * Dt;
+		Speed = FMath::Clamp(Speed, -MaxRate, MaxRate);
+		Moved += Speed * Dt;
+		Left -= Dt;
+	}
+	Velocity = Speed;
+	return Yaw + Moved;
 }
 }

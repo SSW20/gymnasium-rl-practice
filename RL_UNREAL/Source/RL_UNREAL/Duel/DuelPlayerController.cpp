@@ -159,7 +159,9 @@ void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSecon
 		// The capsule snaps (the attack trace and the guard use the actor's facing); the mesh keeps its world yaw and
 		// turns over duel.PlayerSnapSmooth seconds, so the body does not pop. Hit windows open later than that.
 		const float Before = Fighter.GetActorRotation().Yaw;
+		const float TurnSpeed = FacingSpring.Velocity;
 		Fighter.SetActorRotation(Direction.Rotation());
+		FacingSpring.Reset(Direction.Rotation().Yaw);
 		const float Turn = FRotator::NormalizeAxis(Before - Direction.Rotation().Yaw);
 		if (FMath::Abs(Turn) > 12.f) UE_LOG(LogTemp, Display, TEXT("DuelMetric snapturn who=player deg=%.1f"), Turn);
 		const float Smooth = CVarDuelPlayerSnapSmooth.GetValueOnGameThread();
@@ -167,18 +169,33 @@ void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSecon
 		{
 			if (!bMeshBaseSet) { MeshBaseRotation = Fighter.GetMesh()->GetRelativeRotation(); bMeshBaseSet = true; }
 			MeshYawOffset = FMath::Clamp(FRotator::NormalizeAxis(MeshYawOffset + Before - Direction.Rotation().Yaw), -180.f, 180.f);
-			MeshYawRate = FMath::Abs(MeshYawOffset) / Smooth;
+			// The mesh keeps turning at the speed the body had (no stop at the snap), then eases onto the new facing.
+			MeshYawSpeed = TurnSpeed;
 			SmoothMeshYaw(Fighter, 0.f);
 		}
 	}
-	else Fighter.SetActorRotation(FMath::RInterpConstantTo(Fighter.GetActorRotation(), Direction.Rotation(), DeltaSeconds, Rate));
+	else Fighter.SetActorRotation(FRotator(0.f, FacingSpring.Step(Fighter.GetActorRotation().Yaw, Direction.Rotation().Yaw, DeltaSeconds, Rate), 0.f));
 }
 
 void ADuelPlayerController::SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds)
 {
 	if (!bMeshBaseSet || !Fighter.GetMesh()) return;
 	if (MeshYawOffset == 0.f && Fighter.GetMesh()->GetRelativeRotation().Equals(MeshBaseRotation)) return;
-	MeshYawOffset = FMath::FInterpConstantTo(MeshYawOffset, 0.f, DeltaSeconds, MeshYawRate);
+	// Critically damped catch-up: settles in about duel.PlayerSnapSmooth seconds, starting from the speed it had.
+	const float Smooth = CVarDuelPlayerSnapSmooth.GetValueOnGameThread();
+	if (Smooth <= 0.f) { MeshYawOffset = 0.f; MeshYawSpeed = 0.f; }
+	else
+	{
+		const float Stiffness = 4.5f / Smooth;
+		for (float Left = DeltaSeconds; Left > 1e-5f;)
+		{
+			const float Dt = FMath::Min(Left, 1.f / 120.f);
+			MeshYawSpeed += (-Stiffness * Stiffness * MeshYawOffset - 2.f * Stiffness * MeshYawSpeed) * Dt;
+			MeshYawOffset += MeshYawSpeed * Dt;
+			Left -= Dt;
+		}
+		if (FMath::Abs(MeshYawOffset) < 0.05f && FMath::Abs(MeshYawSpeed) < 1.f) { MeshYawOffset = 0.f; MeshYawSpeed = 0.f; }
+	}
 	Fighter.GetMesh()->SetRelativeRotation(MeshBaseRotation + FRotator(0.f, MeshYawOffset, 0.f));
 }
 
@@ -726,6 +743,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	ACombatCharacter* Fighter = Cast<ACombatCharacter>(GetPawn());
 	ADuelGameMode* Gm = Mode();
 	if (!Fighter || !Gm) return;
+	FacingSpring.Observe(Fighter->GetActorRotation().Yaw, DeltaSeconds);
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
 	const int32 Scenario = CVarDuelScenario.GetValueOnGameThread();
 	bAuto = Scenario != 0 || CVarDuelAutoPlayer.GetValueOnGameThread() != 0;

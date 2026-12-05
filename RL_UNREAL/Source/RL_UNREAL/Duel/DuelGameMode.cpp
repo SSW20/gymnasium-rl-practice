@@ -30,6 +30,8 @@
 #include "AnimNotifyState_AttackTrace.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelGodPosture(TEXT("duel.GodPosture"), 1, TEXT("With duel.God: 1 refill posture too; 0 health only (posture breaks and deflects still happen)."));
@@ -83,6 +85,7 @@ ADuelGameMode::ADuelGameMode()
 void ADuelGameMode::StartPlay()
 {
 	Super::StartPlay();
+	ClashTickHandle = FWorldDelegates::OnWorldPostActorTick.AddUObject(this, &ADuelGameMode::UpdateClash);
 	int32 Port = 0;
 	bHarness = FParse::Value(FCommandLine::Get(), TEXT("BossLockstepPort="), Port) || FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	if (bHarness) return;
@@ -409,6 +412,7 @@ void ADuelGameMode::EndPlay(const EEndPlayReason::Type Reason)
 {
 	// The fixed step is engine-wide: never leave the editor running on it after Play stops.
 	if (bFixedStepSet) { FApp::SetUseFixedTimeStep(false); bFixedStepSet = false; }
+	FWorldDelegates::OnWorldPostActorTick.Remove(ClashTickHandle);
 	Super::EndPlay(Reason);
 }
 
@@ -694,5 +698,160 @@ void ADuelGameMode::LogSummary()
 		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f lifts=%d maxrise=%.0f"),
 			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep, Turn.Lifts, Turn.MaxRise);
+	}
+}
+
+static TAutoConsoleVariable<int32> CVarDuelClash(TEXT("duel.Clash"), 1,
+	TEXT("1: a parried or guarded blow makes the blades meet: both sword arms reach (two-bone IK, duel AnimBP) to where the blades pass closest, hold through the impact and let go; the sparks fly at the contact."));
+static TAutoConsoleVariable<float> CVarDuelClashIn(TEXT("duel.ClashIn"), 0.05f, TEXT("Real seconds the sword arms take to reach the clash."));
+static TAutoConsoleVariable<float> CVarDuelClashHold(TEXT("duel.ClashHold"), 0.12f, TEXT("Real seconds the blades stay together on a guard or parry."));
+static TAutoConsoleVariable<float> CVarDuelClashHoldDeflect(TEXT("duel.ClashHoldDeflect"), 0.25f, TEXT("Real seconds the blades stay together on a deflect (slow motion), before the knock-up parts them."));
+static TAutoConsoleVariable<float> CVarDuelClashOut(TEXT("duel.ClashOut"), 0.3f, TEXT("Real seconds the sword arms take to let go."));
+static TAutoConsoleVariable<float> CVarDuelClashReach(TEXT("duel.ClashReach"), 45.f, TEXT("Most a sword hand is moved (cm) to make the blades meet."));
+static TAutoConsoleVariable<float> CVarDuelClashTrack(TEXT("duel.ClashTrack"), 30.f,
+	TEXT("While the blades are held together, how fast (1/game s) the reach follows the blades as the reaction clips move them; 0 = aimed once."));
+static TAutoConsoleVariable<float> CVarDuelClashShare(TEXT("duel.ClashShare"), 0.6f, TEXT("Part of the way the defender's blade travels to the clash (the attacker's blade the rest)."));
+
+namespace
+{
+/** The katana's blade as a segment (guard to tip, world). */
+bool BladeOf(const ACombatCharacter& Fighter, FVector& Base, FVector& Tip)
+{
+	if (!Fighter.GetMesh()) return false;
+	for (const USceneComponent* Child : Fighter.GetMesh()->GetAttachChildren())
+		if (const UStaticMeshComponent* Sword = Cast<UStaticMeshComponent>(Child); Sword && Sword->GetStaticMesh() && Sword->GetAttachSocketName() == TEXT("weapon_r"))
+		{
+			const FTransform Transform = Sword->GetComponentTransform();
+			Base = Transform.TransformPosition(FVector(0.f, 10.f, 0.f));
+			Tip = Transform.TransformPosition(FVector(0.f, Sword->GetStaticMesh()->GetBoundingBox().Max.Y, 0.f));
+			return true;
+		}
+	return false;
+}
+
+void ApplyClash(ACombatCharacter* Fighter, const FVector& WorldOffset, float Weight)
+{
+	USkeletalMeshComponent* Mesh = Fighter ? Fighter->GetMesh() : nullptr;
+	if (UDuelAnimInstance* Instance = Mesh ? Cast<UDuelAnimInstance>(Mesh->GetAnimInstance()) : nullptr)
+		Instance->SetClash(Mesh->GetComponentTransform().InverseTransformVectorNoScale(WorldOffset), Weight);
+}
+}
+
+bool ADuelGameMode::ClashOffsets(FVector Offset[2], FVector* Contact, float* Gap) const
+{
+	ACombatCharacter* Defender = ClashFighters[0].Get();
+	ACombatCharacter* Attacker = ClashFighters[1].Get();
+	FVector Base[2], Tip[2];
+	if (!Defender || !Attacker || !BladeOf(*Defender, Base[0], Tip[0]) || !BladeOf(*Attacker, Base[1], Tip[1])) return false;
+	if (Gap)
+	{
+		FVector A, B;
+		FMath::SegmentDistToSegmentSafe(Base[0], Tip[0], Base[1], Tip[1], A, B);
+		*Gap = FVector::Dist(A, B);
+	}
+	// The blades as the clips put them (what the bones show now minus the offset they were given).
+	for (int32 i = 0; i < 2; ++i) { Base[i] -= ClashApplied[i]; Tip[i] -= ClashApplied[i]; }
+	FVector OnDefender, OnAttacker;
+	FMath::SegmentDistToSegmentSafe(Base[0], Tip[0], Base[1], Tip[1], OnDefender, OnAttacker);
+	FVector Between = OnAttacker - OnDefender;
+	const float Length = Between.Size();
+	const float Thickness = 1.5f; // the blades touch, they do not pass through each other
+	Between = Length > Thickness ? Between * (1.f - Thickness / Length) : FVector::ZeroVector;
+	const float Share = FMath::Clamp(CVarDuelClashShare.GetValueOnGameThread(), 0.f, 1.f);
+	const float Reach = FMath::Max(0.f, CVarDuelClashReach.GetValueOnGameThread());
+	Offset[0] = (Between * Share).GetClampedToMaxSize(Reach);
+	Offset[1] = (-Between * (1.f - Share)).GetClampedToMaxSize(Reach);
+	if (Contact) *Contact = OnDefender + Offset[0];
+	return true;
+}
+
+void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry, FVector& EffectAt)
+{
+	if (CVarDuelClash.GetValueOnGameThread() == 0) return;
+	if (ClashFighters[0].Get() != &Defender || ClashFighters[1].Get() != &Attacker)
+	{
+		// Another pair (or roles swapped): let the old one go at once.
+		ApplyClash(ClashFighters[0].Get(), FVector::ZeroVector, 0.f);
+		ApplyClash(ClashFighters[1].Get(), FVector::ZeroVector, 0.f);
+		ClashApplied[0] = ClashApplied[1] = FVector::ZeroVector;
+	}
+	ClashFighters[0] = &Defender;
+	ClashFighters[1] = &Attacker;
+	FVector Offset[2], Contact;
+	float Gap = 0.f;
+	if (!ClashOffsets(Offset, &Contact, &Gap)) { ClashStart = -1.0; return; }
+	EffectAt = Contact;
+	bClashParry = bParry;
+	bClashSolved = false; // the reach is worked out after this frame's poses (the reaction clips start now)
+	const bool bDeflect = bParry && Defender.bLastParryDeflected;
+	ClashHoldFor = bDeflect ? CVarDuelClashHoldDeflect.GetValueOnGameThread() : CVarDuelClashHold.GetValueOnGameThread();
+	ClashStart = GetWorld()->GetRealTimeSeconds();
+	ClashStartGap = Gap;
+	ClashMinGap = Gap;
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric clash who=%s parry=%d deflect=%d gap=%.0f"),
+		Defender.IsPlayerControlled() ? TEXT("player") : TEXT("boss"), bParry, bDeflect, Gap);
+}
+
+void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds)
+{
+	if (World != GetWorld() || ClashStart < 0.0) return;
+	ACombatCharacter* Fighters[2] = {ClashFighters[0].Get(), ClashFighters[1].Get()};
+	const float In = FMath::Max(0.01f, CVarDuelClashIn.GetValueOnGameThread());
+	const float Out = FMath::Max(0.01f, CVarDuelClashOut.GetValueOnGameThread());
+	const float Since = float(World->GetRealTimeSeconds() - ClashStart);
+	bool bDone = !Fighters[0] || !Fighters[1] || Since >= In + ClashHoldFor + Out;
+	const float Track = CVarDuelClashTrack.GetValueOnGameThread();
+	if (!bDone && bClashSolved && Track > 0.f && Since < In + ClashHoldFor)
+	{
+		// Follow the blades (smoothed: the bones show what the IK added, and the arm cannot always reach all of it).
+		FVector Offset[2];
+		if (ClashOffsets(Offset))
+			for (int32 i = 0; i < 2; ++i)
+				ClashLocal[i] = FMath::Lerp(ClashLocal[i], Fighters[i]->GetMesh()->GetComponentTransform().InverseTransformVectorNoScale(Offset[i]),
+					1.f - FMath::Exp(-Track * DeltaSeconds));
+	}
+	if (!bDone && !bClashSolved)
+	{
+		// Once, from the poses as animated (minus what the IK added): where each hand goes, kept in its own mesh space so
+		// it travels with the fighter. Re-aiming every frame chased bones a frame old and shook.
+		FVector Offset[2];
+		float Gap = 0.f;
+		if (!ClashOffsets(Offset, nullptr, &Gap)) bDone = true;
+		else
+		{
+			for (int32 i = 0; i < 2; ++i) ClashLocal[i] = Fighters[i]->GetMesh()->GetComponentTransform().InverseTransformVectorNoScale(Offset[i]);
+			bClashSolved = true;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric clashsolve gap=%.0f move_def=%.0f move_att=%.0f"), Gap, Offset[0].Size(), Offset[1].Size());
+		}
+	}
+	float Weight = 0.f;
+	if (Since < In) Weight = FMath::SmoothStep(0.f, 1.f, Since / In);
+	else if (Since < In + ClashHoldFor) Weight = 1.f;
+	else Weight = 1.f - FMath::SmoothStep(0.f, 1.f, (Since - In - ClashHoldFor) / Out);
+	if (bDone) Weight = 0.f;
+	else if (Since >= In && Since < In + ClashHoldFor)
+	{
+		FVector Base[2], Tip[2], A, B;
+		if (BladeOf(*Fighters[0], Base[0], Tip[0]) && BladeOf(*Fighters[1], Base[1], Tip[1]))
+		{
+			FMath::SegmentDistToSegmentSafe(Base[0], Tip[0], Base[1], Tip[1], A, B);
+			ClashMinGap = FMath::Min(ClashMinGap, float(FVector::Dist(A, B)));
+		}
+	}
+	for (int32 i = 0; i < 2; ++i)
+	{
+		USkeletalMeshComponent* Mesh = Fighters[i] ? Fighters[i]->GetMesh() : nullptr;
+		if (UDuelAnimInstance* Instance = Mesh ? Cast<UDuelAnimInstance>(Mesh->GetAnimInstance()) : nullptr)
+		{
+			Instance->SetClash(ClashLocal[i], Weight);
+			ClashApplied[i] = Mesh->GetComponentTransform().TransformVectorNoScale(ClashLocal[i]) * Weight;
+		}
+		else ClashApplied[i] = FVector::ZeroVector;
+	}
+	if (bDone)
+	{
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric clashend parry=%d gap=%.0f held_gap=%.0f"), bClashParry, ClashStartGap, ClashMinGap);
+		ClashStart = -1.0;
+		ClashApplied[0] = ClashApplied[1] = FVector::ZeroVector;
 	}
 }

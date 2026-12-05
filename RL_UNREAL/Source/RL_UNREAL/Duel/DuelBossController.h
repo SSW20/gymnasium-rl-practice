@@ -79,6 +79,8 @@ private:
 	bool bValid = false;
 	double Now = 0.0;
 	float Distance = 0.f;
+	/** Facing turn toward the player (eased spring, duel.TurnSpring). */
+	DuelRules::FYawSpring Facing;
 	FVector Toward = FVector::ZeroVector;
 	TWeakObjectPtr<ACombatCharacter> Boss;
 	TWeakObjectPtr<ACombatCharacter> Player;

@@ -60,4 +60,19 @@ namespace DuelRules
 	 *  Niagara systems its attacks fire, so the game mode can stream them in asynchronously at the start instead of a
 	 *  blocking load (or effect compile) on first use mid-fight. */
 	TArray<FSoftObjectPath> PreloadPaths();
+
+	/** Facing turn that eases in and out: a critically damped spring on the yaw (duel.TurnSpring, rad/s; 0 = the old
+	 *  constant-rate turn), its speed capped at the caller's rate. Observe() every frame measures how fast the fighter
+	 *  really turns (root motion included), so a clip's own turn hands over to the facing turn without a kink. */
+	struct FYawSpring
+	{
+		float Velocity = 0.f; // degrees per second
+		float Last = 0.f;
+		bool bHasLast = false;
+		void Observe(float Yaw, float DeltaSeconds);
+		/** The yaw this frame when turning toward Target (degrees); MaxRate <= 0 snaps. */
+		float Step(float Yaw, float Target, float DeltaSeconds, float MaxRate);
+		/** The yaw was set instantly (a snap): no speed carried over. */
+		void Reset(float Yaw) { Last = Yaw; bHasLast = true; Velocity = 0.f; }
+	};
 }

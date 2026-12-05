@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "Duel/DuelRules.h"
 #include "DuelPlayerController.generated.h"
 
 class ACombatCharacter;
@@ -102,7 +103,9 @@ private:
 
 	/** Action-start snaps turn the actor at once (gameplay) and the mesh catches up over duel.PlayerSnapSmooth (visual). */
 	float MeshYawOffset = 0.f;
-	float MeshYawRate = 0.f;
+	float MeshYawSpeed = 0.f; // degrees per second of the offset (it starts with the turn speed the body had at the snap)
+	/** Lock-on facing turn (eased spring, duel.TurnSpring). */
+	DuelRules::FYawSpring FacingSpring;
 	FRotator MeshBaseRotation = FRotator::ZeroRotator;
 	bool bMeshBaseSet = false;
 	void SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds);

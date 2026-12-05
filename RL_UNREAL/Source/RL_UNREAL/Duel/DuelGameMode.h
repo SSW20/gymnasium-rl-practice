@@ -71,8 +71,24 @@ public:
 	FVector DeflectFocus() const;
 	/** Yaw from the defender to the attacker at the clash (the deflect camera's base, so it does not swing as they pass). */
 	float DeflectYaw = 0.f;
+	/** Blade clash (parried or guarded blow): both sword arms reach (IK) so the blades meet where they pass closest, held
+	 *  through the impact and released; EffectAt becomes the contact point (the sparks). duel.Clash*. */
+	void StartClash(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry, FVector& EffectAt);
 private:
 	bool bFixedStepSet = false;
+	/** Runs after every actor ticked and the poses were evaluated (the bones then show what the IK was given). */
+	void UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds);
+	FDelegateHandle ClashTickHandle;
+	/** Offsets for both sword hands (world, cm) from the blades as animated without them; false if unknown. */
+	bool ClashOffsets(FVector Offset[2], FVector* Contact = nullptr, float* Gap = nullptr) const;
+	TWeakObjectPtr<ACombatCharacter> ClashFighters[2]; // defender, attacker
+	FVector ClashApplied[2] = {FVector::ZeroVector, FVector::ZeroVector}; // world offset the hands got last frame
+	FVector ClashLocal[2] = {FVector::ZeroVector, FVector::ZeroVector}; // the clash offsets in each fighter's mesh space
+	bool bClashSolved = false;
+	double ClashStart = -1.0; // real seconds
+	float ClashHoldFor = 0.f;
+	float ClashStartGap = 0.f, ClashMinGap = 0.f;
+	bool bClashParry = false;
 	void UpdateDeflect(float DeltaSeconds);
 	TWeakObjectPtr<ACombatCharacter> DeflectFighters[2]; // defender, attacker
 	FVector DeflectShift[2] = {FVector::ZeroVector, FVector::ZeroVector};

@@ -413,6 +413,9 @@ public:
 	 *  MotionRouter (DuelMotion: priorities and transition blends); unset (training, showcase) the clip plays directly. */
 	TFunction<UAnimMontage*(ACombatCharacter&, ECombatMotion, UAnimSequenceBase*, float BlendIn, float BlendOut, float Rate, int32 Loops, float Start)> MotionRouter;
 	UAnimMontage* PlayMotion(ECombatMotion Kind, UAnimSequenceBase* Clip, float BlendIn, float BlendOut, float Rate = 1.f, int32 Loops = 1, float Start = 0.f);
+	/** Playable duel: told when a blow is parried (bParry) or guarded; may move the contact effect (EffectAt, the blow's
+	 *  impact on the body) to where the blades meet. Unset elsewhere. */
+	TFunction<void(ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)> DefendContactHook;
 	/** What the current motion is (kept by the router): ActiveMotion holds while ActiveMotionMontage is the active montage. */
 	ECombatMotion ActiveMotion = ECombatMotion::Other;
 	TWeakObjectPtr<UAnimMontage> ActiveMotionMontage;

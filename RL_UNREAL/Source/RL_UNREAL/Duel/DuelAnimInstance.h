@@ -27,6 +27,15 @@ public:
 	void SetLocomotion(int32 Mode, float Direction, float Rate = 1.f);
 	bool IsMoving() const { return LocoMode == Walk || LocoMode == Run || LocoMode == CrouchWalk; }
 
+	/** Blade clash (DuelGameMode): arm IK (two-bone, hand_r and hand_l when both hands hold the hilt) moves the sword hands by
+	 *  an offset so the two blades meet at a parry or a guarded blow. Read by the AnimGraph's IK nodes (duel.BuildAnimBP). */
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") float ClashAlpha = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") float ClashAlphaL = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") FVector ClashOffsetR = FVector::ZeroVector; // hand_r's own space
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") FVector ClashOffsetL = FVector::ZeroVector; // hand_l's own space
+	/** Moves the sword hands by Offset (component space, cm) at weight Alpha 0..1. */
+	void SetClash(const FVector& ComponentOffset, float Alpha);
+
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
 private:

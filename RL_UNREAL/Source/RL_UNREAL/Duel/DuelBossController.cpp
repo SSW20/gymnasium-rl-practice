@@ -153,6 +153,7 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 void ADuelBossController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (Boss.IsValid()) Facing.Observe(Boss->GetActorRotation().Yaw, DeltaSeconds);
 	if (bTablesLoaded && Boss.IsValid())
 	{
 		Refresh();
@@ -327,7 +328,7 @@ void ADuelBossController::Refresh()
 						Distance - CVarDuelBossReach.GetValueOnGameThread(), CVarDuelBossAssistMax.GetValueOnGameThread() - AssistUsed);
 					if (Step > 0.f) { MoveFighter(B, Toward, Step); AssistUsed += Step; }
 					if (Position < Hit)
-						B.SetActorRotation(FMath::RInterpConstantTo(B.GetActorRotation(), Toward.Rotation(), GetWorld()->GetDeltaSeconds(), CVarDuelBossTrackTurn.GetValueOnGameThread()));
+						B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), CVarDuelBossTrackTurn.GetValueOnGameThread()), 0.f));
 				}
 			}
 			const float Lead = CVarDuelBossSwingLead.GetValueOnGameThread();
@@ -354,7 +355,7 @@ void ADuelBossController::Refresh()
 	if (!IsBlocked() && !Toward.IsNearlyZero())
 	{
 		const float Rate = CVarDuelBossTurnRate.GetValueOnGameThread();
-		B.SetActorRotation(Rate <= 0.f ? Toward.Rotation() : FMath::RInterpConstantTo(B.GetActorRotation(), Toward.Rotation(), GetWorld()->GetDeltaSeconds(), Rate));
+		B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate), 0.f));
 	}
 }
 

@@ -30,6 +30,9 @@
 #include "AnimGraphNode_SequencePlayer.h"
 #include "AnimGraphNode_BlendSpacePlayer.h"
 #include "AnimGraphNode_BlendListByInt.h"
+#include "AnimGraphNode_TwoBoneIK.h"
+#include "AnimGraphNode_LocalToComponentSpace.h"
+#include "AnimGraphNode_ComponentToLocalSpace.h"
 #include "K2Node_VariableGet.h"
 #include "Animation/BlendSpace1D.h"
 #include "Animation/AnimSequence.h"
@@ -227,6 +230,49 @@ bool BuildLocomotion(UAnimBlueprint& Blueprint, UEdGraph& Graph)
 	return bOk;
 }
 
+/** Blade clash IK: two-bone IK on the right arm, then the left, between the graph's local->component and
+ *  component->local conversions. Effector = an offset in the hand's own space (DuelAnimInstance ClashOffsetR/L), the
+ *  elbow keeps its animated bend plane (joint target = the elbow itself), weights ClashAlpha / ClashAlphaL. */
+bool BuildClashIK(UEdGraph& Graph)
+{
+	UAnimGraphNode_ComponentToLocalSpace* ToLocal = nullptr;
+	for (UEdGraphNode* Node : Graph.Nodes)
+	{
+		if (Cast<UAnimGraphNode_TwoBoneIK>(Node)) { UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: clash IK already in place")); return true; }
+		if (UAnimGraphNode_ComponentToLocalSpace* Candidate = Cast<UAnimGraphNode_ComponentToLocalSpace>(Node)) ToLocal = Candidate;
+	}
+	UEdGraphPin* ToLocalIn = ToLocal ? PosePin(ToLocal, EGPD_Input) : nullptr;
+	if (!ToLocalIn || ToLocalIn->LinkedTo.Num() != 1) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: no component->local conversion fed by one node")); return false; }
+	UEdGraphPin* Feeding = ToLocalIn->LinkedTo[0];
+	ToLocalIn->BreakAllPinLinks();
+	bool bOk = true;
+	struct FArm { const TCHAR* Hand; const TCHAR* Elbow; const TCHAR* Alpha; const TCHAR* Offset; };
+	static const FArm Arms[] = {{TEXT("hand_r"), TEXT("lowerarm_r"), TEXT("ClashAlpha"), TEXT("ClashOffsetR")},
+		{TEXT("hand_l"), TEXT("lowerarm_l"), TEXT("ClashAlphaL"), TEXT("ClashOffsetL")}};
+	int32 X = ToLocal->NodePosX - 600;
+	for (const FArm& Arm : Arms)
+	{
+		FGraphNodeCreator<UAnimGraphNode_TwoBoneIK> Creator(Graph);
+		UAnimGraphNode_TwoBoneIK* Ik = Creator.CreateNode();
+		Ik->NodePosX = X; Ik->NodePosY = ToLocal->NodePosY + 200;
+		X += 300;
+		Creator.Finalize();
+		bOk &= SetNodeField(Ik, TEXT("IKBone"), *FString::Printf(TEXT("(BoneName=\"%s\")"), Arm.Hand));
+		bOk &= SetNodeField(Ik, TEXT("EffectorLocationSpace"), TEXT("BCS_BoneSpace"));
+		bOk &= SetNodeField(Ik, TEXT("EffectorTarget"), *FString::Printf(TEXT("(BoneReference=(BoneName=\"%s\"))"), Arm.Hand));
+		bOk &= SetNodeField(Ik, TEXT("JointTargetLocationSpace"), TEXT("BCS_BoneSpace"));
+		bOk &= SetNodeField(Ik, TEXT("JointTarget"), *FString::Printf(TEXT("(BoneReference=(BoneName=\"%s\"))"), Arm.Elbow));
+		Ik->ReconstructNode();
+		bOk &= Link(Graph, Feeding, PosePin(Ik, EGPD_Input), TEXT("pose -> clash IK"));
+		bOk &= Link(Graph, MakeGet(Graph, Arm.Alpha, Ik->NodePosX - 250, Ik->NodePosY + 120)->GetValuePin(), Ik->FindPin(TEXT("Alpha")), Arm.Alpha);
+		bOk &= Link(Graph, MakeGet(Graph, Arm.Offset, Ik->NodePosX - 250, Ik->NodePosY + 180)->GetValuePin(), Ik->FindPin(TEXT("EffectorLocation")), Arm.Offset);
+		Feeding = PosePin(Ik, EGPD_Output);
+	}
+	bOk &= Link(Graph, Feeding, ToLocalIn, TEXT("clash IK -> component->local"));
+	UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: clash IK built (%s)"), bOk ? TEXT("all set") : TEXT("SOME STEPS FAILED"));
+	return bOk;
+}
+
 void Build(const TArray<FString>& Args)
 {
 	const bool bDumpOnly = Args.Num() > 0 && Args[0] == TEXT("dump");
@@ -276,6 +322,7 @@ void Build(const TArray<FString>& Args)
 		UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: reparented to DuelAnimInstance"));
 	}
 	BuildLocomotion(*Blueprint, *AnimGraph);
+	BuildClashIK(*AnimGraph);
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
 	FKismetEditorUtilities::CompileBlueprint(Blueprint);
 	DumpGraph(AnimGraph, 0);

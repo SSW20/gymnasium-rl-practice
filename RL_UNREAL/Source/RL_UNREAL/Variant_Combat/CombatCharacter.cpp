@@ -764,11 +764,14 @@ void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* O
 
 bool ACombatCharacter::TryDefendContact(AActor* Attacker, const FHitResult& Hit)
 {
-	if (!TryParryMeleeContact(Attacker) && !TryGuardContact(Attacker)) return false;
+	const bool bParry = TryParryMeleeContact(Attacker);
+	if (!bParry && !TryGuardContact(Attacker)) return false;
+	FVector EffectAt = Hit.ImpactPoint;
+	if (DefendContactHook) DefendContactHook(*this, Attacker, bParry, EffectAt);
 	if (DefenseContactEffect)
 	{
 		const bool bSpawned = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-			this, DefenseContactEffect, Hit.ImpactPoint, Hit.ImpactNormal.Rotation()) != nullptr;
+			this, DefenseContactEffect, EffectAt, Hit.ImpactNormal.Rotation()) != nullptr;
 		UE_LOG(LogCombatCharacter, Verbose, TEXT("Defense contact effect: %s spawned=%d"),
 			*DefenseContactEffect->GetName(), bSpawned);
 	}
