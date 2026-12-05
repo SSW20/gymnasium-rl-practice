@@ -35,6 +35,13 @@ private:
 	void SetBodyHidden(ACombatCharacter& Fighter, bool bHidden);
 	/** Sword trails / bursts the montage notifies attach to the body move to the same socket of the copy (and back). */
 	void MoveSlashFx(USkeletalMeshComponent& Body, bool bToArms);
+	/** A ready-stance pose taken from a clip (duel.FPStanceR / L / Top: "asset path@seconds"): the local transforms of every
+	 *  bone from the clavicles out (arms, fingers, weapon bone), in parent-before-child order. */
+	struct FStancePose { FString Spec; TArray<int32> Bones; TArray<FTransform> Local; };
+	FStancePose Stances[3];
+	const FStancePose* LoadStance(const UPoseableMeshComponent& Mesh, int32 Index);
+	int32 StanceNow = 0, StancePrev = 0;
+	float StanceBlend = 1.f;
 	TWeakObjectPtr<UPoseableMeshComponent> Arms;
 	TWeakObjectPtr<UStaticMeshComponent> Katana;
 	TWeakObjectPtr<UStaticMeshComponent> BodyKatana;
