@@ -220,6 +220,9 @@ UAnimMontage* Play(ACombatCharacter& Character, ECombatMotion Kind, UAnimSequenc
 	UAnimMontage* Montage = Instance->PlaySlotAnimationAsDynamicMontage_WithBlendSettings(Clip, TEXT("DefaultSlot"),
 		[&] { const float In = ChooseBlend(From, Kind, BlendIn); return Settings(In, InertialFor(Character, In)); }(), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
 	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; StateOf(Character).PendingStop.Reset(); }
+	// Which clip a dynamic montage (AnimMontage_N) plays, for the per-clip measurements.
+	if (Montage && Kind != ECombatMotion::Locomotion)
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric motionclip who=%s montage=%s clip=%s"), Who(Character), *Montage->GetName(), *Clip->GetName());
 	return Montage;
 }
 

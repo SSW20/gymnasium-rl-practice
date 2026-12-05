@@ -2,6 +2,7 @@
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Duel/DuelCameraManager.h"
 
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequenceBase.h"
@@ -59,8 +60,24 @@ static TAutoConsoleVariable<float> CVarDuelPlayerAssistSpeed(TEXT("duel.PlayerAs
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistMax(TEXT("duel.PlayerAssistMax"), 90.f, TEXT("Most the player's attack homing slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistLead(TEXT("duel.PlayerAssistLead"), 0.3f, TEXT("Montage seconds before a hit window where the player's attack homing starts."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistRange(TEXT("duel.PlayerAssistRange"), 380.f, TEXT("Beyond this distance (cm) the player's attacks do not home in."));
+static TAutoConsoleVariable<int32> CVarDuelFirstPerson(TEXT("duel.FirstPerson"), 0, TEXT("1: first-person view from the player's eyes (V toggles it); 0: third person."));
+static TAutoConsoleVariable<float> CVarDuelFPHeadFollow(TEXT("duel.FPHeadFollow"), 1.0f,
+	TEXT("First person: 0..1, how far the eye follows the head bone through the clips (0 = a steady point above the capsule at head height)."));
+static TAutoConsoleVariable<float> CVarDuelFPSmooth(TEXT("duel.FPSmooth"), 14.f, TEXT("First person: eye follow speed (interp, 1/s; 0 = no smoothing)."));
+static TAutoConsoleVariable<float> CVarDuelFPForward(TEXT("duel.FPForward"), 12.f, TEXT("First person: eye this far (cm) in front of the head bone, along the view's yaw."));
+static TAutoConsoleVariable<float> CVarDuelFPUp(TEXT("duel.FPUp"), 4.f, TEXT("First person: eye this far (cm) above the head bone."));
+static TAutoConsoleVariable<float> CVarDuelFPFov(TEXT("duel.FPFov"), 105.f, TEXT("First person field of view (degrees; 105 shows more of both blades than 95: parry 18 -> 24%, guard 23 -> 33% of frames)."));
+static TAutoConsoleVariable<float> CVarDuelFPBackoff(TEXT("duel.FPBackoff"), 0.f,
+	TEXT("First person: most (cm) the eye pulls back along the view when the boss closes in under duel.FPBackoffRange (its body otherwise fills the view at 75-80 cm); 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelFPBackoffRange(TEXT("duel.FPBackoffRange"), 130.f, TEXT("First person: boss distance (cm) below which the eye starts to pull back."));
+static TAutoConsoleVariable<float> CVarDuelFPAimHeight(TEXT("duel.FPAimHeight"), 30.f, TEXT("First person lock-on: aim this far (cm) above the boss's capsule centre."));
 static TAutoConsoleVariable<float> CVarDuelStaminaRun(TEXT("duel.StaminaRun"), 12.f, TEXT("Stamina per second running costs (out of it the player walks until it is back to 30)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
+
+ADuelPlayerController::ADuelPlayerController()
+{
+	PlayerCameraManagerClass = ADuelCameraManager::StaticClass();
+}
 
 ADuelGameMode* ADuelPlayerController::Mode() const
 {
@@ -780,11 +797,19 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	SmoothMeshYaw(*Fighter, DeltaSeconds);
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
 	const bool bDead = Fighter->GetHealthForShowcase() <= 0.f;
+	// V: first / third person (duel.FirstPerson). Dead, the camera goes back out to show the body.
+	if (KeyPressed(EKeys::V))
+	{
+		CVarDuelFirstPerson->Set(CVarDuelFirstPerson.GetValueOnGameThread() != 0 ? 0 : 1, ECVF_SetByConsole);
+		UE_LOG(LogTemp, Display, TEXT("DuelCamera firstperson=%d"), CVarDuelFirstPerson.GetValueOnGameThread());
+	}
+	const bool bFirst = !bDead && CVarDuelFirstPerson.GetValueOnGameThread() != 0;
+	UpdateFirstPerson(*Fighter, bFirst, DeltaSeconds);
 	// Deflect camera: through the slow motion the camera closes in on the clash and swings to the side (weight eased by the
 	// game mode in real time, so it is smooth at any world speed).
-	const float Cine = bDead ? 0.f : Gm->DeflectCamWeight();
+	const float Cine = bDead || bFirst ? 0.f : Gm->DeflectCamWeight(); // no deflect camera move in first person
 	if (Cine <= 0.f) bDeflectCam = false;
-	if (USpringArmComponent* Boom = Fighter->GetCameraBoom())
+	if (USpringArmComponent* Boom = bFirst ? nullptr : Fighter->GetCameraBoom())
 	{
 		// Dead: the camera rises and backs off so the body, which falls under the shoulder camera, stays in view.
 		const float Arm = bDead ? CVarDuelCamDeathArm.GetValueOnGameThread() : CVarDuelCamArm.GetValueOnGameThread();
@@ -835,6 +860,13 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		const FVector Delta = Gm->Boss->GetActorLocation() - Fighter->GetActorLocation();
 		FRotator Target = Delta.GetSafeNormal2D().Rotation();
 		Target.Pitch = CVarDuelCamPitch.GetValueOnGameThread();
+		// First person: look at the boss's chest from the eye.
+		if (bFirst)
+			if (PlayerCameraManager)
+			{
+				const FVector Aim = Gm->Boss->GetActorLocation() + FVector(0.f, 0.f, CVarDuelFPAimHeight.GetValueOnGameThread()) - PlayerCameraManager->GetCameraLocation();
+				Target.Pitch = FMath::Clamp(Aim.Rotation().Pitch, -40.f, 30.f);
+			}
 		// When the boss is right on top of the player (dash-through attacks pass through), the lock direction flips by up
 		// to 180 degrees in a few frames; follow slowly there so the camera does not whip around.
 		const float Follow = FMath::GetMappedRangeValueClamped(FVector2f(80.f, 160.f), FVector2f(CVarDuelCamCloseFollow.GetValueOnGameThread(), 7.f), float(Delta.Size2D()));
@@ -910,6 +942,84 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::Three)) Attack(*Fighter, 7);
 	if (KeyPressed(EKeys::R)) Attack(*Fighter, 18);
 	if (KeyPressed(EKeys::F)) Attack(*Fighter, 19);
+}
+
+void ADuelPlayerController::UpdateFirstPerson(ACombatCharacter& Fighter, bool bFirst, float DeltaSeconds)
+{
+	// A view layer only: the camera moves, nothing the fight reads (capsule, facing, montages, traces) changes.
+	USpringArmComponent* Boom = Fighter.GetCameraBoom();
+	UCameraComponent* View = Fighter.GetFollowCamera();
+	USkeletalMeshComponent* Mesh = Fighter.GetMesh();
+	if (!Boom || !View || !Mesh) return;
+	// The neck and head (the neck's children) are hidden: the eye sits at the face and, backing off, behind it.
+	static const FName NeckBone(TEXT("neck_01")), HeadBone(TEXT("head"));
+	const FName Head = Mesh->GetBoneIndex(NeckBone) != INDEX_NONE ? NeckBone : HeadBone;
+	const bool bHasHead = Mesh->GetBoneIndex(Head) != INDEX_NONE;
+	if (bFirst != bFirstPersonApplied)
+	{
+		bFirstPersonApplied = bFirst;
+		bEyeSet = false;
+		// The head would fill the view from inside (and the neck clip through it): hidden while the camera is there;
+		// body, arms and sword stay drawn.
+		if (bHasHead)
+		{
+			if (bFirst) Mesh->HideBoneByName(Head, EPhysBodyOp::PBO_None);
+			else Mesh->UnHideBoneByName(Head);
+		}
+		if (bFirst) SavedFov = View->FieldOfView;
+		else
+		{
+			View->SetFieldOfView(SavedFov);
+			View->PostProcessSettings.bOverride_MotionBlurAmount = false;
+			Boom->TargetOffset = FVector::ZeroVector;
+		}
+		Boom->bEnableCameraLag = !bFirst;
+	}
+	if (!bFirst) return;
+	View->SetFieldOfView(CVarDuelFPFov.GetValueOnGameThread());
+	// Seen from the eye every swing of the body is a fast camera move: motion blur smeared the whole view.
+	View->PostProcessSettings.bOverride_MotionBlurAmount = true;
+	View->PostProcessSettings.MotionBlurAmount = 0.f;
+	// The boom only carries the view's rotation (control rotation); the eye is placed by ADuelCameraManager.
+	Boom->TargetArmLength = 0.f;
+	Boom->SocketOffset = FVector::ZeroVector;
+	Boom->TargetOffset = FVector::ZeroVector;
+	Boom->bDoCollisionTest = false;
+	Boom->bEnableCameraRotationLag = false;
+}
+
+bool ADuelPlayerController::FirstPersonEye(float DeltaSeconds, FVector& OutEye)
+{
+	// Called by ADuelCameraManager while it builds the view (after the root motion and the pose of this frame): set from
+	// the controller's tick, the eye was placed before the root motion moved the fighter (30-50 cm behind it in a lunge).
+	ACombatCharacter* Fighter = Cast<ACombatCharacter>(GetPawn());
+	if (!Fighter || !bFirstPersonApplied) return false;
+	UCameraComponent* View = Fighter->GetFollowCamera();
+	USkeletalMeshComponent* Mesh = Fighter->GetMesh();
+	if (!View || !Mesh) return false;
+	static const FName Head(TEXT("head"));
+	// The eye: between a steady point above the capsule and the head bone (the clips swing the head up to ~60 cm),
+	// eased, kept relative to the capsule so it does not trail when the fighter moves. Its rotation is the control
+	// rotation (lock-on / mouse), never the body's or the head's: the body's turns and spins do not turn the view.
+	const FVector Actor = Fighter->GetActorLocation();
+	const FVector HeadAt = Mesh->GetBoneIndex(Head) != INDEX_NONE ? Mesh->GetSocketLocation(Head) : Actor + FVector(0.f, 0.f, 70.f);
+	const FVector Steady(Actor.X, Actor.Y, HeadAt.Z);
+	FVector Eye = FMath::Lerp(Steady, HeadAt, FMath::Clamp(CVarDuelFPHeadFollow.GetValueOnGameThread(), 0.f, 1.f))
+		+ FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() * CVarDuelFPForward.GetValueOnGameThread()
+		+ FVector(0.f, 0.f, CVarDuelFPUp.GetValueOnGameThread());
+	// The boss closing in: the eye eases back behind the (hidden) head so its body does not fill the view.
+	if (const float Back = CVarDuelFPBackoff.GetValueOnGameThread(); Back > 0.f)
+		if (ADuelGameMode* Gm = Mode(); Gm && Gm->Boss)
+		{
+			const float Range = FMath::Max(1.f, CVarDuelFPBackoffRange.GetValueOnGameThread());
+			const float Gap = FVector::Dist2D(Gm->Boss->GetActorLocation(), Actor);
+			Eye -= FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() * Back * FMath::SmoothStep(0.f, 1.f, FMath::Clamp((Range - Gap) / (Range - 70.f), 0.f, 1.f));
+		}
+	const float Smooth = CVarDuelFPSmooth.GetValueOnGameThread();
+	EyeLocal = bEyeSet && Smooth > 0.f && DeltaSeconds > 0.f ? FMath::VInterpTo(EyeLocal, Eye - Actor, DeltaSeconds, Smooth) : Eye - Actor;
+	bEyeSet = true;
+	OutEye = Actor + EyeLocal;
+	return true;
 }
 
 void ADuelPlayerController::UpdateAttackHoming(ACombatCharacter& Fighter, float DeltaSeconds)

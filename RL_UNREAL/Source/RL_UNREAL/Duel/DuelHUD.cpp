@@ -84,7 +84,7 @@ void ADuelHUD::DrawHUD()
 			DrawText(Label, Left > 0.f ? FLinearColor(1.f, 0.6f, 0.6f) : FLinearColor(0.9f, 0.95f, 1.f), X + 4.f, H - 102.f, nullptr, 0.85f);
 		}
 	}
-	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB light | E heavy | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | Enter restart"),
+	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB light | E heavy | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | Enter restart"),
 		FLinearColor(1.f, 1.f, 1.f, 0.75f), 30.f, H - 20.f, nullptr, 0.85f);
 	if (Controller && !Controller->LastActionText.IsEmpty())
 		DrawText(FString(TEXT("You: ")) + Controller->LastActionText, FLinearColor(0.6f, 1.f, 0.6f), 30.f, H - 126.f, nullptr, 1.0f);

@@ -19,6 +19,7 @@
 | R / F | 회피 반격 Dodge_Attack_B / F (행동 18, 19) |
 | 오른쪽 클릭 (누르고 있기) | 가드 (가드 중 WASD는 가드 걸음). 맞기 직전에 누르면 패리 (플레이어는 0.3초 창) |
 | Space | 회피 (A: 왼쪽, D: 오른쪽, 그 외: 뒤) |
+| V | 1인칭 / 3인칭 전환 (`duel.FirstPerson`) |
 | Enter | 다시 시작 |
 
 다단 공격은 첫 타격 구간이 끝난 뒤에 가드나 회피로 끊을 수 있습니다. 보스의 콤보 끊기와 같은 규칙입니다.
@@ -57,6 +58,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `Source/RL_UNREAL/Duel/DuelBTNodes.*` | BT 데코레이터와 태스크 |
 | `Source/RL_UNREAL/Duel/DuelPlayerController.*` | 키보드/마우스 입력, 락온 카메라 |
 | `Source/RL_UNREAL/Duel/DuelRules.*` | 학습 환경과 같은 전투 규칙 |
+| `Source/RL_UNREAL/Duel/DuelCameraManager.*` | 1인칭 눈 위치(뷰를 만들 때 이번 프레임 루트모션·포즈 기준으로 계산) |
 | `Source/RL_UNREAL/Duel/DuelHUD.*` | 체력/자세/스테미너 바, 보스의 마지막 결정, 조작 안내 |
 
 ## 옵션 (명령줄)
@@ -135,6 +137,11 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.GuardHitStop` | 0.03 | 가드 막는 순간 멈칫(실초) |
 | `duel.MinSpacing` | 0 | 보스 공격의 전진(클립 루트모션)이 이 거리(cm)보다 가까이 못 들어오게 함. 지금은 공격 시 몸이 75cm까지 붙음. 100~125로 켜면 간격은 자연스러워지지만 학습된 보스가 공격을 덜 함(밸런스 변화) |
 | `duel.PlayerMinSpacing` | 0 | 같은 것, 플레이어 공격용 |
+| `duel.FirstPerson` | 0 | 1: 1인칭 (V로 전환). 시점만 바뀌고 판정·체간·보스 로직은 그대로. 목·머리는 숨기고 몸·팔·칼은 보임, 시야 회전은 락온/마우스만 따름(몸통 회전·스핀은 화면을 돌리지 않음), 모션 블러 끔, 디플렉트 카메라 연출 없음 |
+| `duel.FPHeadFollow` / `FPSmooth` | 1.0 / 14 | 눈 위치가 머리 본을 따라가는 비율(0이면 캡슐 위 고정점) / 따라가는 속도. 0.6은 회피 때 카메라가 몸 안에 들어감(29% 프레임) |
+| `duel.FPForward` / `FPUp` | 12 / 4 | 눈을 머리 본에서 앞(시선 방향) / 위로 띄우는 거리(cm) |
+| `duel.FPFov` / `FPAimHeight` | 105 / 30 | 1인칭 시야각 / 락온 시 보스 캡슐 중심 위 조준 높이(cm) |
+| `duel.FPBackoff` / `FPBackoffRange` | 0 / 130 | 보스가 이 거리 안이면 눈을 최대 N cm 뒤로 뺌. 25로 켜면 패링 때 보스 칼이 더 보이지만(43→56%) 내 팔이 눈앞 15cm 안에 들어오는 프레임이 5→35%라 끔 |
 | `duel.Stamina` / `BossStamina` | 1 / 1 | 스테미너 켜기 (플레이어 / 보스도) |
 | `duel.StaminaMax` / `StaminaMin` | 100 / 10 | 최대치 / 공격·회피를 시작하는 데 필요한 양 |
 | `duel.StaminaAttack` | 14,12,22,14,20 | 공격 시작 비용: 콤보 시작기(1 2 3), 약공격, SP, 반격(R F), 긴 콤보(Q) |

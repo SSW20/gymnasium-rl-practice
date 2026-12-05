@@ -18,7 +18,7 @@ class UAnimSequenceBase;
  *   Q                full combo, cycles the 3 long combos Space            dodge (A left, D right, otherwise back)
  *   1 2 3            combo starters Attack01_1/02_1/03_1  R / F            counter strike after a dodge (B / F)
  *   Shift            run                                  Ctrl / C         crouch (hold)
- *   Enter            restart the fight
+ *   Enter            restart the fight                    V                first / third person
  *
  * A guard, parry or dodge can also cancel a multi-hit attack after its first hit window, like the boss's combo cuts.
  */
@@ -42,6 +42,9 @@ public:
 	/** Parry window the player gets: wider than the default 0.10 s so a human can time it. */
 	float PlayerParryWindow = 0.30f;
 
+	ADuelPlayerController();
+	/** First person: the eye this frame (ADuelCameraManager, while the view is built); false in third person. */
+	bool FirstPersonEye(float DeltaSeconds, FVector& OutEye);
 	/** Inspection (duel.SnapTransitions): Count screenshots <Prefix>_<centiseconds>.png from now, every duel.SnapEvery frames.
 	 *  Ignored while an earlier burst is still queued. */
 	void SnapBurst(const FString& Prefix, int32 Count, int32 Every = 0, bool bPreempt = false, AActor* Subject = nullptr);
@@ -114,6 +117,12 @@ private:
 	bool bMeshBaseSet = false;
 	void SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds);
 
+	/** First person (duel.FirstPerson, V): the camera at the eye (damped, the head hidden); a view layer only. */
+	void UpdateFirstPerson(ACombatCharacter& Fighter, bool bFirst, float DeltaSeconds);
+	bool bFirstPersonApplied = false;
+	bool bEyeSet = false;
+	FVector EyeLocal = FVector::ZeroVector;
+	float SavedFov = 90.f;
 	/** Ran out of stamina while running: walk until it is back to 30. */
 	bool bRunWinded = false;
 
