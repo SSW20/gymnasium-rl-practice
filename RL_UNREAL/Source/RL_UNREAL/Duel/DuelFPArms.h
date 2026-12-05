@@ -27,6 +27,8 @@ struct FDuelFPArms
 	void Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View, float DeltaSeconds);
 	void Disable(ACombatCharacter& Fighter);
 	bool IsActive() const { return bActive; }
+	/** duel.FPSnap weight of the last update (0..1): the eye follows the body's head more while it is up. */
+	float GetSnap() const { return bActive ? SnapW : 0.f; }
 
 private:
 	void Create(ACombatCharacter& Fighter);

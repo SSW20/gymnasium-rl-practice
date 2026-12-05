@@ -71,7 +71,8 @@ static TAutoConsoleVariable<int32> CVarDuelFPSnap(TEXT("duel.FPSnap"), 1,
 static TAutoConsoleVariable<float> CVarDuelFPSnapLead(TEXT("duel.FPSnapLead"), 0.12f, TEXT("First-person snap: ramp-in before the AttackTrace window starts (montage seconds; smoothstep, done by the window's first frame)."));
 static TAutoConsoleVariable<float> CVarDuelFPSnapOut(TEXT("duel.FPSnapOut"), 0.15f, TEXT("First-person snap: ramp-out after the AttackTrace window / contact ends (montage seconds)."));
 static TAutoConsoleVariable<float> CVarDuelFPSnapContact(TEXT("duel.FPSnapContact"), 0.35f, TEXT("First-person snap: parry / deflect montages hold the snap this long from their start (montage seconds); guard montages hold it throughout."));
-static TAutoConsoleVariable<float> CVarDuelFPSnapReach(TEXT("duel.FPSnapReach"), 53.f, TEXT("First-person snap: the copy's arm reach (cm); a real hand farther than this from the copy's shoulder moves the copy toward it by the difference."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapReach(TEXT("duel.FPSnapReach"), 53.f, TEXT("First-person snap: the copy's arm reach (cm); a real hand farther than this (times duel.FPSnapStretch) from the copy's shoulder moves the copy toward it by the difference."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapStretch(TEXT("duel.FPSnapStretch"), 1.08f, TEXT("First-person snap: the copy's arm may stretch up to this factor to reach the real hand before the copy follows."));
 static TAutoConsoleVariable<float> CVarDuelFPHeadDown(TEXT("duel.FPHeadDown"), 4.f, TEXT("First-person arms: the copy's head sits this far (cm) below the eye."));
 
 namespace
@@ -691,7 +692,7 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 		const FVector PoleR = Body->GetBoneTransform(Body->GetBoneIndex(Lower[0])).GetLocation(), PoleL = Body->GetBoneTransform(Body->GetBoneIndex(Lower[1])).GetLocation();
 		const FVector TargetR = FMath::Lerp(Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace).GetLocation(), BR.GetLocation(), SnapW);
 		const FVector Shoulder = Mesh->GetBoneTransformByName(Upper[0], EBoneSpaces::WorldSpace).GetLocation();
-		const float Over = FVector::Dist(Shoulder, TargetR) - CVarDuelFPSnapReach.GetValueOnGameThread();
+		const float Over = FVector::Dist(Shoulder, TargetR) - CVarDuelFPSnapReach.GetValueOnGameThread() * FMath::Max(1.f, CVarDuelFPSnapStretch.GetValueOnGameThread());
 		if (Over > 0.f) WantFollow = (TargetR - Shoulder).GetSafeNormal() * Over;
 	}
 	SnapFollow = WantFollow.SizeSquared() >= SnapFollow.SizeSquared() || DeltaSeconds <= 0.f ? WantFollow : FMath::VInterpTo(SnapFollow, WantFollow, DeltaSeconds, 12.f);
@@ -706,7 +707,8 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			const FVector To = FMath::Lerp(End.GetLocation(), Goal, Weight);
 			const FQuat Rot = FQuat::Slerp(End.GetRotation(), GoalRot, Weight);
 			// The real elbow is the pole: the arm bends the way the judged arm does.
-			AnimationCore::SolveTwoBoneIK(Root, Joint, End, PoleAt, To, false, 1.0, 1.0);
+			const float Stretch = FMath::Max(1.f, CVarDuelFPSnapStretch.GetValueOnGameThread());
+			AnimationCore::SolveTwoBoneIK(Root, Joint, End, PoleAt, To, Stretch > 1.f, 1.0, Stretch);
 			End.SetRotation(Rot);
 			Mesh->SetBoneTransformByName(Upper[Side], Root, EBoneSpaces::WorldSpace);
 			Mesh->SetBoneTransformByName(Lower[Side], Joint, EBoneSpaces::WorldSpace);

@@ -157,6 +157,10 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPSnapLead` / `FPSnapOut` | 0.12 / 0.15 | 스냅 램프 인(AttackTrace 창 시작 전, 몽타주 시간, smoothstep) / 램프 아웃(창 끝난 뒤) |
 | `duel.FPSnapContact` | 0.35 | 패리·디플렉트 몽타주 시작부터 이 시간(몽타주 초) 동안 스냅 유지. 가드 몽타주는 내내 유지 |
 | `duel.FPSnapReach` | 53 | 복사본 팔이 닿는 거리(cm). 진짜 손이 이보다 멀면 차이만큼 복사본이 따라 나감 |
+| `duel.FPSnapStretch` | 1.08 | 스냅 중 복사본 팔이 진짜 손에 닿도록 늘어날 수 있는 최대 배율(따라 나가기 전에 먼저 씀) |
+| `duel.FPSnapHeadFollow` | 1.0 | 스냅 중 눈 **위치**가 머리를 따라가는 정도(평소 FPArmsHeadFollow 0.3). 찌르기·돌진에서 몸이 30~50cm 숙여 나가는데 눈이 남으면 보스가 실제보다 멀어 보이고 팔이 진짜 칼에 못 닿음. 시선 회전은 그대로(컨트롤 회전) |
+| `duel.FPSnapBackoff` | 0.2 | 스냅 중 FPBackoff 배율(25→5cm) |
+| `duel.FPSnapEyeSpeed` | 350 | 스냅 중 눈이 캡슐 기준으로 움직이는 최대 속도(cm/s, 대시+숙이기 겹침 대비) |
 | `duel.FPBladeClear` | 28 | 칼날이 시야를 지날 때 눈앞 최소 거리(cm). 칼이 눈을 스치며 화면을 덮던 것 방지. 0=끔 |
 | `duel.FPArmClear` / `FPArmPushMax` | 26 / 20 | 화면 앞쪽의 팔꿈치·위팔 중간·손·칼날이 눈에서 N cm 안이면 팔 복사본 전체를 시선 방향 앞으로 밀어냄(최대 N cm, 천천히 복귀). 디플렉트에서 팔뚝이 눈앞 13~17cm에 오던 것 방지. 0=끔 |
 | `duel.FPSwingTilt` / `FPSwingTiltEase` | 24 / 8 | 몽타주 중 칼이 화면 밖(어깨 뒤·머리 위)으로 나가면 팔 복사본 전체를 어깨 기준으로 최대 N° 기울여 칼을 화면에 넣음(손이 빠지거나 팔이 눈에 붙는 각도는 제외). 공격 시나리오 칼 노출 62→79% |

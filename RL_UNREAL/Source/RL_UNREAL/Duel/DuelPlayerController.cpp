@@ -71,6 +71,10 @@ static TAutoConsoleVariable<float> CVarDuelFPUp(TEXT("duel.FPUp"), 4.f, TEXT("Fi
 static TAutoConsoleVariable<float> CVarDuelFPFov(TEXT("duel.FPFov"), 105.f, TEXT("First person field of view (degrees; 105 shows more of both blades than 95: parry 18 -> 24%, guard 23 -> 33% of frames)."));
 static TAutoConsoleVariable<float> CVarDuelFPBackoff(TEXT("duel.FPBackoff"), 25.f,
 	TEXT("First person with the arms (duel.FPArms): most (cm) the eye pulls back along the view when the boss closes in under duel.FPBackoffRange (its body otherwise fills the view at 75-80 cm; the arms are anchored to the eye and go back with it). Not used for the full-body view (it brought the body's own arms to the eye); 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapHeadFollow(TEXT("duel.FPSnapHeadFollow"), 1.0f,
+	TEXT("First person with the arms: while the visible katana is on the judged one (duel.FPSnap), the eye's place follows the head this much instead of duel.FPArmsHeadFollow (a thrust leans the body in 30-50 cm: an eye left behind shows the boss farther than it is and the arms could not reach the real blade). Place only; the view's turn stays the control rotation."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapBackoff(TEXT("duel.FPSnapBackoff"), 0.2f, TEXT("First person with the arms: duel.FPBackoff is scaled toward this factor while snapped (25 -> 5 cm)."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapEyeSpeed(TEXT("duel.FPSnapEyeSpeed"), 350.f, TEXT("First person with the arms: most speed (cm/s) of the eye's move relative to the capsule while snapped (a dash and a lean together)."));
 static TAutoConsoleVariable<float> CVarDuelFPBackoffRange(TEXT("duel.FPBackoffRange"), 130.f, TEXT("First person: boss distance (cm) below which the eye starts to pull back."));
 static TAutoConsoleVariable<float> CVarDuelFPAimHeight(TEXT("duel.FPAimHeight"), 30.f, TEXT("First person lock-on: aim this far (cm) above the boss's capsule centre."));
 static TAutoConsoleVariable<float> CVarDuelStaminaRun(TEXT("duel.StaminaRun"), 12.f, TEXT("Stamina per second running costs (out of it the player walks until it is back to 30)."));
@@ -1017,7 +1021,9 @@ bool ADuelPlayerController::FirstPersonEye(float DeltaSeconds, FVector& OutEye)
 	const FVector Actor = Fighter->GetActorLocation();
 	const FVector HeadAt = Mesh->GetBoneIndex(Head) != INDEX_NONE ? Mesh->GetSocketLocation(Head) : Actor + FVector(0.f, 0.f, 70.f);
 	const FVector Steady(Actor.X, Actor.Y, HeadAt.Z);
-	FVector Eye = FMath::Lerp(Steady, HeadAt, FMath::Clamp(FPArms.IsActive() ? CVarDuelFPArmsHeadFollow.GetValueOnGameThread() : CVarDuelFPHeadFollow.GetValueOnGameThread(), 0.f, 1.f))
+	const float Snap = FPArms.GetSnap(); // last frame's (the arms are updated after the eye)
+	const float Follow = FPArms.IsActive() ? FMath::Lerp(CVarDuelFPArmsHeadFollow.GetValueOnGameThread(), CVarDuelFPSnapHeadFollow.GetValueOnGameThread(), Snap) : CVarDuelFPHeadFollow.GetValueOnGameThread();
+	FVector Eye = FMath::Lerp(Steady, HeadAt, FMath::Clamp(Follow, 0.f, 1.f))
 		+ FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() * CVarDuelFPForward.GetValueOnGameThread()
 		+ FVector(0.f, 0.f, CVarDuelFPUp.GetValueOnGameThread());
 	// The boss closing in: the eye eases back behind the (hidden) head so its body does not fill the view.
@@ -1026,10 +1032,13 @@ bool ADuelPlayerController::FirstPersonEye(float DeltaSeconds, FVector& OutEye)
 		{
 			const float Range = FMath::Max(1.f, CVarDuelFPBackoffRange.GetValueOnGameThread());
 			const float Gap = FVector::Dist2D(Gm->Boss->GetActorLocation(), Actor);
-			Eye -= FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() * Back * FMath::SmoothStep(0.f, 1.f, FMath::Clamp((Range - Gap) / (Range - 70.f), 0.f, 1.f));
+			Eye -= FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() * Back * FMath::Lerp(1.f, CVarDuelFPSnapBackoff.GetValueOnGameThread(), Snap) * FMath::SmoothStep(0.f, 1.f, FMath::Clamp((Range - Gap) / (Range - 70.f), 0.f, 1.f));
 		}
 	const float Smooth = CVarDuelFPSmooth.GetValueOnGameThread();
+	const FVector Prev = EyeLocal;
 	EyeLocal = bEyeSet && Smooth > 0.f && DeltaSeconds > 0.f ? FMath::VInterpTo(EyeLocal, Eye - Actor, DeltaSeconds, Smooth) : Eye - Actor;
+	if (bEyeSet && Snap > 0.f && DeltaSeconds > 0.f)
+		EyeLocal = Prev + (EyeLocal - Prev).GetClampedToMaxSize(CVarDuelFPSnapEyeSpeed.GetValueOnGameThread() * DeltaSeconds);
 	bEyeSet = true;
 	OutEye = Actor + EyeLocal;
 	return true;
