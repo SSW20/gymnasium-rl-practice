@@ -153,6 +153,10 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPIdleFwd` / `FPIdleRight` / `FPIdleUp` | 44 / 16 / -32 | 준비 자세에서 오른손 위치(눈 기준 앞/오른쪽/위, cm) |
 | `duel.FPIdleBladePitch` / `FPIdleBladeYaw` / `FPIdleBladeRoll` | 35 / -12 / 0 | 준비 자세의 칼날 방향(시선 기준 위로 N°, 오른쪽으로 N°(음수=가운데 쪽), 날 방향 회전) |
 | `duel.FPIdleBlend` | 10 | 준비 자세로 들어가고 나오는 속도(몽타주가 시작되면 이 속도로 원본 포즈로 돌아감) |
+| `duel.FPSnap` | 1 | 1: 판정이 일어나는 구간(몽타주의 AttackTrace 창)과 접촉(가드 유지, 패리·디플렉트 시작)에서 화면 칼을 진짜(판정) 칼에 붙임 — 손을 진짜 손으로 IK(폴=진짜 팔꿈치), 손이 팔 길이 밖이면 그만큼만 복사본 전체가 따라 나감. 이 동안 박힘 방지 밀기·휘두르기 기울이기는 (1−W)로 줄어듦. 0: 끔 |
+| `duel.FPSnapLead` / `FPSnapOut` | 0.12 / 0.15 | 스냅 램프 인(AttackTrace 창 시작 전, 몽타주 시간, smoothstep) / 램프 아웃(창 끝난 뒤) |
+| `duel.FPSnapContact` | 0.35 | 패리·디플렉트 몽타주 시작부터 이 시간(몽타주 초) 동안 스냅 유지. 가드 몽타주는 내내 유지 |
+| `duel.FPSnapReach` | 53 | 복사본 팔이 닿는 거리(cm). 진짜 손이 이보다 멀면 차이만큼 복사본이 따라 나감 |
 | `duel.FPBladeClear` | 28 | 칼날이 시야를 지날 때 눈앞 최소 거리(cm). 칼이 눈을 스치며 화면을 덮던 것 방지. 0=끔 |
 | `duel.FPArmClear` / `FPArmPushMax` | 26 / 20 | 화면 앞쪽의 팔꿈치·위팔 중간·손·칼날이 눈에서 N cm 안이면 팔 복사본 전체를 시선 방향 앞으로 밀어냄(최대 N cm, 천천히 복귀). 디플렉트에서 팔뚝이 눈앞 13~17cm에 오던 것 방지. 0=끔 |
 | `duel.FPSwingTilt` / `FPSwingTiltEase` | 24 / 8 | 몽타주 중 칼이 화면 밖(어깨 뒤·머리 위)으로 나가면 팔 복사본 전체를 어깨 기준으로 최대 N° 기울여 칼을 화면에 넣음(손이 빠지거나 팔이 눈에 붙는 각도는 제외). 공격 시나리오 칼 노출 62→79% |

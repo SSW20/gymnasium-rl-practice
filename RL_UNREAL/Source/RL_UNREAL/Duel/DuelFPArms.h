@@ -45,6 +45,8 @@ private:
 	// The left hand relative to the right hand, from the last two-handed pose of the clips (start: the guard clip's grip, logged as fpgrip).
 	FTransform IdleGripL = FTransform(FRotator(-15.148f, -162.589f, 165.102f), FVector(4.745f, 8.613f, -10.562f));
 	bool bIdleGripL = true;
+	float SnapW = 0.f; // duel.FPSnap: how far the visible katana is on the real one (active window / contacts)
+	FVector SnapFollow = FVector::ZeroVector; // the copy moved toward a hand it could not reach while snapped
 	float CopyPush = 0.f; // the whole copy moved forward along the view (eased out) to keep the arms off the eye
 	FVector HandShiftLeft = FVector::ZeroVector; // of the free hand when the hands are apart
 };

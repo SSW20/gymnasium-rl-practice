@@ -13,6 +13,7 @@
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
 #include "TwoBoneIK.h"
+#include "AnimNotifyState_AttackTrace.h"
 
 static TAutoConsoleVariable<int32> CVarDuelFPArms(TEXT("duel.FPArms"), 1,
 	TEXT("First person: 1 draw first-person arms (a copy of the body's pose turned to the view and anchored at the eye, hands pulled into view; the body is hidden from the owner only); 0 the plain full-body view (stage 1)."));
@@ -65,6 +66,12 @@ static TAutoConsoleVariable<float> CVarDuelFPIdleBladePitch(TEXT("duel.FPIdleBla
 static TAutoConsoleVariable<float> CVarDuelFPIdleBladeYaw(TEXT("duel.FPIdleBladeYaw"), -12.f, TEXT("First-person ready stance: the blade points this far (deg) right of the view direction (negative: left, toward the centre)."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleBladeRoll(TEXT("duel.FPIdleBladeRoll"), 0.f, TEXT("First-person ready stance: turn of the blade about its own length (deg; the edge's facing)."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleBlend(TEXT("duel.FPIdleBlend"), 10.f, TEXT("First-person ready stance: blend speed in and out (a montage starting leaves it at this rate)."));
+static TAutoConsoleVariable<int32> CVarDuelFPSnap(TEXT("duel.FPSnap"), 1,
+	TEXT("First-person arms: 1 while hits are decided (a montage's AttackTrace window) and at contacts (guard, parry, deflect, blade clash) the visible katana is put on the real one (hand IK to the real hands; the copy follows forward only as far as a hand is out of reach), so what is seen is what is judged; 0 off."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapLead(TEXT("duel.FPSnapLead"), 0.12f, TEXT("First-person snap: ramp-in before the AttackTrace window starts (montage seconds; smoothstep, done by the window's first frame)."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapOut(TEXT("duel.FPSnapOut"), 0.15f, TEXT("First-person snap: ramp-out after the AttackTrace window / contact ends (montage seconds)."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapContact(TEXT("duel.FPSnapContact"), 0.35f, TEXT("First-person snap: parry / deflect montages hold the snap this long from their start (montage seconds); guard montages hold it throughout."));
+static TAutoConsoleVariable<float> CVarDuelFPSnapReach(TEXT("duel.FPSnapReach"), 53.f, TEXT("First-person snap: the copy's arm reach (cm); a real hand farther than this from the copy's shoulder moves the copy toward it by the difference."));
 static TAutoConsoleVariable<float> CVarDuelFPHeadDown(TEXT("duel.FPHeadDown"), 4.f, TEXT("First-person arms: the copy's head sits this far (cm) below the eye."));
 
 namespace
@@ -290,6 +297,39 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	// higher (duel.FPIdleHandLow), eased in and out with the other pulls.
 	const UAnimInstance* Anim = Body->GetAnimInstance();
 	const bool bIdle = Anim && !Anim->IsAnyMontagePlaying();
+	// Snap weight (duel.FPSnap): 1 inside a montage's AttackTrace window (ramped in before it, out after), and at contacts
+	// (guard held, the start of parry / deflect montages). Montage time, so the ramps scale with the play rate.
+	{
+		float Goal = 0.f;
+		const UAnimMontage* M = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+		if (CVarDuelFPSnap.GetValueOnGameThread() != 0 && M)
+		{
+			const float Pos = Anim->Montage_GetPosition(M);
+			const float Lead = FMath::Max(0.01f, CVarDuelFPSnapLead.GetValueOnGameThread()), Out = FMath::Max(0.01f, CVarDuelFPSnapOut.GetValueOnGameThread());
+			float PrevEnd = 0.f;
+			TArray<FVector2f, TInlineAllocator<4>> Windows;
+			for (const FAnimNotifyEvent& E : M->Notifies)
+				if (E.NotifyStateClass && E.NotifyStateClass->IsA<UAnimNotifyState_AttackTrace>()) Windows.Add(FVector2f(E.GetTriggerTime(), E.GetEndTriggerTime()));
+			Windows.Sort([](const FVector2f& A, const FVector2f& B) { return A.X < B.X; });
+			for (const FVector2f& Wd : Windows)
+			{
+				// The ramp starts no earlier than the previous window's end (fast follow-ups) or the montage start.
+				const float From = FMath::Max(Wd.X - Lead, PrevEnd);
+				if (Pos >= Wd.X && Pos <= Wd.Y) Goal = 1.f;
+				else if (Pos >= From && Pos < Wd.X) Goal = FMath::Max(Goal, FMath::SmoothStep(From, Wd.X, Pos));
+				else if (Pos > Wd.Y && Pos < Wd.Y + Out) Goal = FMath::Max(Goal, 1.f - FMath::SmoothStep(Wd.Y, Wd.Y + Out, Pos));
+				PrevEnd = Wd.Y;
+			}
+			const FString Name = M->GetName();
+			if (Fighter.IsGuardMontage(M)) Goal = FMath::Max(Goal, FMath::SmoothStep(0.f, Lead, Pos));
+			else if (Fighter.IsParryReaction(M) || Name.Contains(TEXT("Parry")) || Name.Contains(TEXT("Deflect")))
+			{
+				const float Hold = CVarDuelFPSnapContact.GetValueOnGameThread();
+				Goal = FMath::Max(Goal, Pos <= Hold ? FMath::SmoothStep(0.f, 0.05f, Pos) : 1.f - FMath::SmoothStep(Hold, Hold + Out, Pos));
+			}
+		}
+		SnapW = Goal;
+	}
 	const float HandLow = bIdle ? FMath::Min(CVarDuelFPHandLow.GetValueOnGameThread(), CVarDuelFPIdleHandLow.GetValueOnGameThread()) : CVarDuelFPHandLow.GetValueOnGameThread();
 	// View-space shift that brings a point inside the hand box (x: forward, y: right, z: up).
 	auto InBox = [&](const FVector& World)
@@ -546,6 +586,7 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			if (Lateral < ArmClear) Need = FMath::Max(Need, FMath::Sqrt(ArmClear * ArmClear - Lateral * Lateral) - X);
 		}
 		Need = FMath::Min(Need, CVarDuelFPArmPushMax.GetValueOnGameThread());
+		Need *= 1.f - SnapW; // the push moves the blade too: while snapped what is seen must be what is judged
 	}
 	CopyPush = Need >= CopyPush || Ease <= 0.f || DeltaSeconds <= 0.f ? Need : FMath::FInterpTo(CopyPush, Need, DeltaSeconds, Ease);
 	if (CopyPush > 0.1f) Mesh->SetWorldLocation(Mesh->GetComponentLocation() + Forward * CopyPush);
@@ -630,12 +671,65 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	TiltYaw = TiltEase > 0.f && DeltaSeconds > 0.f ? FMath::FInterpTo(TiltYaw, WantYaw, DeltaSeconds, TiltEase) : WantYaw;
 	if (FMath::Abs(TiltPitch) > 0.05f || FMath::Abs(TiltYaw) > 0.05f)
 	{
-		const FQuat Q = FQuat(Up, FMath::DegreesToRadians(TiltYaw)) * FQuat(Right, FMath::DegreesToRadians(TiltPitch));
+		const FQuat Q = FQuat(Up, FMath::DegreesToRadians(TiltYaw * (1.f - SnapW))) * FQuat(Right, FMath::DegreesToRadians(TiltPitch * (1.f - SnapW)));
 		const FVector Pivot = HeadTarget + Forward * CopyPush;
 		FTransform T = Mesh->GetComponentTransform();
 		T.SetLocation(Pivot + Q.RotateVector(T.GetLocation() - Pivot));
 		T.SetRotation(Q * T.GetRotation());
 		Mesh->SetWorldTransform(T);
+	}
+	// The visible katana on the real one (duel.FPSnap): the copy's hands go to the real hands by two-bone IK (poles at the
+	// real elbows); a real hand out of the copy's reach moves the whole copy toward it by the difference (in at once, out
+	// eased), so the blade's place and turn match the judged blade while the arms keep the copy's shoulders.
+	FVector WantFollow = FVector::ZeroVector;
+	const bool bArmBones = bHands && Mesh->GetBoneIndex(Lower[0]) != INDEX_NONE && Mesh->GetBoneIndex(Upper[0]) != INDEX_NONE
+		&& Mesh->GetBoneIndex(Lower[1]) != INDEX_NONE && Mesh->GetBoneIndex(Upper[1]) != INDEX_NONE
+		&& Body->GetBoneIndex(Hand[0]) != INDEX_NONE && Body->GetBoneIndex(Lower[0]) != INDEX_NONE && Body->GetBoneIndex(Lower[1]) != INDEX_NONE;
+	if (SnapW > 0.001f && bArmBones)
+	{
+		const FTransform BR = Body->GetBoneTransform(Body->GetBoneIndex(Hand[0])), BL = Body->GetBoneTransform(Body->GetBoneIndex(Hand[1]));
+		const FVector PoleR = Body->GetBoneTransform(Body->GetBoneIndex(Lower[0])).GetLocation(), PoleL = Body->GetBoneTransform(Body->GetBoneIndex(Lower[1])).GetLocation();
+		const FVector TargetR = FMath::Lerp(Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace).GetLocation(), BR.GetLocation(), SnapW);
+		const FVector Shoulder = Mesh->GetBoneTransformByName(Upper[0], EBoneSpaces::WorldSpace).GetLocation();
+		const float Over = FVector::Dist(Shoulder, TargetR) - CVarDuelFPSnapReach.GetValueOnGameThread();
+		if (Over > 0.f) WantFollow = (TargetR - Shoulder).GetSafeNormal() * Over;
+	}
+	SnapFollow = WantFollow.SizeSquared() >= SnapFollow.SizeSquared() || DeltaSeconds <= 0.f ? WantFollow : FMath::VInterpTo(SnapFollow, WantFollow, DeltaSeconds, 12.f);
+	if (!SnapFollow.IsNearlyZero(0.1f)) Mesh->SetWorldLocation(Mesh->GetComponentLocation() + SnapFollow);
+	if (SnapW > 0.001f && bArmBones)
+	{
+		auto SolveTo = [&](int32 Side, const FVector& Goal, const FQuat& GoalRot, const FVector& PoleAt, float Weight)
+		{
+			FTransform Root = Mesh->GetBoneTransformByName(Upper[Side], EBoneSpaces::WorldSpace);
+			FTransform Joint = Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace);
+			FTransform End = Mesh->GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace);
+			const FVector To = FMath::Lerp(End.GetLocation(), Goal, Weight);
+			const FQuat Rot = FQuat::Slerp(End.GetRotation(), GoalRot, Weight);
+			// The real elbow is the pole: the arm bends the way the judged arm does.
+			AnimationCore::SolveTwoBoneIK(Root, Joint, End, PoleAt, To, false, 1.0, 1.0);
+			End.SetRotation(Rot);
+			Mesh->SetBoneTransformByName(Upper[Side], Root, EBoneSpaces::WorldSpace);
+			Mesh->SetBoneTransformByName(Lower[Side], Joint, EBoneSpaces::WorldSpace);
+			Mesh->SetBoneTransformByName(Hand[Side], End, EBoneSpaces::WorldSpace);
+		};
+		const FTransform BR = Body->GetBoneTransform(Body->GetBoneIndex(Hand[0])), BL = Body->GetBoneTransform(Body->GetBoneIndex(Hand[1]));
+		SolveTo(0, BR.GetLocation(), BR.GetRotation(), Body->GetBoneTransform(Body->GetBoneIndex(Lower[0])).GetLocation(), SnapW);
+		// Two-handed: the left hand keeps the grip on the copy's hilt (off the right hand), so it cannot slip off the hilt
+		// when the right hand's IK falls a little short; one-handed: it goes to the real left hand.
+		if (FVector::Dist(BR.GetLocation(), BL.GetLocation()) < 15.f)
+		{
+			const FTransform L = BL.GetRelativeTransform(BR) * Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace);
+			SolveTo(1, L.GetLocation(), L.GetRotation(), Body->GetBoneTransform(Body->GetBoneIndex(Lower[1])).GetLocation(), 1.f);
+		}
+		else SolveTo(1, BL.GetLocation(), BL.GetRotation(), Body->GetBoneTransform(Body->GetBoneIndex(Lower[1])).GetLocation(), SnapW);
+		static int32 Every = 0;
+		if ((++Every % 15) == 0)
+		{
+			FTransform Vis;
+			const UStaticMeshComponent* RealSword = BodyKatana.Get();
+			const float Err = SwordTransform(Vis) && RealSword ? FVector::Dist(Vis.GetLocation(), RealSword->GetComponentLocation()) : -1.f;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric fpsnap w=%.2f follow=%.1f err=%.1f montage=%s"), SnapW, SnapFollow.Size(), Err, Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("-"));
+		}
 	}
 	MoveSlashFx(*Body, true);
 }
