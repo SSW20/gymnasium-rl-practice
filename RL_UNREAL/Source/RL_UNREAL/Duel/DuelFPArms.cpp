@@ -59,8 +59,8 @@ static TAutoConsoleVariable<float> CVarDuelFPShoulderBack(TEXT("duel.FPShoulderB
 static TAutoConsoleVariable<float> CVarDuelFPHeadBack(TEXT("duel.FPHeadBack"), 12.f, TEXT("First-person arms: the copy's head sits this far (cm) behind the eye, along the view."));
 static TAutoConsoleVariable<int32> CVarDuelFPIdlePose(TEXT("duel.FPIdlePose"), 1,
 	TEXT("First-person arms: 1 standing / moving (no montage) the arms hold the katana in a ready stance in front of the view, two-handed, blade forward and up (first-person games' idle weapon pose; the clip holds it low at the back hip, out of view); 0 the clip's pose pulled into the view."));
-static TAutoConsoleVariable<float> CVarDuelFPIdleFwd(TEXT("duel.FPIdleFwd"), 44.f, TEXT("First-person ready stance: the right hand this far (cm) in front of the eye."));
-static TAutoConsoleVariable<float> CVarDuelFPIdleRight(TEXT("duel.FPIdleRight"), 16.f, TEXT("First-person ready stance: the right hand this far (cm) right of the eye."));
+static TAutoConsoleVariable<float> CVarDuelFPIdleFwd(TEXT("duel.FPIdleFwd"), 36.f, TEXT("First-person ready stance: the right hand this far (cm) in front of the eye."));
+static TAutoConsoleVariable<float> CVarDuelFPIdleRight(TEXT("duel.FPIdleRight"), 4.f, TEXT("First-person ready stance: the right hand this far (cm) right of the eye."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleUp(TEXT("duel.FPIdleUp"), -32.f, TEXT("First-person ready stance: the right hand this far (cm) above the eye (negative: below)."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleBladePitch(TEXT("duel.FPIdleBladePitch"), 35.f, TEXT("First-person ready stance: the blade points this far (deg) up from the view direction."));
 static TAutoConsoleVariable<float> CVarDuelFPIdleBladeYaw(TEXT("duel.FPIdleBladeYaw"), -12.f, TEXT("First-person ready stance: the blade points this far (deg) right of the view direction (negative: left, toward the centre)."));
@@ -441,8 +441,11 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 		const float Rate = CVarDuelFPIdleBlend.GetValueOnGameThread();
 		const float Goal = (CVarDuelFPIdlePose.GetValueOnGameThread() != 0 && bIdle) ? 1.f : 0.f;
 		IdlePoseW = Rate > 0.f && DeltaSeconds > 0.f ? FMath::FInterpConstantTo(IdlePoseW, Goal, DeltaSeconds, Rate * 0.25f) : Goal;
-		// The left hand's grip on the hilt, relative to the right hand, from the last two-handed moment of the clips.
-		if (bHands)
+		// The left hand's grip on the hilt, relative to the right hand, taken only while a guard montage is held (both hands
+		// really on the hilt there). Taken from any frame with the hands close it caught hands passing each other in a dodge,
+		// and the stance after it held the left hand open beside the hilt.
+		const UAnimMontage* GuardM = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+		if (bHands && GuardM && Fighter.IsGuardPoseMontage(GuardM))
 		{
 			const FTransform BR = Body->GetBoneTransform(Body->GetBoneIndex(Hand[0])), BL = Body->GetBoneTransform(Body->GetBoneIndex(Hand[1]));
 			if (FVector::Dist(BR.GetLocation(), BL.GetLocation()) < 15.f)
@@ -495,7 +498,19 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			// hand along the hilt with its own turn.
 			{
 				const FTransform R = Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace);
-				if (bIdleGripL) { const FTransform L = IdleGripL * R; Solve(1, L.GetLocation(), L.GetRotation(), W); }
+				if (bIdleGripL)
+				{
+					const FTransform L = IdleGripL * R;
+					Solve(1, L.GetLocation(), L.GetRotation(), W);
+					// The grip check: the left hand's place against the guard clip's grip, in the right hand's frame (cm).
+					static int32 GripEvery = 0;
+					if (W > 0.5f && (++GripEvery % 15) == 0)
+					{
+						const FTransform RNow = Mesh->GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace), LNow = Mesh->GetBoneTransformByName(Hand[1], EBoneSpaces::WorldSpace);
+						UE_LOG(LogTemp, Display, TEXT("DuelMetric fpgrip err=%.1f w=%.2f montage=%s"), FVector::Dist(LNow.GetRelativeTransform(RNow).GetLocation(), IdleGripL.GetLocation()), W,
+							Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("-"));
+					}
+				}
 				else if (SwordTransform(Blade))
 				{
 					const float Low = Sword->GetStaticMesh()->GetBoundingBox().Min.Y;
