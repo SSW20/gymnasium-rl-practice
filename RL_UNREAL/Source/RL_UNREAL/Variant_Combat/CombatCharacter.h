@@ -21,6 +21,9 @@ DECLARE_LOG_CATEGORY_EXTERN(LogCombatCharacter, Log, All);
 class UNiagaraSystem;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FCombatParrySucceeded, AActor*, Attacker);
 
+/** What a played clip is, for the playable duel's motion arbiter (priority order: later = stronger). */
+enum class ECombatMotion : uint8 { Other, Locomotion, Guard, Attack, Dodge, Recoil, Parry, GuardHit, Hit, Groggy, Death };
+
 /**
  *  An enhanced Third Person Character with melee combat capabilities:
  *  - Combo attack string
@@ -395,6 +398,13 @@ public:
 	/** Set on the defender by its last successful parry: it emptied the attacker's posture (deflect). */
 	bool bLastParryDeflected = false;
 	bool IsParryReaction(const UAnimMontage* Montage) const { return Montage && Montage == ParryReactionMontage.Get(); }
+	/** Every clip this character starts goes through PlayMotion, tagged with what it is. The playable duel installs
+	 *  MotionRouter (DuelMotion: priorities and transition blends); unset (training, showcase) the clip plays directly. */
+	TFunction<UAnimMontage*(ACombatCharacter&, ECombatMotion, UAnimSequenceBase*, float BlendIn, float BlendOut, float Rate, int32 Loops, float Start)> MotionRouter;
+	UAnimMontage* PlayMotion(ECombatMotion Kind, UAnimSequenceBase* Clip, float BlendIn, float BlendOut, float Rate = 1.f, int32 Loops = 1, float Start = 0.f);
+	/** What the current motion is (kept by the router): ActiveMotion holds while ActiveMotionMontage is the active montage. */
+	ECombatMotion ActiveMotion = ECombatMotion::Other;
+	TWeakObjectPtr<UAnimMontage> ActiveMotionMontage;
 	float DeathSettleSeconds = 2.7f;
 	/** Playable duel: knockback a landed hit gives (cm/s; launch is the upward part). Training keeps the defaults. */
 	void SetHitKnockback(float Knockback, float Launch) { MeleeKnockbackImpulse = Knockback; MeleeLaunchImpulse = Launch; }

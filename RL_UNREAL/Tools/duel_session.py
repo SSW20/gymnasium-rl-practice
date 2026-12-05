@@ -74,6 +74,7 @@ def main():
             dists[(who, attack)].append(int(dist))
     summaries = re.findall(r"DuelMetric summary (.*)", text)
     results = re.findall(r"DuelResult (.*)", text)
+    smooth = smooth_report(text)
     report = {
         "tag": tag, "seconds": seconds,
         "windows": {"%s/%s" % k: v for k, v in sorted(windows.items())},
@@ -85,12 +86,32 @@ def main():
         "boss_decisions": len(re.findall(r"DuelBoss kind=", text)),
         "errors": [l for l in text.splitlines() if "Error" in l and "DuelMetric" not in l][:8],
         "shots": shots,
+        "smooth": smooth,
     }
     out = r"E:\EL\RL_UNREAL\Saved\DuelShots\%s_report.json" % tag
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=1, ensure_ascii=False)
-    print(json.dumps({k: report[k] for k in ("windows", "last_summary", "results", "lifts", "hitches", "boss_decisions", "errors")}, ensure_ascii=False))
+    print(json.dumps({k: report[k] for k in ("windows", "last_summary", "results", "lifts", "hitches", "boss_decisions", "errors", "smooth")}, ensure_ascii=False))
     print(out)
+
+def smooth_report(text, limit=None):
+    """Transition smoothness from DuelMetric transition lines: body (head/pelvis) and hand peak accelerations (m/s^2)
+    in the 0.3 s after each montage change; rough = body peak above the steady-motion p99 (median over rounds)."""
+    out = {}
+    for who in ("boss", "player"):
+        rows = [(f, t, float(b), float(h)) for f, t, b, h in re.findall(r"DuelMetric transition who=%s from=(\S+) to=(\S+) body=(\d+) hand=(\d+)" % who, text)]
+        steady = sorted(float(x) for x in re.findall(r"DuelMetric smooth who=%s .*?steady_body_p99=(\d+)" % who, text))
+        lim = limit or (steady[len(steady) // 2] if steady else 0)
+        if not rows:
+            continue
+        body = sorted(r[2] for r in rows); hand = sorted(r[3] for r in rows)
+        pct = lambda v, p: v[min(len(v) - 1, int(p * (len(v) - 1)))]
+        pairs = collections.Counter()
+        for f, t, b, h in rows:
+            if b > lim: pairs["%s>%s" % (f, t)] += 1
+        out[who] = {"n": len(rows), "rough": sum(r[2] > lim for r in rows), "limit": lim, "body_p50": pct(body, .5), "body_p90": pct(body, .9),
+                    "hand_p50": pct(hand, .5), "hand_p90": pct(hand, .9), "worst": pairs.most_common(6)}
+    return out
 
 if __name__ == "__main__":
     main()

@@ -534,7 +534,7 @@ bool ACombatCharacter::PlayDeathClip()
 	const TArray<TObjectPtr<UAnimSequenceBase>>& Pool = bBehind && DeathFromBehind.Num() ? DeathFromBehind : DeathFromFront;
 	if (!Anim || Pool.IsEmpty()) return false;
 	UAnimSequenceBase* Clip = Pool[DeathClipOverride >= 0 ? DeathClipOverride % Pool.Num() : FMath::RandRange(0, Pool.Num() - 1)];
-	UAnimMontage* Montage = Clip ? Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), 0.12f, 0.f, 1.f, 1) : nullptr;
+	UAnimMontage* Montage = Clip ? PlayMotion(ECombatMotion::Death, Clip, 0.12f, 0.f) : nullptr;
 	if (!Montage) return false;
 	SetAnimRootMotionTranslationScale(1.f);
 	// Hold the last (lying) pose instead of blending back to idle.
@@ -603,12 +603,20 @@ UAnimMontage* ACombatCharacter::PlayDodge(UAnimSequenceBase* Sequence)
 	{
 		return nullptr;
 	}
-	UAnimMontage* Montage = Anim->PlaySlotAnimationAsDynamicMontage(Sequence, TEXT("DefaultSlot"));
+	UAnimMontage* Montage = PlayMotion(ECombatMotion::Dodge, Sequence, 0.25f, 0.25f);
 	if (Montage)
 	{
 		ActiveDodge = Montage;
 	}
 	return Montage;
+}
+
+UAnimMontage* ACombatCharacter::PlayMotion(ECombatMotion Kind, UAnimSequenceBase* Clip, float BlendIn, float BlendOut, float Rate, int32 Loops, float Start)
+{
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (!Anim || !Clip) return nullptr;
+	if (MotionRouter) return MotionRouter(*this, Kind, Clip, BlendIn, BlendOut, Rate, Loops, Start);
+	return Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), BlendIn, BlendOut, Rate, Loops, -1.f, Start);
 }
 
 void ACombatCharacter::PlayHitReaction(AActor* Source)
@@ -631,7 +639,7 @@ void ACombatCharacter::PlayHitReaction(AActor* Source)
 		const int32 Sector = (FMath::RoundToInt(FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)) / 90.) + 4) % 4;
 		if (Sector && DirectionalHits[Sector - 1]) Reaction = DirectionalHits[Sector - 1];
 	}
-	if (Anim->PlaySlotAnimationAsDynamicMontage(Reaction, TEXT("DefaultSlot"), 0.04f, 0.10f))
+	if (PlayMotion(ECombatMotion::Hit, Reaction, 0.04f, 0.10f))
 	{
 		UE_LOG(LogCombatCharacter, Display, TEXT("Hit reaction: %s sequence=%s"),
 			*GetName(), *Reaction->GetName());
@@ -707,7 +715,7 @@ void ACombatCharacter::ReleaseDefense()
 		auto* Anim = GetMesh()->GetAnimInstance();
 		// Lower the sword with the transition clip when one is set; it never blocks actions (see ActionMontage).
 		if (Anim && GuardExit && !bGroggy && CurrentHP > 0.f && !UsesLeftGuard() && Anim->Montage_IsActive(Montage))
-			GuardExitMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardExit, TEXT("DefaultSlot"), GuardExitBlendIn, 0.2f, 1.f, 1);
+			GuardExitMontage = PlayMotion(ECombatMotion::Guard, GuardExit, GuardExitBlendIn, 0.2f);
 		else if (Anim) Anim->Montage_Stop(GuardBlendOut, Montage);
 		GuardPoseMontage.Reset();
 		GuardEnterMontage.Reset();
@@ -734,7 +742,7 @@ void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* O
 		{
 			// The raise clip's blend-out and the loop's blend-in must be equally long, or the base pose shows through mid-crossfade.
 			const float Handover = FMath::Max(GuardBlendIn, 0.12f);
-			GuardPoseMontage = GuardEnterMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardEnter, TEXT("DefaultSlot"), GuardEnterBlendIn, Handover, 1.f, 1);
+			GuardPoseMontage = GuardEnterMontage = PlayMotion(ECombatMotion::Guard, GuardEnter, GuardEnterBlendIn, Handover);
 			if (UAnimMontage* Enter = GuardEnterMontage.Get())
 			{
 				FOnMontageBlendingOutStarted BlendingOut;
@@ -749,7 +757,7 @@ void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* O
 			}
 		}
 		GuardEnterMontage.Reset();
-		GuardPoseMontage = Anim->PlaySlotAnimationAsDynamicMontage(GuardPose, TEXT("DefaultSlot"), FMath::Max(BlendInSeconds, GuardBlendIn), GuardBlendOut, 1.f, 100);
+		GuardPoseMontage = PlayMotion(ECombatMotion::Guard, GuardPose, FMath::Max(BlendInSeconds, GuardBlendIn), GuardBlendOut, 1.f, 100);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Guard pose started: %s"), *GuardPose->GetName());
 	}
 }
@@ -785,7 +793,7 @@ bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 		if (!Reaction) Reaction = GuardHits[(UsesLeftGuard() ? 2 : 0) + FMath::RandRange(0, 1)].Get();
 		if (Reaction)
 		{
-			GuardHitMontage = Anim->PlaySlotAnimationAsDynamicMontage(Reaction, TEXT("DefaultSlot"), 0.04f, 0.08f);
+			GuardHitMontage = PlayMotion(ECombatMotion::GuardHit, Reaction, 0.04f, 0.08f);
 			ReturnToGuardAfter(*Anim, GuardHitMontage.Get());
 			UE_LOG(LogCombatCharacter, Display, TEXT("Guard hit reaction: %s"), *Reaction->GetName());
 		}
@@ -832,15 +840,16 @@ void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, f
 	ActiveDodge.Reset();
 	ActiveAttackTraceWindow.Reset();
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
-	if (Anim) Anim->Montage_Stop(0.05f);
+	// The stagger replaces whatever plays (same slot); only without one (or without the duel router) stop everything here.
+	if (Anim && (!MotionRouter || !(BreakClip || GroggyClip))) Anim->Montage_Stop(0.05f);
 	GetCharacterMovement()->StopMovementImmediately();
 	// Playable duel: a guard-break stagger instead of standing idle. Its root motion is scaled down so the fighter stays
 	// about where it broke (training had no knockback here); the scale is restored as soon as the stagger ends or is cut.
 	UAnimSequenceBase* Clip = BreakClip ? BreakClip : GroggyClip.Get();
 	BreakRate = FMath::Max(BreakRate, 0.1f);
 	float Hold = GroggySeconds;
-	if (UAnimMontage* Stagger = Anim && Clip ? Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"),
-		BreakClip ? 0.06f : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, -1.f, BreakClip ? BreakStart : 0.f) : nullptr)
+	if (UAnimMontage* Stagger = Anim && Clip ? PlayMotion(ECombatMotion::Groggy, Clip,
+		BreakClip ? 0.06f : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
 	{
 		SetAnimRootMotionTranslationScale(GroggyRootScale);
 		FOnMontageBlendingOutStarted Restore;
@@ -928,7 +937,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	}
 	if (!ReactionMontage && bLastParryDeflected && DeflectParryClip)
 	{
-		ReactionMontage = Anim->PlaySlotAnimationAsDynamicMontage(DeflectParryClip, TEXT("DefaultSlot"), 0.06f, 0.25f);
+		ReactionMontage = PlayMotion(ECombatMotion::Parry, DeflectParryClip, 0.06f, 0.25f);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Deflect reaction: %s"), *DeflectParryClip->GetName());
 	}
 	if (!ReactionMontage && ParrySuccessSequence)
@@ -937,8 +946,8 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 		if (!Reaction) Reaction = BasicParries[(UsesLeftGuard() ? 3 : 0) + FMath::RandRange(0, 2)].Get();
 		if (!Reaction) Reaction = ParrySuccessSequence.Get();
 		const float Start = ParryReactionOverride ? ParryReactionStart : 0.f;
-		ReactionMontage = Anim->PlaySlotAnimationAsDynamicMontage(Reaction, TEXT("DefaultSlot"),
-			Start > 0.f ? 0.08f : ParryReactionBlendIn, 0.25f, ParryReactionRate, 1, -1.f, Start);
+		ReactionMontage = PlayMotion(ECombatMotion::Parry, Reaction,
+			Start > 0.f ? 0.08f : ParryReactionBlendIn, 0.25f, ParryReactionRate, 1, Start);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Parry reaction: %s"), *Reaction->GetName());
 	}
 	if (bParryKeepsAttack) ParryReactionMontage = ReactionMontage;

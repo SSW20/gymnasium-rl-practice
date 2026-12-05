@@ -1,5 +1,6 @@
 #include "Duel/DuelGameMode.h"
 
+#include "Duel/DuelMotion.h"
 #include "CombatCharacter.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -236,11 +237,11 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 			if (Instance && !Winner->bGroggy)
 			{
 				bSheathed = true;
-				if (UAnimMontage* Loco = Winner->LocomotionMontage.Get()) Instance->Montage_Stop(0.3f, Loco);
+				if (UAnimMontage* Loco = Winner->LocomotionMontage.Get()) DuelMotion::Stop(*Winner, Loco, 0.3f);
 				Winner->ReleaseDefense();
 				static const TCHAR* Path = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Common/EquipAndUnarm/GhostSamurai_APose_Unarm_1_Root.GhostSamurai_APose_Unarm_1_Root");
 				UAnimSequenceBase* Clip = LoadObject<UAnimSequenceBase>(nullptr, Path);
-				if (UAnimMontage* Sheath = Clip ? Instance->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), 0.3f, 0.f) : nullptr)
+				if (UAnimMontage* Sheath = Clip ? DuelMotion::Play(*Winner, ECombatMotion::Other, Clip, 0.3f, 0.f) : nullptr)
 				{
 					if (FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Sheath)) Playing->bEnableAutoBlendOut = false;
 					UE_LOG(LogTemp, Display, TEXT("DuelVictory sheath %s"), *Winner->GetName());
@@ -281,6 +282,10 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	TrackWindows(*Player, *Boss, PlayerLog, PlayerWindow, 1);
 	TrackTurn(*Boss, BossTurn, DeltaSeconds);
 	TrackTurn(*Player, PlayerTurn, DeltaSeconds);
+	DuelMotion::Tick(*Boss);
+	DuelMotion::Tick(*Player);
+	TrackSmooth(*Boss, BossTurn, DeltaSeconds);
+	TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
 	if (GetWorld()->GetTimeSeconds() >= NextSummary)
 	{
 		if (NextSummary > 0.0) LogSummary();
@@ -466,9 +471,93 @@ void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, floa
 	}
 }
 
+namespace
+{
+FString MotionLabel(const UAnimMontage* Montage)
+{
+	if (!Montage) return TEXT("base");
+	if (!Montage->SlotAnimTracks.IsEmpty() && !Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.IsEmpty())
+		if (const UAnimSequenceBase* Clip = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference())
+			if (Montage->GetOutermost() == GetTransientPackage()) return Clip->GetName().Replace(TEXT("GhostSamurai_"), TEXT("")).Replace(TEXT("_Root"), TEXT(""));
+	return Montage->GetName().Replace(TEXT("AM_Boss_"), TEXT(""));
+}
+
+float Percentile(TArray<float> Values, float P)
+{
+	if (Values.IsEmpty()) return 0.f;
+	Values.Sort();
+	return Values[FMath::Clamp(int32(P * (Values.Num() - 1)), 0, Values.Num() - 1)];
+}
+}
+
+void ADuelGameMode::FlushTransition(FTurnTrack& Track, const TCHAR* Who)
+{
+	if (Track.TransAt < 0.0) return;
+	Track.TransBodyPeaks.Add(Track.TransBody);
+	Track.TransHandPeaks.Add(Track.TransHand);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric transition who=%s from=%s to=%s body=%.0f hand=%.0f"), Who, *Track.TransFrom, *Track.TransTo, Track.TransBody, Track.TransHand);
+	Track.TransAt = -1.0;
+}
+
+void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds)
+{
+	// Accelerations in m/s^2 from the second difference of bone positions in component space (what the eye sees on the body,
+	// independent of the capsule moving). Frames during hit stop are skipped (tiny delta time).
+	USkeletalMeshComponent* Mesh = Fighter.GetMesh();
+	const UAnimInstance* Instance = Mesh ? Mesh->GetAnimInstance() : nullptr;
+	if (!Instance || DeltaSeconds < 0.004f || bHitStopping || Fighter.GetHealthForShowcase() <= 0.f) { Track.BoneFrames = 0; return; }
+	const TCHAR* Who = &Track == &BossTurn ? TEXT("boss") : TEXT("player");
+	static const FName Names[3] = {TEXT("head"), TEXT("pelvis"), TEXT("hand_r")};
+	float Accel[3] = {};
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const FVector P = Mesh->GetBoneLocation(Names[i], EBoneSpaces::ComponentSpace);
+		if (Track.BoneFrames >= 2) Accel[i] = float((P - 2.0 * Track.Bones[i][0] + Track.Bones[i][1]).Size() / (DeltaSeconds * DeltaSeconds) / 100.0);
+		Track.Bones[i][1] = Track.Bones[i][0];
+		Track.Bones[i][0] = P;
+	}
+	Track.BoneFrames = FMath::Min(Track.BoneFrames + 1, 2);
+	const float Body = FMath::Max(Accel[0], Accel[1]), Hand = Accel[2];
+	const double Now = GetWorld()->GetTimeSeconds();
+	UAnimMontage* Active = Instance->GetCurrentActiveMontage();
+	if (Track.bHadActive && Active != Track.LastActive.Get())
+	{
+		FlushTransition(Track, Who);
+		Track.TransFrom = MotionLabel(Track.LastActive.Get());
+		Track.TransTo = MotionLabel(Active);
+		Track.TransAt = Now;
+		Track.TransBody = Track.TransHand = 0.f;
+	}
+	Track.LastActive = Active;
+	Track.bHadActive = true;
+	if (Track.BoneFrames < 2) return;
+	if (Track.TransAt >= 0.0 && Now - Track.TransAt <= 0.3)
+	{
+		Track.TransBody = FMath::Max(Track.TransBody, Body);
+		Track.TransHand = FMath::Max(Track.TransHand, Hand);
+	}
+	else
+	{
+		FlushTransition(Track, Who);
+		Track.SteadyBody.Add(Body);
+		Track.SteadyHand.Add(Hand);
+	}
+}
+
 void ADuelGameMode::LogSummary()
 {
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric drawngap frames=%d close=%d min=%.0f"), DrawnFrames, DrawnClose, DrawnMin < 1e8f ? DrawnMin : -1.f);
+	for (int32 Who = 0; Who < 2; ++Who)
+	{
+		const FTurnTrack& T = Who == 0 ? BossTurn : PlayerTurn;
+		// A transition is "rough" when its body peak exceeds the 99th percentile of the body's own motion outside transitions.
+		const float Limit = Percentile(T.SteadyBody, 0.99f);
+		int32 Rough = 0;
+		for (float Peak : T.TransBodyPeaks) Rough += Peak > Limit;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric smooth who=%s transitions=%d rough=%d body_p50=%.0f body_p90=%.0f hand_p90=%.0f steady_body_p99=%.0f steady_hand_p99=%.0f"),
+			Who == 0 ? TEXT("boss") : TEXT("player"), T.TransBodyPeaks.Num(), Rough, Percentile(T.TransBodyPeaks, 0.5f), Percentile(T.TransBodyPeaks, 0.9f),
+			Percentile(T.TransHandPeaks, 0.9f), Limit, Percentile(T.SteadyHand, 0.99f));
+	}
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;

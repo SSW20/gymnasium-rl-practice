@@ -1,5 +1,6 @@
 #include "Duel/DuelRules.h"
 
+#include "Duel/DuelMotion.h"
 #include "Animation/AnimMontage.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "CombatCharacter.h"
@@ -93,6 +94,7 @@ int32 GroupOf(int32 Action)
 void Prepare(ACombatCharacter& Character)
 {
 	Character.GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	DuelMotion::Install(Character);
 	if (UAnimInstance* Instance = Anim(Character)) Instance->SetRootMotionMode(ERootMotionMode::RootMotionFromMontagesOnly);
 	// Death: the bundle's Die clips (falls in about 2.5 s, then lies still) instead of an instant ragdoll.
 	static IConsoleVariable* Clips = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeathClips"), 1,
@@ -202,7 +204,7 @@ UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog&
 	auto* Montage = LoadObject<UAnimMontage>(nullptr, *Path);
 	UAnimInstance* Instance = Anim(Character);
 	if (CooldownLeft(Character.GetWorld(), Log, Action) > 0.f) return nullptr;
-	if (!Montage || !Instance || Instance->Montage_Play(Montage, Rate) <= 0.f) return nullptr;
+	if (!Montage || !Instance || !DuelMotion::PlayMontage(Character, ECombatMotion::Attack, Montage, Rate)) return nullptr;
 	if (const float Cool = Cooldown(Action); Cool > 0.f) Log.ReadyAt[Action] = Character.GetWorld()->GetTimeSeconds() + Cool;
 	for (int32 Section = 0; Section < Montage->GetNumSections(); ++Section)
 	{

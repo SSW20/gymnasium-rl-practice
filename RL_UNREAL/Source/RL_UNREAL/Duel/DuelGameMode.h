@@ -97,7 +97,19 @@ private:
 		FString LiftStart;
 		float LiftGap = 0.f;
 		float LiftVz = 0.f;
+		// Transition smoothness: acceleration of the body (head, pelvis) and the sword hand in the mesh's own space, peak
+		// over the 0.3 s after the active montage changes vs. every other frame (pops = unexplained jolts).
+		FVector Bones[3][2];
+		int32 BoneFrames = 0;
+		TWeakObjectPtr<UAnimMontage> LastActive;
+		bool bHadActive = false;
+		FString TransFrom, TransTo;
+		double TransAt = -1.0;
+		float TransBody = 0.f, TransHand = 0.f;
+		TArray<float> TransBodyPeaks, TransHandPeaks, SteadyBody, SteadyHand;
 	};
+	void TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, float DeltaSeconds);
+	void FlushTransition(FTurnTrack& Track, const TCHAR* Who);
 	FWindowTrack BossWindow, PlayerWindow;
 	FTurnTrack BossTurn, PlayerTurn;
 	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {}, Cut[2] = {};

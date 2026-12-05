@@ -1,4 +1,5 @@
 #include "Duel/DuelPlayerController.h"
+#include "Duel/DuelMotion.h"
 #include "Camera/PlayerCameraManager.h"
 
 #include "Animation/AnimInstance.h"
@@ -514,7 +515,7 @@ bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 		LastActionText = FString::Printf(TEXT("%s cooling down (%.1f s)"), OpeningAttacks[Action], Left);
 		return false;
 	}
-	if (bCancel) Anim(Fighter)->Montage_Stop(0.2f, Gm->PlayerLog.Attack.Get());
+	if (bCancel) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
@@ -534,7 +535,7 @@ void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
 	// Mid parry motion the guard can be re-pressed at once to parry the attack's next hit too.
 	const bool bReParry = Fighter.IsParryReaction(Fighter.ActionMontage(Anim(Fighter)));
 	if (!CanAct(Fighter) && !bCancel && !bReParry) return;
-	if (bCancel && Gm) Anim(Fighter)->Montage_Stop(0.2f, Gm->PlayerLog.Attack.Get());
+	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	FaceBoss(Fighter);
 	if (Fighter.PressDefense())
 	{
@@ -548,7 +549,7 @@ bool ADuelPlayerController::Dodge(ACombatCharacter& Fighter, int32 Direction)
 	ADuelGameMode* Gm = Mode();
 	const bool bCancel = CanCancel(Fighter);
 	if (!CanAct(Fighter) && !bCancel) { NoteBusyPress(Fighter, -1, Direction); return false; }
-	if (bCancel && Gm) Anim(Fighter)->Montage_Stop(0.2f, Gm->PlayerLog.Attack.Get());
+	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
@@ -639,7 +640,7 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	if (Fighter.GuardPose != GuardLoop && GuardLoop) Fighter.GuardPose = GuardLoop;
 	if (Mode == 0)
 	{
-		if (UAnimMontage* Loco = Fighter.LocomotionMontage.Get()) { Instance->Montage_Stop(0.22f, Loco); Fighter.LocomotionMontage.Reset(); }
+		if (UAnimMontage* Loco = Fighter.LocomotionMontage.Get()) { DuelMotion::Stop(Fighter, Loco, 0.22f); Fighter.LocomotionMontage.Reset(); }
 		LocoKey = Key;
 		return false;
 	}
@@ -648,7 +649,7 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	{
 		if (UAnimSequenceBase* Sequence = LoadMove(Mode, Dir))
 		{
-			Fighter.LocomotionMontage = Instance->PlaySlotAnimationAsDynamicMontage(Sequence, TEXT("DefaultSlot"), 0.2f, 0.22f, 1.f, 100000);
+			Fighter.LocomotionMontage = DuelMotion::Play(Fighter, ECombatMotion::Locomotion, Sequence, 0.2f, 0.22f, 1.f, 100000);
 			LocoKey = Key;
 		}
 	}
@@ -721,7 +722,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	// Movement input in an attack's recovery tail cuts it (duel.PlayerRecoveryCancel).
 	const bool bMoveKey = KeyDown(EKeys::W) || KeyDown(EKeys::A) || KeyDown(EKeys::S) || KeyDown(EKeys::D);
 	if (bMoveKey && !CanAct(*Fighter) && InRecovery(*Fighter))
-		if (UAnimInstance* Instance = Fighter->GetMesh()->GetAnimInstance()) Instance->Montage_Stop(0.25f, Gm->PlayerLog.Attack.Get());
+		DuelMotion::Stop(*Fighter, Gm->PlayerLog.Attack.Get(), 0.25f);
 	if (CanAct(*Fighter))
 	{
 		const float Forward = (KeyDown(EKeys::W) ? 1.f : 0.f) - (KeyDown(EKeys::S) ? 1.f : 0.f);

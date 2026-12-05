@@ -92,6 +92,9 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.DodgePunishLead` / `DodgePunishRange` | 0.6 / 350 | 회피당한 공격자의 체간 감소는 실제로 피했을 때만: 공격 중 타격 구간이 열려 있거나 이 시간(초) 안에 열리고, 거리 이내이며, 타격 구간당 한 번 (아무 때나 구르면 깎이던 문제) |
 | `duel.InputBuffer` | 0.35 | 동작 중 누른 공격·회피를 이 시간(초) 동안 기억했다가 움직일 수 있게 되면 실행 |
 | `duel.PlayerRecoveryCancel` | 0.35 | 플레이어 공격이 마지막 타격 후 이 시간(초)이 지나면 후딜(칼 거두기)을 공격·회피·가드·이동으로 끊을 수 있음 (-1이면 끔) |
+| `duel.MotionArbiter` | 1 | 모든 모션(공격·회피·걷기·가드·패링·피격·그로기·사망)을 한 곳(DuelMotion)에서 재생: 우선순위(사망 > 그로기/deflect > 피격 > 패링·가드피격 > 공격·회피 > 가드 > 걷기)와 "무엇에서 무엇으로" 가는지에 따른 전환 시간. 0이면 예전처럼 각자 직접 재생 (생성 때 읽음) |
+| `duel.MotionBlendScale` / `MotionEndBlend` / `HitHold` | 1 / 0.35 / 0.3 | 전환 시간 배율 / 공격 끝에서 기본 자세로 넘어가는 시간(초) / 피격 모션이 이 시간 안에는 다시 처음부터 재생되지 않음 |
+| `duel.Inertialize` | 0 | 1: 전환을 크로스페이드 대신 관성 블렌드로 (듀얼 AnimBP의 Inertialization 노드 필요) |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |

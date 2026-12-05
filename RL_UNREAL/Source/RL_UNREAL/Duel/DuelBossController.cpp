@@ -1,5 +1,6 @@
 #include "Duel/DuelBossController.h"
 
+#include "Duel/DuelMotion.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "BehaviorTree/BehaviorTree.h"
@@ -178,8 +179,8 @@ void CutParriedAttack(UWorld& World, ACombatCharacter& Attacker, UAnimMontage* A
 	static const float Contacts[2] = {10.f / 30.f, 5.f / 30.f}; // contact frames of the deflect pairs (CombatShowcase)
 	UAnimSequenceBase* Recoil = Hold > 0.f ? LoadObject<UAnimSequenceBase>(nullptr,
 		*FString::Printf(TEXT("/Game/CombatSandbox/AS_Deflect_Attacker_%s"), Clips[bRight])) : nullptr;
-	UAnimMontage* Playing = Recoil ? Instance->PlaySlotAnimationAsDynamicMontage(Recoil, TEXT("DefaultSlot"), 0.08f, 0.30f, 1.f, 1, -1.f, Contacts[bRight]) : nullptr;
-	if (!Playing) { Instance->Montage_Stop(0.10f, Attack); return; }
+	UAnimMontage* Playing = Recoil ? DuelMotion::Play(Attacker, ECombatMotion::Recoil, Recoil, 0.08f, 0.30f, 1.f, 1, Contacts[bRight]) : nullptr;
+	if (!Playing) { DuelMotion::Stop(Attacker, Attack, 0.10f); return; }
 	TWeakObjectPtr<UAnimInstance> WeakInstance = Instance;
 	TWeakObjectPtr<UAnimMontage> WeakMontage = Playing;
 	World.GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateLambda([WeakInstance, WeakMontage]
@@ -432,7 +433,7 @@ void ADuelBossController::DoChain()
 	LastDecision = FString::Printf(TEXT("chain %d: %s"), Steps, Names[Action]);
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=2 action=%d (%s)"), Action, *LastDecision);
 	if (Action == 0) return;
-	if (UAnimInstance* Instance = Anim(*Boss.Get())) Instance->Montage_Stop(0.30f, Log.Attack.Get());
+	DuelMotion::Stop(*Boss.Get(), Log.Attack.Get(), 0.30f);
 	Log.ChainEnds.Reset();
 	Move = Action >= 2 ? Action : 0;
 	NextDecision = Now + DecisionInterval;
@@ -511,7 +512,7 @@ void ADuelBossController::UpdateLocomotion()
 	UAnimMontage* Loco = B->LocomotionMontage.Get();
 	if (!bMoving)
 	{
-		if (Loco) Instance->Montage_Stop(0.25f, Loco);
+		if (Loco) DuelMotion::Stop(*B, Loco, 0.25f);
 		B->LocomotionMontage.Reset();
 		LocoMove = 0;
 		return;
@@ -522,7 +523,7 @@ void ADuelBossController::UpdateLocomotion()
 	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
 		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/Walk/%s.%s"), *Name, *Name));
 	const float Rate = CVarDuelBossMoveSpeed.GetValueOnGameThread() / 176.5f;
-	B->LocomotionMontage = Sequence ? Instance->PlaySlotAnimationAsDynamicMontage(Sequence, TEXT("DefaultSlot"), 0.2f, 0.25f, Rate, 100000) : nullptr;
+	B->LocomotionMontage = Sequence ? DuelMotion::Play(*B, ECombatMotion::Locomotion, Sequence, 0.2f, 0.25f, Rate, 100000) : nullptr;
 	LocoMove = Move;
 }
 
