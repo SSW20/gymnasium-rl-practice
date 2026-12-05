@@ -81,6 +81,11 @@ private:
 	float Distance = 0.f;
 	/** Facing turn toward the player (eased spring, duel.TurnSpring). */
 	DuelRules::FYawSpring Facing;
+	/** Turn-in-place clip playing (duel.BossTurnInPlace): its root motion turns the boss, stopped once it faces the player. */
+	TWeakObjectPtr<UAnimMontage> TurnMontage;
+	float TurnSign = 0.f;
+	/** Starts / ends the turn-in-place clip; true while it turns the boss. */
+	bool UpdateTurnInPlace(ACombatCharacter& B, float Error);
 	FVector Toward = FVector::ZeroVector;
 	TWeakObjectPtr<ACombatCharacter> Boss;
 	TWeakObjectPtr<ACombatCharacter> Player;

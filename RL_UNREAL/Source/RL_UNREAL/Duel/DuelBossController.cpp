@@ -24,6 +24,12 @@
 
 static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
+static TAutoConsoleVariable<int32> CVarDuelBossTurnInPlace(TEXT("duel.BossTurnInPlace"), 1,
+	TEXT("1: standing still with the player more than duel.BossTurnMin degrees off, the boss turns with the bundle's turn clips (TurnL/R 90 / 180, root motion: the feet step round) instead of pivoting on the spot; any action cuts the clip."));
+static TAutoConsoleVariable<float> CVarDuelBossTurnMin(TEXT("duel.BossTurnMin"), 50.f, TEXT("Facing error (degrees) from which a standing boss turns with a turn clip."));
+static TAutoConsoleVariable<float> CVarDuelBossTurnClipAssist(TEXT("duel.BossTurnClipAssist"), 0.75f,
+	TEXT("Share of duel.BossTurnRate the facing assist adds on top of a turn clip's root motion."));
+static TAutoConsoleVariable<float> CVarDuelBossTurnClipRate(TEXT("duel.BossTurnClipRate"), 1.3f, TEXT("Play rate of the boss's turn-in-place clips."));
 static TAutoConsoleVariable<float> CVarDuelBossTurnRate(TEXT("duel.BossTurnRate"), 480.f, TEXT("Degrees per second the boss turns toward the player when free (0 = snap)."));
 // Attack tempo by phase instead of one slow-motion rate: a slow, readable wind-up, a crisp swing, a moderate recovery.
 static TAutoConsoleVariable<int32> CVarDuelBossTempo(TEXT("duel.BossTempo"), 1, TEXT("1: boss attack play rate follows the phase (WindupRate / SwingRate / RecoverRate); 0: constant AttackRate."));
@@ -363,9 +369,51 @@ void ADuelBossController::Refresh()
 	// in on top of the clip (it used to wait for the clip's end, so the next attack started facing away).
 	const float Rate = CVarDuelBossTurnRate.GetValueOnGameThread();
 	if (Toward.IsNearlyZero()) {}
-	else if (!IsBlocked()) { Facing.StopAssist(); B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate), 0.f)); }
+	else if (!IsBlocked())
+	{
+		const float Error = FRotator::NormalizeAxis(Toward.Rotation().Yaw - B.GetActorRotation().Yaw);
+		if (!UpdateTurnInPlace(B, Error) && (Facing.StopAssist(), true))
+			B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate), 0.f));
+	}
 	else if (const float Freedom = Now >= FrozenUntil && !B.bGroggy ? DuelMotion::TurnFreedom(B) : 0.f; Freedom > 0.f)
 		B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate * Freedom), 0.f));
+}
+
+bool ADuelBossController::UpdateTurnInPlace(ACombatCharacter& B, float Error)
+{
+	UAnimInstance* Instance = Anim(B);
+	if (!Instance) return false;
+	UAnimMontage* Turning = TurnMontage.Get();
+	if (Turning && !Instance->Montage_IsActive(Turning)) { TurnMontage.Reset(); Turning = nullptr; }
+	if (Turning)
+	{
+		// Facing the player (or past it): hand back to the eased facing spring.
+		const FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Turning);
+		if (Playing && !Playing->IsStopped() && (FMath::Abs(Error) < 12.f || FMath::Sign(Error) != TurnSign || Move != 0))
+		{
+			DuelMotion::Stop(B, Turning, 0.25f);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace end=%.0f"), Error);
+		}
+		if (!Playing || Playing->IsStopped()) return false; // blending out: the facing spring takes over
+		// The clip alone turns ~90 deg in 0.7 s: attacks started facing away (whiffs 1/6 -> 5/7). The eased facing assist runs on
+		// top of the clip's root motion, so the turn completes about as fast as the plain pivot while the feet step round.
+		const float Target = B.GetActorRotation().Yaw + Error;
+		B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Target, GetWorld()->GetDeltaSeconds(),
+			CVarDuelBossTurnRate.GetValueOnGameThread() * CVarDuelBossTurnClipAssist.GetValueOnGameThread()), 0.f));
+		return true;
+	}
+	if (CVarDuelBossTurnInPlace.GetValueOnGameThread() == 0 || FMath::Abs(Error) < CVarDuelBossTurnMin.GetValueOnGameThread()
+		|| Move != 0 || LocoMove != 0 || B.bGroggy || Instance->GetCurrentActiveMontage()) return false;
+	const TCHAR* Clip = Error > 0.f ? (Error > 135.f ? TEXT("TurnR180") : TEXT("TurnR90")) : (Error < -135.f ? TEXT("TurnL180") : TEXT("TurnL90"));
+	const FString Name = FString::Printf(TEXT("GhostSamurai_APose_%s_Root"), Clip);
+	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/%s.%s"), *Name, *Name));
+	UAnimMontage* Montage = Sequence ? DuelMotion::Play(B, ECombatMotion::Locomotion, Sequence, 0.2f, 0.25f, CVarDuelBossTurnClipRate.GetValueOnGameThread()) : nullptr;
+	if (!Montage) return false;
+	TurnMontage = Montage;
+	TurnSign = FMath::Sign(Error);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace clip=%s error=%.0f"), Clip, Error);
+	return true;
 }
 
 bool ADuelBossController::IsBlocked()
@@ -374,7 +422,9 @@ bool ADuelBossController::IsBlocked()
 	if (!bValid) return true;
 	UAnimInstance* Instance = Anim(*Boss.Get());
 	if (Now < FrozenUntil || CVarDuelBossIdle.GetValueOnGameThread() != 0) return true; // the boss stands still for the first seconds of the fight
-	return Boss->bGroggy || (Instance && Boss->ActionMontage(Instance)); // the guard-lower clip never blocks a decision
+	// The guard-lower clip and the turn-in-place clip never block a decision.
+	const UAnimMontage* Action = Instance ? Boss->ActionMontage(Instance) : nullptr;
+	return Boss->bGroggy || (Action && Action != TurnMontage.Get());
 }
 
 bool ADuelBossController::InCooldown()
