@@ -106,6 +106,34 @@ void Prepare(ACombatCharacter& Character)
 	Character.GroggyClip = Stagger->GetInt() != 0 ? LoadObject<UAnimSequenceBase>(nullptr,
 		TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Broken_Root.GhostSamurai_DefenseR_Broken_Root")) : nullptr;
 	Character.GroggyRootScale = StaggerScale->GetFloat();
+	// Parry (duel.ParryMode 1): a parry drains the attacker's posture and its attack goes on; only the parry that empties the
+	// posture is a deflect — the attacker's deflect-fail clip (its sword knocked away, then the stumble) for its whole length
+	// instead of the stagger, the defender's big R2L parry. The defender's ordinary parry motion plays slower and cuts in sooner.
+	static IConsoleVariable* ParryMode = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.ParryMode"), 1,
+		TEXT("1: a parry drains posture without cutting the attack, the posture-breaking parry is a long deflect; 0: every parry cuts the attack (duel.ParryRecoil). Read at spawn."));
+	static IConsoleVariable* ParryRate = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.ParryMotionRate"), 0.75f,
+		TEXT("Play rate of the defender's parry motion (DefenseR/L_Parry01-03, 0.6-0.8 s at 1). Read at spawn."));
+	static IConsoleVariable* ParryBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.ParryBlendIn"), 0.06f,
+		TEXT("Blend-in of the defender's parry motion (template 0.25, which hid most of the short clip). Read at spawn."));
+	static IConsoleVariable* DeflectRate = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeflectRate"), 0.9f,
+		TEXT("Play rate of the deflected attacker's deflect-fail clip (1.7-1.9 s from contact at 1). Read at spawn."));
+	Character.bParryKeepsAttack = ParryMode->GetInt() != 0;
+	Character.ParryReactionRate = Character.bParryKeepsAttack ? FMath::Max(0.1f, ParryRate->GetFloat()) : 1.f;
+	Character.ParryReactionBlendIn = Character.bParryKeepsAttack ? ParryBlend->GetFloat() : 0.25f;
+	Character.BreakDeflectRate = DeflectRate->GetFloat();
+	Character.BreakDeflectClips.Reset();
+	Character.DeflectParryClip = nullptr;
+	if (Character.bParryKeepsAttack)
+	{
+		// [0] blade on the attacker's left, [1] right; contact frames of the bundle's deflect pairs (CombatShowcase).
+		for (const TCHAR* Clip : {TEXT("LAttack_RFail"), TEXT("RAttack_LFail")})
+			Character.BreakDeflectClips.Add(LoadObject<UAnimSequenceBase>(nullptr, *FString::Printf(TEXT("/Game/CombatSandbox/AS_Deflect_Attacker_%s"), Clip)));
+		Character.BreakDeflectStarts[0] = 10.f / 30.f;
+		Character.BreakDeflectStarts[1] = 5.f / 30.f;
+		if (!Character.BreakDeflectClips[0] || !Character.BreakDeflectClips[1]) Character.BreakDeflectClips.Reset();
+		Character.DeflectParryClip = LoadObject<UAnimSequenceBase>(nullptr,
+			TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Parry_R2L_Up_Root.GhostSamurai_DefenseR_Parry_R2L_Up_Root"));
+	}
 	// Knockback: the template launched every landed hit's victim 300 cm/s upward, so blows popped fighters into the air and
 	// onto each other. In the duel a hit only shoves the victim back along the ground.
 	static IConsoleVariable* Launch = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.HitLaunch"), 0.f,
@@ -242,6 +270,7 @@ TArray<FSoftObjectPath> PreloadPaths()
 	Add(Root + TEXT("Movement/Crouch/"), TEXT("GhostSamurai_Crouch_Loop_Root"));
 	for (int32 Index : {4, 5, 6, 9}) Add(Root + TEXT("Die/"), FString::Printf(TEXT("GhostSamurai_APose_Die%02d_Root"), Index));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Broken_Root"));
+	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Parry_R2L_Up_Root"));
 	Add(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Common/EquipAndUnarm/"), TEXT("GhostSamurai_APose_Unarm_1_Root"));
 	// Niagara systems (NS_*) the attack montages and hits fire: slash trails/bursts and the damage effect.
 	Add(TEXT("/Game/Variant_Combat/VFX/"), TEXT("NS_Damage"));

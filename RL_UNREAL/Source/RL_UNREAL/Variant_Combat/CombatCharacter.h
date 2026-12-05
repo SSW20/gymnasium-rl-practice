@@ -379,6 +379,22 @@ public:
 	/** Playable duel: stagger played on a posture break (groggy time unchanged), with its root motion scaled. Null = stand idle (training). */
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GroggyClip;
 	float GroggyRootScale = 0.15f;
+	/** Playable duel (duel.ParryMode 1). A parry that leaves the attacker some posture only drains it: the attack keeps
+	 *  running, and the defender's parry motion (ParryReactionRate, ParryReactionBlendIn) counts as a guard, so the next hit
+	 *  can be guarded or parried again. A parry that empties the attacker's posture is a deflect: the attacker plays its
+	 *  deflect-fail clip (BreakDeflectClips by the side its blade is on: [0] left, [1] right; from BreakDeflectStarts, at
+	 *  BreakDeflectRate, root motion scaled like the stagger) instead of the groggy stagger, groggy lasting at least as long,
+	 *  and the defender plays DeflectParryClip. Off (training, showcase): every parry plays the short reaction as before. */
+	bool bParryKeepsAttack = false;
+	float ParryReactionRate = 1.f;
+	float ParryReactionBlendIn = 0.25f;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> BreakDeflectClips;
+	float BreakDeflectStarts[2] = {0.f, 0.f};
+	float BreakDeflectRate = 1.f;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectParryClip;
+	/** Set on the defender by its last successful parry: it emptied the attacker's posture (deflect). */
+	bool bLastParryDeflected = false;
+	bool IsParryReaction(const UAnimMontage* Montage) const { return Montage && Montage == ParryReactionMontage.Get(); }
 	float DeathSettleSeconds = 2.7f;
 	/** Playable duel: knockback a landed hit gives (cm/s; launch is the upward part). Training keeps the defaults. */
 	void SetHitKnockback(float Knockback, float Launch) { MeleeKnockbackImpulse = Knockback; MeleeLaunchImpulse = Launch; }
@@ -436,8 +452,10 @@ private:
 	TWeakObjectPtr<UAnimMontage> AttackParryAttempt;
 	FTimerHandle AttackParryTimeout;
 	FTimerHandle GroggyTimer;
-	void LosePosture(float Amount);
+	/** BreakClip (duel deflect): played instead of GroggyClip if this loss breaks the posture. */
+	void LosePosture(float Amount, UAnimSequenceBase* BreakClip = nullptr, float BreakStart = 0.f, float BreakRate = 1.f);
 	void RecoverPosture();
+	TWeakObjectPtr<UAnimMontage> ParryReactionMontage;
 	bool bParryArmed = false;
 
 	// Initial tuning values in montage seconds. The start is inclusive and the end is exclusive.

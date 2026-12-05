@@ -75,7 +75,11 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.CamCloseFollow` | 1.5 | 락온 카메라가 두 캐릭터 80 cm 이내일 때 따라가는 속도 (160 cm 이상은 7). 관통 베기 때 카메라가 휙 도는 것 완화 |
 | `duel.BossLocoAnim` / `duel.BossMoveSpeed` | 1 / 260 | 보스 접근·후퇴·옆걸음에 걷기 루프(루트모션, 학습 속도 260cm/s에 맞춘 1.47배) 사용 |
 | `duel.BossGuardClips` | 1 | 보스도 가드 올림/내림 전환 클립 사용 (보스 생성 때 읽음) |
-| `duel.ParryRecoil` | 0.7 | 패리당한 쪽이 튕겨나는 반동 모션 유지 시간(초), 0이면 예전처럼 바로 멈춤 |
+| `duel.ParryMode` | 1 | 1: 일반 패링은 공격을 끊지 않고 상대 체간만 깎음(다음 타격도 가드·재패링 가능). 체간을 0으로 만드는 패링만 deflect — 공격자는 deflect 실패 모션 전체(약 2초, 그동안 그로기), 방어자는 큰 패링(R2L_Up). 0: 예전처럼 매 패링마다 공격을 끊고 반동 |
+| `duel.ParryMotionRate` / `ParryBlendIn` | 0.75 / 0.06 | 방어자 패링 모션 재생 속도(느릴수록 김)와 블렌드 인 (예전 1 / 0.25) |
+| `duel.DeflectRate` | 0.9 | deflect 때 공격자 실패 모션 재생 속도 |
+| `duel.ParryMotionLock` | 0.35 | 플레이어 패링 모션 중 공격·회피로 끊을 수 있게 되는 시점(초). 가드 재입력(재패링)은 언제든 |
+| `duel.ParryRecoil` | 0.7 | (`ParryMode` 0일 때) 패리당한 쪽이 튕겨나는 반동 모션 유지 시간(초), 0이면 바로 멈춤 |
 | `duel.DeathClips` | 1 | 사망 시 래그돌 대신 사망 모션(정면 피격: 뒤로, 등 뒤: 앞으로 쓰러짐) 후 누운 자세 유지 (생성 때 읽음) |
 | `duel.GroggyStagger` / `duel.GroggyRootScale` | 1 / 0.15 | 체간 붕괴(그로기) 때 가드 붕괴 모션 재생, 뒤로 밀리는 거리 배율 (학습처럼 응징 사거리 유지) |
 | `duel.HitStop` / `duel.ParryStop` | 0.06 / 0.08 | 공격이 맞는 순간 / 패리 순간 세계를 잠깐(실시간 초) 거의 멈춤 — 타격감 (0이면 끔) |
@@ -92,6 +96,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |
 | `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |
+| `duel.GodPosture` | 1 | `duel.God`일 때 체간도 채움 (0이면 체력만: 체간 붕괴·deflect 시험용) |
 | `duel.DumpAttacks` | (명령) | DuelPlay 공격 몽타주 길이·블렌드·타격 구간을 로그로 출력 |
 
 애니메이션 수정 기록은 `RL_UNREAL/DUEL_ANIM_LOG.md`에 있습니다. 보스와 플레이어 공격은 `/Game/DuelPlay`의 몽타주 사본을 씁니다

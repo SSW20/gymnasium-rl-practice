@@ -190,21 +190,38 @@ void CutParriedAttack(UWorld& World, ACombatCharacter& Attacker, UAnimMontage* A
 }
 }
 
+namespace
+{
+// duel.ParryMode 1 (bParryKeepsAttack): an ordinary parry leaves the attack running (posture only), the deflect (the parry
+// that broke the posture) already plays its clips in CombatCharacter. Mode 0: every parry cuts the attack with a recoil.
+// Returns true when the parry was a deflect.
+bool ResolveParry(UWorld& World, ADuelGameMode* Gm, const ACombatCharacter& Defender, ACombatCharacter& Attacker,
+	UAnimMontage* Attack, FTimerHandle& Timer, const TCHAR* Who)
+{
+	const bool bDeflect = Defender.bLastParryDeflected;
+	if (!Defender.bParryKeepsAttack) CutParriedAttack(World, Attacker, Attack, Timer);
+	if (Gm) Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread() * (bDeflect ? 2.f : 1.f));
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric parry by=%s deflect=%d attacker_posture=%.1f keeps_attack=%d"),
+		Who, bDeflect, Attacker.Posture, Defender.bParryKeepsAttack && !bDeflect);
+	return bDeflect;
+}
+}
+
 void ADuelBossController::OnBossParried(AActor* Attacker)
 {
-	// The boss parried the player: the player's attack recoils.
+	// The boss parried the player.
 	ADuelGameMode* Gm = Mode();
-	if (Gm && Player.IsValid()) CutParriedAttack(*GetWorld(), *Player.Get(), Gm->PlayerLog.Attack.Get(), PlayerRecoilTimer);
-	if (Gm) Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread());
+	if (Gm && Player.IsValid() && Boss.IsValid())
+		ResolveParry(*GetWorld(), Gm, *Boss.Get(), *Player.Get(), Gm->PlayerLog.Attack.Get(), PlayerRecoilTimer, TEXT("boss"));
 }
 
 void ADuelBossController::OnPlayerParried(AActor* Attacker)
 {
-	// The player parried the boss: the boss's attack recoils, then its next decision waits for the stagger.
+	// The player parried the boss: with a recoil (mode 0) its next decision waits for it; a deflect leaves it groggy anyway.
 	ADuelGameMode* Gm = Mode();
-	if (Gm && Boss.IsValid()) CutParriedAttack(*GetWorld(), *Boss.Get(), Gm->BossLog.Attack.Get(), BossRecoilTimer);
-	if (Gm) Gm->TriggerHitStop(CVarDuelParryStop.GetValueOnGameThread());
-	NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
+	if (!Gm || !Boss.IsValid() || !Player.IsValid()) return;
+	ResolveParry(*GetWorld(), Gm, *Player.Get(), *Boss.Get(), Gm->BossLog.Attack.Get(), BossRecoilTimer, TEXT("player"));
+	if (!Player->bParryKeepsAttack) NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
 }
 
 int32 ADuelBossController::OpponentHabit() const

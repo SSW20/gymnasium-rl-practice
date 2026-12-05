@@ -59,7 +59,7 @@ def main():
     time.sleep(2)
     # reset test CVars so a normal Play is unaffected
     retry(lambda: py("import unreal\n" + "\n".join("unreal.SystemLibrary.execute_console_command(None, %r)" % c for c in
-       ["duel.Scenario 0", "duel.God 0", "duel.BossIdle 0", "duel.BossCycle 0", "duel.DeathWho 0", "duel.DeathClip -1"])))
+       ["duel.Scenario 0", "duel.God 0", "duel.GodPosture 1", "duel.BossIdle 0", "duel.BossCycle 0", "duel.DeathWho 0", "duel.DeathClip -1"])))
     n = len(glob.glob(os.path.join(AUTO, "*.png")))
     pattern = {1: r"(guard_(?:up|down))_", 2: r"(loco_[a-z]+)_", 3: r"(patk_AM_Boss_[A-Za-z0-9_]+?)_\d\d", 4: r"(batk_AM_Boss_[A-Za-z0-9_]+?)_\d\d", 5: r"(parry_\d\d_.+)_\d{3}$", 6: r"(death)_", 7: r"(groggy_\d+)_", 8: r"(dodge_\d[BLR])_"}[scenario]
     for f in sheets(pattern, tag):

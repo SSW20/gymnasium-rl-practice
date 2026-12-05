@@ -655,7 +655,7 @@ bool ACombatCharacter::TryStartParry()
 	const double Now = GetWorld()->GetTimeSeconds();
 	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	if (bGroggy || DefensePressedAt >= 0 || CurrentHP <= 0.0f || ParryWindowSeconds <= 0.0f || Now < ParryDeadline
-		|| bIsAttacking || !Anim || (ActionMontage(Anim) && ActionMontage(Anim) != GuardPoseMontage.Get()))
+		|| bIsAttacking || !Anim || (ActionMontage(Anim) && ActionMontage(Anim) != GuardPoseMontage.Get() && !IsParryReaction(ActionMontage(Anim))))
 	{
 		return false;
 	}
@@ -772,7 +772,7 @@ bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 	auto* Anim = GetMesh()->GetAnimInstance();
 	const auto* Active = ActionMontage(Anim);
 	if (!Attacker || bGroggy || CurrentHP <= 0 || DefensePressedAt < 0 || bIsAttacking ||
-		(Active && Active != GuardPoseMontage.Get() && Active != GuardHitMontage.Get()) ||
+		(Active && Active != GuardPoseMontage.Get() && Active != GuardHitMontage.Get() && !IsParryReaction(Active)) ||
 		GetWorld()->GetTimeSeconds() - DefensePressedAt < FMath::Max(GuardStartupSeconds, ParryWindowSeconds) ||
 		FVector::DotProduct(GetActorForwardVector(), Attacker->GetActorLocation() - GetActorLocation()) <= 0)
 		return false;
@@ -822,7 +822,7 @@ void ACombatCharacter::ReturnToGuardAfter(UAnimInstance& Anim, UAnimMontage* Mon
 	Anim.Montage_SetBlendingOutDelegate(BlendingOut, Montage);
 }
 
-void ACombatCharacter::LosePosture(float Amount)
+void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, float BreakStart, float BreakRate)
 {
 	if (bGroggy || Amount <= 0 || CurrentHP <= 0) return;
 	Posture = FMath::Max(0.f, Posture - Amount);
@@ -836,15 +836,21 @@ void ACombatCharacter::LosePosture(float Amount)
 	GetCharacterMovement()->StopMovementImmediately();
 	// Playable duel: a guard-break stagger instead of standing idle. Its root motion is scaled down so the fighter stays
 	// about where it broke (training had no knockback here); the scale is restored as soon as the stagger ends or is cut.
-	if (UAnimMontage* Stagger = Anim && GroggyClip ? Anim->PlaySlotAnimationAsDynamicMontage(GroggyClip, TEXT("DefaultSlot"), 0.08f, 0.25f) : nullptr)
+	UAnimSequenceBase* Clip = BreakClip ? BreakClip : GroggyClip.Get();
+	BreakRate = FMath::Max(BreakRate, 0.1f);
+	float Hold = GroggySeconds;
+	if (UAnimMontage* Stagger = Anim && Clip ? Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"),
+		BreakClip ? 0.06f : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, -1.f, BreakClip ? BreakStart : 0.f) : nullptr)
 	{
 		SetAnimRootMotionTranslationScale(GroggyRootScale);
 		FOnMontageBlendingOutStarted Restore;
 		Restore.BindWeakLambda(this, [this](UAnimMontage*, bool) { SetAnimRootMotionTranslationScale(1.f); });
 		Anim->Montage_SetBlendingOutDelegate(Restore, Stagger);
+		// A deflect clip stays helpless to its end: groggy lasts at least that long.
+		if (BreakClip) Hold = FMath::Max(Hold, (BreakClip->GetPlayLength() - BreakStart) / BreakRate);
 	}
-	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ACombatCharacter::RecoverPosture, GroggySeconds);
-	UE_LOG(LogCombatCharacter, Display, TEXT("Groggy entered: %s"), *GetName());
+	GetWorldTimerManager().SetTimer(GroggyTimer, this, &ACombatCharacter::RecoverPosture, Hold);
+	UE_LOG(LogCombatCharacter, Display, TEXT("Groggy entered: %s clip=%s hold=%.2f"), *GetName(), *GetNameSafe(Clip), Hold);
 }
 
 void ACombatCharacter::RecoverPosture()
@@ -861,7 +867,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	if (!bParryArmed || GetWorld()->GetTimeSeconds() >= ParryDeadline || CurrentHP <= 0.0f
 		|| bIsAttacking || !Anim || !Attacker
 		|| (ActionMontage(Anim) && ActionMontage(Anim) != GuardPoseMontage.Get()
-			&& ActionMontage(Anim) != AttackParryAttempt.Get()))
+			&& ActionMontage(Anim) != AttackParryAttempt.Get() && !IsParryReaction(ActionMontage(Anim))))
 	{
 		return false;
 	}
@@ -874,11 +880,23 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 		return false;
 	}
 	bParryArmed = false;
-	if (ACombatCharacter* Source = Cast<ACombatCharacter>(Attacker))
-	{
-		Source->LosePosture(Source->ParriedPostureLoss);
-	}
+	bLastParryDeflected = false;
 	auto* CombatSource = Cast<ACombatCharacter>(Attacker);
+	if (CombatSource)
+	{
+		// Duel: the parry that empties the attacker's posture is a deflect (its deflect-fail clip instead of the stagger).
+		if (bParryKeepsAttack && !CombatSource->bGroggy && CombatSource->Posture <= CombatSource->ParriedPostureLoss
+			&& CombatSource->BreakDeflectClips.Num() == 2)
+		{
+			const FVector Blade = CombatSource->GetActorTransform().InverseTransformPositionNoScale(
+				CombatSource->GetMesh()->GetSocketLocation(TEXT("weapon_r")));
+			const int32 Side = Blade.Y >= 0.0 ? 1 : 0;
+			CombatSource->LosePosture(CombatSource->ParriedPostureLoss, CombatSource->BreakDeflectClips[Side].Get(),
+				CombatSource->BreakDeflectStarts[Side], CombatSource->BreakDeflectRate);
+			bLastParryDeflected = CombatSource->bGroggy;
+		}
+		else CombatSource->LosePosture(CombatSource->ParriedPostureLoss);
+	}
 	const bool bDeflect = DeflectOverride.Get(false) && CombatSource &&
 		CombatSource->DeflectedAttackerReaction && CombatSource->DeflectDefenderReaction;
 	UAnimMontage* ReactionMontage = nullptr;
@@ -908,6 +926,11 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 			}
 		}
 	}
+	if (!ReactionMontage && bLastParryDeflected && DeflectParryClip)
+	{
+		ReactionMontage = Anim->PlaySlotAnimationAsDynamicMontage(DeflectParryClip, TEXT("DefaultSlot"), 0.06f, 0.25f);
+		UE_LOG(LogCombatCharacter, Display, TEXT("Deflect reaction: %s"), *DeflectParryClip->GetName());
+	}
 	if (!ReactionMontage && ParrySuccessSequence)
 	{
 		auto* Reaction = ParryReactionOverride.Get();
@@ -915,9 +938,10 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 		if (!Reaction) Reaction = ParrySuccessSequence.Get();
 		const float Start = ParryReactionOverride ? ParryReactionStart : 0.f;
 		ReactionMontage = Anim->PlaySlotAnimationAsDynamicMontage(Reaction, TEXT("DefaultSlot"),
-			Start > 0.f ? 0.08f : 0.25f, 0.25f, 1.f, 1, -1.f, Start);
+			Start > 0.f ? 0.08f : ParryReactionBlendIn, 0.25f, ParryReactionRate, 1, -1.f, Start);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Parry reaction: %s"), *Reaction->GetName());
 	}
+	if (bParryKeepsAttack) ParryReactionMontage = ReactionMontage;
 	ReturnToGuardAfter(*Anim, ReactionMontage);
 	OnParrySucceeded.Broadcast(Attacker);
 	UE_LOG(LogCombatCharacter, Display, TEXT("Parry succeeded: defender=%s montage=%s"),

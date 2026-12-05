@@ -29,6 +29,7 @@
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
+static TAutoConsoleVariable<int32> CVarDuelGodPosture(TEXT("duel.GodPosture"), 1, TEXT("With duel.God: 1 refill posture too; 0 health only (posture breaks and deflects still happen)."));
 static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<int32> CVarDuelPreload(TEXT("duel.Preload"), 1, TEXT("1: stream all duel animations asynchronously when the level starts (no blocking loads mid-fight)."));
@@ -254,7 +255,7 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		for (ACombatCharacter* Fighter : {Player, Boss.Get()})
 		{
 			if (Fighter->GetHealthForShowcase() < 5.f) Fighter->SetDuelHP(5.f);
-			if (!Fighter->bGroggy) Fighter->Posture = Fighter->MaxPosture;
+			if (!Fighter->bGroggy && CVarDuelGodPosture.GetValueOnGameThread() != 0) Fighter->Posture = Fighter->MaxPosture;
 		}
 	// Keep both fighters on the training arena (root-motion attacks, dodges and retreats can carry them off the floor).
 	for (ACombatCharacter* Fighter : {Player, Boss.Get()})

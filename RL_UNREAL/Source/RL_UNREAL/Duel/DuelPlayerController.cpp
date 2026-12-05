@@ -34,6 +34,8 @@ static TAutoConsoleVariable<float> CVarDuelPlayerRecoveryCancel(TEXT("duel.Playe
 	TEXT("Montage seconds after an attack's last hit window from which the player can cut the rest (attack, dodge, guard, move); -1 = never (training)."));
 static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"), 0.35f,
 	TEXT("An attack or dodge pressed while the player is still busy is played as soon as the player is free, if that is within this many seconds (0 = presses while busy are dropped)."));
+static TAutoConsoleVariable<float> CVarDuelParryMotionLock(TEXT("duel.ParryMotionLock"), 0.35f,
+	TEXT("Montage seconds of the player's parry motion before an attack or dodge may cut it (a guard / re-parry may at any time)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitch"), -74.f, TEXT("Camera pitch after the player dies (looks down at the body)."));
 static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
@@ -89,6 +91,9 @@ bool ADuelPlayerController::CanCancel(ACombatCharacter& Fighter) const
 	if (!Gm || Fighter.GetHealthForShowcase() <= 0.f || Fighter.bGroggy) return false;
 	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	// The parry motion (duel.ParryMode 1) shows its sword beat, then any action may cut its follow-through.
+	if (Fighter.IsParryReaction(Active))
+		return Instance->Montage_GetPosition(Active) >= CVarDuelParryMotionLock.GetValueOnGameThread();
 	const FFighterLog& Log = Gm->PlayerLog;
 	if (!Active || Active != Log.Attack.Get() || Log.ChainEnds.IsEmpty()) return false;
 	const float Position = Instance->Montage_GetPosition(Active);
@@ -273,7 +278,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 	if (Scenario == 5)
 	{
 		// Parry: the boss cycles its attacks; the player taps the defense 0.10 s before each first hit and the shots follow
-		// the press for 1.3 s (the boss's recoil and the player's parry reaction).
+		// the press for 2.4 s (the parry motion, the boss attack going on, or the deflect and its stagger).
 		ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
 		UAnimInstance* Instance = Boss ? Anim(*Boss) : nullptr;
 		UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
@@ -294,7 +299,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 			}
 		}
 		if (StepT0 > 0.0 && Now - StepT0 < FMath::Max(0.35f, CVarDuelScenarioLead.GetValueOnGameThread() + 0.4f)) AutoDown.Add(EKeys::RightMouseButton);
-		if (StepT0 > 0.0 && Now - StepT0 < 1.3 && SnapQueue.Num() == 0 && WatchedMontage.IsValid())
+		if (StepT0 > 0.0 && Now - StepT0 < 2.4 && SnapQueue.Num() == 0 && WatchedMontage.IsValid())
 			Snap(FString::Printf(TEXT("parry_%02d_%s_{t}"), ScenarioStep, *WatchedMontage->GetName().RightChop(8)));
 		return;
 	}
@@ -526,7 +531,9 @@ void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
 {
 	ADuelGameMode* Gm = Mode();
 	const bool bCancel = CanCancel(Fighter);
-	if (!CanAct(Fighter) && !bCancel) return;
+	// Mid parry motion the guard can be re-pressed at once to parry the attack's next hit too.
+	const bool bReParry = Fighter.IsParryReaction(Fighter.ActionMontage(Anim(Fighter)));
+	if (!CanAct(Fighter) && !bCancel && !bReParry) return;
 	if (bCancel && Gm) Anim(Fighter)->Montage_Stop(0.2f, Gm->PlayerLog.Attack.Get());
 	FaceBoss(Fighter);
 	if (Fighter.PressDefense())
