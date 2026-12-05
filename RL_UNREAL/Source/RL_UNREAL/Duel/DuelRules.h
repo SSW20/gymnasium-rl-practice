@@ -29,7 +29,32 @@ namespace DuelRules
 		int32 LastGroup = 0;
 		double ReadyAt[23] = {}; // world time each attack is off cooldown (duel.SPCooldown)
 		int32 PunishedOrdinal = -1; // hit window of Attack whose dodge already cost posture
+		/** Stamina (duel.Stamina): attacks, dodges, running and blocked blows spend it; it comes back after a short rest. */
+		float Stamina = 100.f;
+		double StaminaRestUntil = 0.0;   // world time regeneration resumes
+		double StaminaDeniedAt = -100.0; // world time an action was refused for lack of stamina (HUD flash)
+		bool bStaminaBreak = false;      // a blocked blow emptied it: the guard breaks (posture) on the next tick
+		int32 StaminaCharged = 0;        // hit windows of Attack already paid for (the first is in the start cost)
 	};
+
+	/** duel.Stamina is on (for the boss also duel.BossStamina). */
+	bool StaminaOn(bool bBoss);
+	float MaxStamina();
+	/** Stamina an attack costs to start: duel.StaminaAttack by kind (starter, light, special, counter, full combo) plus
+	 *  duel.StaminaPerHit for every hit window after the first (ChargeHitStamina charges those as they are swung: pass 1). */
+	float AttackStaminaCost(int32 Action, int32 HitWindows);
+	float DodgeStaminaCost();
+	/** Each hit window of a combo after the first costs duel.StaminaPerHit when it is swung (a cut combo pays only for its
+	 *  swings). Call every frame while Log.Attack plays, with its montage position. */
+	void ChargeHitStamina(const UWorld* World, FFighterLog& Log, float Position);
+	/** Enough stamina to start an action (at least duel.StaminaMin); always true when stamina is off. */
+	bool HasStamina(const FFighterLog& Log, bool bBoss);
+	/** Spends Cost (never below 0) and pauses regeneration (longer when it ran out). */
+	void SpendStamina(const UWorld* World, FFighterLog& Log, float Cost);
+	/** Notes a refused action (HUD flash, log). */
+	void DenyStamina(const UWorld* World, FFighterLog& Log, const TCHAR* Who, const TCHAR* What);
+	/** Regeneration: duel.StaminaRegen per second after the rest, halved while guarding, none while attacking. */
+	void RegenStamina(const UWorld* World, FFighterLog& Log, float DeltaSeconds, bool bGuarding, bool bAttacking);
 
 	/** Seconds of cooldown of attack `Action` after it starts (duel.SPCooldown; 0 = none). */
 	float Cooldown(int32 Action);

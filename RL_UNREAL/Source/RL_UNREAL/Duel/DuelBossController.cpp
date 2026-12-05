@@ -515,6 +515,10 @@ void ADuelBossController::DoDefend()
 	const int32 Row = ((((Band * 9 + DefenseHitStep) * 3 + DefenseTimeBucket) * 9) + Level * 3 + LastDefense) * 5;
 	TArray<bool> Mask;
 	Mask.Init(true, 5);
+	// Out of stamina (duel.BossStamina): no dodge, the table's best of taking it or guarding.
+	ADuelGameMode* StaminaGm = Mode();
+	const bool bWinded = StaminaGm && !HasStamina(StaminaGm->BossLog, true);
+	if (bWinded) Mask[2] = Mask[3] = Mask[4] = false;
 	const int32 Action = Choose(Defense, Row, 5, Mask, 0.f);
 	PlayerHpAtDecision = Player->GetHealthForShowcase();
 	Move = 0;
@@ -525,7 +529,11 @@ void ADuelBossController::DoDefend()
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=1 action=%d (%s)"), Action, *LastDecision);
 	if (Action == 1) Boss->PressDefense();
 	else if (Action >= 2 && PlayDodge(*Boss.Get(), Action - 2))
-		if (ADuelGameMode* Gm = Mode()) PunishDodge(*Player.Get(), *Boss.Get(), Gm->PlayerLog);
+		if (ADuelGameMode* Gm = Mode())
+		{
+			if (StaminaOn(true)) SpendStamina(GetWorld(), Gm->BossLog, DodgeStaminaCost());
+			PunishDodge(*Player.Get(), *Boss.Get(), Gm->PlayerLog);
+		}
 }
 
 void ADuelBossController::DoOpening()
@@ -541,6 +549,13 @@ void ADuelBossController::DoOpening()
 	FString Cooling;
 	for (int32 A = 5; A < 23; ++A)
 		if (CooldownLeft(GetWorld(), Gm->BossLog, A) > 0.f) { Mask[A] = false; Cooling += FString::Printf(TEXT(" %d"), A); }
+	// Out of stamina (duel.BossStamina): every attack is masked, the table moves (waits, backs off, circles) to catch its breath.
+	const bool bWinded = !HasStamina(Gm->BossLog, true);
+	if (bWinded)
+	{
+		for (int32 A = 5; A < 23; ++A) Mask[A] = false;
+		DenyStamina(GetWorld(), Gm->BossLog, TEXT("boss"), TEXT("attack"));
+	}
 	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
 	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
 	if (!Cooling.IsEmpty())
@@ -559,10 +574,11 @@ void ADuelBossController::DoOpening()
 	NextDecision = Now + DecisionInterval;
 	++DecisionCount;
 	static const TCHAR* Moves[] = {TEXT("wait"), TEXT("approach"), TEXT("retreat"), TEXT("strafe left"), TEXT("strafe right")};
-	LastDecision = FString::Printf(TEXT("opening: %s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action]);
+	LastDecision = FString::Printf(TEXT("opening: %s%s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action], bWinded ? TEXT("  (catching breath)") : TEXT(""));
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=0 action=%d (%s) band=%d cue=%d phase=%d low=%d"), Action, *LastDecision, Band, OpponentCue, Phase, BossLow());
 	if (Action < 5) Move = Action;
-	else PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate);
+	else if (PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate) && StaminaOn(true))
+		{ SpendStamina(GetWorld(), Gm->BossLog, AttackStaminaCost(Action, 1)); Gm->BossLog.StaminaCharged = 0; }
 }
 
 void ADuelBossController::UpdateLocomotion()

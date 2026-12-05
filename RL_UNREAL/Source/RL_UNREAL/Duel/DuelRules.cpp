@@ -113,7 +113,7 @@ void Prepare(ACombatCharacter& Character)
 	Character.DefendContactHook = [](ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)
 	{
 		ADuelGameMode* Gm = Defender.GetWorld() ? Defender.GetWorld()->GetAuthGameMode<ADuelGameMode>() : nullptr;
-		if (ACombatCharacter* By = Cast<ACombatCharacter>(Attacker); Gm && By) Gm->StartClash(Defender, *By, bParry, EffectAt);
+		if (ACombatCharacter* By = Cast<ACombatCharacter>(Attacker); Gm && By) { Gm->NoteDefend(Defender, *By, bParry); Gm->StartClash(Defender, *By, bParry, EffectAt); }
 	};
 	// Hit reactions follow the blow's swing (DuelGameMode::HitSector).
 	Character.HitSectorHook = [](const ACombatCharacter& Defender, const AActor* Source)
@@ -255,6 +255,75 @@ float CooldownLeft(const UWorld* World, const FFighterLog& Log, int32 Action)
 {
 	if (!World || Action < 0 || Action > 22) return 0.f;
 	return FMath::Max(0.f, float(Log.ReadyAt[Action] - World->GetTimeSeconds()));
+}
+
+static TAutoConsoleVariable<int32> CVarDuelStamina(TEXT("duel.Stamina"), 1, TEXT("1: stamina for the player (attacks, dodges, running and blocked blows spend it); 0 off."));
+static TAutoConsoleVariable<int32> CVarDuelBossStamina(TEXT("duel.BossStamina"), 1,
+	TEXT("1: the boss has stamina too (with duel.Stamina): without enough its table picks a move instead of an attack or a dodge."));
+static TAutoConsoleVariable<float> CVarDuelStaminaMax(TEXT("duel.StaminaMax"), 100.f, TEXT("Full stamina."));
+static TAutoConsoleVariable<FString> CVarDuelStaminaAttack(TEXT("duel.StaminaAttack"), TEXT("14,12,22,14,20"),
+	TEXT("Stamina an attack costs by kind: combo starter (1 2 3), light, special (SP), counter (R F), full combo (Q)."));
+static TAutoConsoleVariable<float> CVarDuelStaminaPerHit(TEXT("duel.StaminaPerHit"), 5.f, TEXT("Extra stamina for every hit window of an attack after the first."));
+static TAutoConsoleVariable<float> CVarDuelStaminaDodge(TEXT("duel.StaminaDodge"), 18.f, TEXT("Stamina a dodge costs."));
+static TAutoConsoleVariable<float> CVarDuelStaminaMin(TEXT("duel.StaminaMin"), 10.f, TEXT("Stamina needed to start an attack or a dodge."));
+static TAutoConsoleVariable<float> CVarDuelStaminaRegen(TEXT("duel.StaminaRegen"), 30.f, TEXT("Stamina regained per second after the rest."));
+static TAutoConsoleVariable<float> CVarDuelStaminaRest(TEXT("duel.StaminaRest"), 0.6f, TEXT("Seconds after spending stamina before it starts coming back."));
+static TAutoConsoleVariable<float> CVarDuelStaminaEmptyRest(TEXT("duel.StaminaEmptyRest"), 1.4f, TEXT("Rest after the stamina ran out."));
+
+bool StaminaOn(bool bBoss)
+{
+	return CVarDuelStamina.GetValueOnGameThread() != 0 && (!bBoss || CVarDuelBossStamina.GetValueOnGameThread() != 0);
+}
+
+float MaxStamina() { return FMath::Max(1.f, CVarDuelStaminaMax.GetValueOnGameThread()); }
+
+float AttackStaminaCost(int32 Action, int32 HitWindows)
+{
+	TArray<FString> Parts;
+	CVarDuelStaminaAttack.GetValueOnGameThread().ParseIntoArray(Parts, TEXT(","));
+	const int32 Kind = Action <= 7 ? 0 : Action <= 11 ? 1 : Action <= 17 ? 2 : Action <= 19 ? 3 : 4;
+	const float Base = Parts.IsValidIndex(Kind) ? FCString::Atof(*Parts[Kind]) : 15.f;
+	return Base + CVarDuelStaminaPerHit.GetValueOnGameThread() * FMath::Max(0, HitWindows - 1);
+}
+
+float DodgeStaminaCost() { return CVarDuelStaminaDodge.GetValueOnGameThread(); }
+
+void ChargeHitStamina(const UWorld* World, FFighterLog& Log, float Position)
+{
+	int32 Swung = 0;
+	for (const float End : Log.ChainEnds) if (Position >= End) ++Swung;
+	for (; Log.StaminaCharged < Swung; ++Log.StaminaCharged)
+		if (Log.StaminaCharged >= 1) SpendStamina(World, Log, CVarDuelStaminaPerHit.GetValueOnGameThread());
+}
+
+bool HasStamina(const FFighterLog& Log, bool bBoss)
+{
+	return !StaminaOn(bBoss) || Log.Stamina >= CVarDuelStaminaMin.GetValueOnGameThread();
+}
+
+void SpendStamina(const UWorld* World, FFighterLog& Log, float Cost)
+{
+	if (!World || Cost <= 0.f) return;
+	const bool bEmpty = Log.Stamina <= Cost;
+	Log.Stamina = FMath::Max(0.f, Log.Stamina - Cost);
+	const double Rest = World->GetTimeSeconds() + (bEmpty ? CVarDuelStaminaEmptyRest : CVarDuelStaminaRest).GetValueOnGameThread();
+	Log.StaminaRestUntil = FMath::Max(Log.StaminaRestUntil, Rest);
+}
+
+void DenyStamina(const UWorld* World, FFighterLog& Log, const TCHAR* Who, const TCHAR* What)
+{
+	if (!World) return;
+	if (World->GetTimeSeconds() - Log.StaminaDeniedAt > 0.3)
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric staminadenied who=%s what=%s stamina=%.0f"), Who, What, Log.Stamina);
+	Log.StaminaDeniedAt = World->GetTimeSeconds();
+}
+
+void RegenStamina(const UWorld* World, FFighterLog& Log, float DeltaSeconds, bool bGuarding, bool bAttacking)
+{
+	const float Max = MaxStamina();
+	Log.Stamina = FMath::Min(Log.Stamina, Max);
+	if (!World || bAttacking || World->GetTimeSeconds() < Log.StaminaRestUntil) return;
+	Log.Stamina = FMath::Min(Max, Log.Stamina + CVarDuelStaminaRegen.GetValueOnGameThread() * (bGuarding ? 0.5f : 1.f) * DeltaSeconds);
 }
 
 UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate)

@@ -271,6 +271,25 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 			if (Fighter->GetHealthForShowcase() < 5.f) Fighter->SetDuelHP(5.f);
 			if (!Fighter->bGroggy && CVarDuelGodPosture.GetValueOnGameThread() != 0) Fighter->Posture = Fighter->MaxPosture;
 		}
+	// Stamina: regeneration, and the guard break of a block that emptied it (applied here, after the guard contact is done).
+	for (int32 Who = 0; Who < 2; ++Who)
+	{
+		ACombatCharacter* Fighter = Who ? Boss.Get() : Player;
+		DuelRules::FFighterLog& Log = Who ? BossLog : PlayerLog;
+		UAnimInstance* Instance = DuelRules::Anim(*Fighter);
+		const bool bAttacking = Instance && Log.Attack.IsValid() && Instance->Montage_IsPlaying(Log.Attack.Get());
+		if (bAttacking && DuelRules::StaminaOn(Who == 1)) DuelRules::ChargeHitStamina(GetWorld(), Log, Instance->Montage_GetPosition(Log.Attack.Get()));
+		DuelRules::RegenStamina(GetWorld(), Log, DeltaSeconds, Fighter->IsDefending(), bAttacking);
+		if (Log.bStaminaBreak)
+		{
+			Log.bStaminaBreak = false;
+			if (!Fighter->bGroggy && Fighter->GetHealthForShowcase() > 0.f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric staminabreak who=%s"), Who ? TEXT("boss") : TEXT("player"));
+				Fighter->ExtraPostureLoss(Fighter->Posture + 1.f);
+			}
+		}
+	}
 	// Keep both fighters on the training arena (root-motion attacks, dodges and retreats can carry them off the floor).
 	for (ACombatCharacter* Fighter : {Player, Boss.Get()})
 	{
@@ -844,6 +863,21 @@ bool ADuelGameMode::ClashOffsets(FVector Offset[2], FVector* Contact, float* Gap
 	Offset[1] = (-Between * (1.f - Share)).GetClampedToMaxSize(Reach);
 	if (Contact) *Contact = OnDefender + Offset[0];
 	return true;
+}
+
+static TAutoConsoleVariable<float> CVarDuelStaminaGuard(TEXT("duel.StaminaGuard"), 10.f,
+	TEXT("Stamina a blocked blow costs the defender (x the attack's guard-break scale: specials 3x); a parry costs none. Without enough the guard breaks."));
+
+void ADuelGameMode::NoteDefend(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry)
+{
+	const bool bBoss = &Defender == Boss.Get();
+	if (bParry || !DuelRules::StaminaOn(bBoss)) return;
+	DuelRules::FFighterLog& Log = bBoss ? BossLog : PlayerLog;
+	const float Cost = CVarDuelStaminaGuard.GetValueOnGameThread() * FMath::Max(1.f, Attacker.GuardBreakScale);
+	const bool bBreak = Log.Stamina < Cost;
+	DuelRules::SpendStamina(GetWorld(), Log, Cost);
+	if (bBreak) Log.bStaminaBreak = true;
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric staminaguard who=%s cost=%.0f left=%.0f break=%d"), bBoss ? TEXT("boss") : TEXT("player"), Cost, Log.Stamina, int32(bBreak));
 }
 
 void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry, FVector& EffectAt)

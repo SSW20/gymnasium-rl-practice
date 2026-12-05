@@ -24,6 +24,11 @@
 다단 공격은 첫 타격 구간이 끝난 뒤에 가드나 회피로 끊을 수 있습니다. 보스의 콤보 끊기와 같은 규칙입니다.
 체력과 자세(posture) 게이지는 화면에 나옵니다. 자세가 0이 되면 그로기(2초)입니다.
 
+**스테미너** (체력·자세 아래 청록색 바, 보스도 있음): 공격·회피·달리기·가드로 막기에 씁니다. 쓰고 0.6초 쉬면 초당 30씩 찹니다(가드 중 절반, 공격 중엔 안 참). 바닥나면 1.4초 쉰 뒤에 찹니다.
+- 10 미만이면 공격·회피가 안 나갑니다(바가 빨갛게 깜빡임). 달리다 바닥나면 30이 될 때까지 걷기만.
+- 가드로 막을 때 10(SP 공격은 30)을 씁니다. 모자라면 가드가 깨져 그로기. 패리는 공짜.
+- 보스는 스테미너가 모자라면 테이블이 공격·회피 대신 이동(대기·후퇴·옆걸음)을 고릅니다(보스 결정에 "catching breath" 표시).
+
 ## Behavior Tree 구조
 
 `ADuelBossController::BuildTree()`가 코드로 만듭니다. 우선순위는 위에서 아래입니다.
@@ -52,7 +57,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `Source/RL_UNREAL/Duel/DuelBTNodes.*` | BT 데코레이터와 태스크 |
 | `Source/RL_UNREAL/Duel/DuelPlayerController.*` | 키보드/마우스 입력, 락온 카메라 |
 | `Source/RL_UNREAL/Duel/DuelRules.*` | 학습 환경과 같은 전투 규칙 |
-| `Source/RL_UNREAL/Duel/DuelHUD.*` | 체력/자세 바, 보스의 마지막 결정, 조작 안내 |
+| `Source/RL_UNREAL/Duel/DuelHUD.*` | 체력/자세/스테미너 바, 보스의 마지막 결정, 조작 안내 |
 
 ## 옵션 (명령줄)
 
@@ -130,10 +135,16 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.GuardHitStop` | 0.03 | 가드 막는 순간 멈칫(실초) |
 | `duel.MinSpacing` | 0 | 보스 공격의 전진(클립 루트모션)이 이 거리(cm)보다 가까이 못 들어오게 함. 지금은 공격 시 몸이 75cm까지 붙음. 100~125로 켜면 간격은 자연스러워지지만 학습된 보스가 공격을 덜 함(밸런스 변화) |
 | `duel.PlayerMinSpacing` | 0 | 같은 것, 플레이어 공격용 |
+| `duel.Stamina` / `BossStamina` | 1 / 1 | 스테미너 켜기 (플레이어 / 보스도) |
+| `duel.StaminaMax` / `StaminaMin` | 100 / 10 | 최대치 / 공격·회피를 시작하는 데 필요한 양 |
+| `duel.StaminaAttack` | 14,12,22,14,20 | 공격 시작 비용: 콤보 시작기(1 2 3), 약공격, SP, 반격(R F), 긴 콤보(Q) |
+| `duel.StaminaPerHit` | 5 | 다단 공격의 두 번째 타격부터 휘두를 때마다 (끊은 콤보는 휘두른 만큼만) |
+| `duel.StaminaDodge` / `StaminaRun` / `StaminaGuard` | 18 / 12 / 10 | 회피 / 달리기(초당) / 가드로 막기 (SP 공격은 x3, 모자라면 가드 깨짐) |
+| `duel.StaminaRegen` / `StaminaRest` / `StaminaEmptyRest` | 30 / 0.6 / 1.4 | 초당 회복 / 쓴 뒤 쉬는 시간 / 바닥났을 때 쉬는 시간 |
 | `duel.FixedStep` / `SnapTransitions` / `SnapEvery` | 0 / 0 / 3 | 점검용: 고정 프레임(1/x 초)으로 진행, 모든 모션 전환마다 스크린샷 N장(캐릭터 위치 포함) — `Tools/duel_transitions.py` |
 | `duel.DeflectAlign` / `DeflectAlignTime` | 1 / 0.12 | deflect 때 두 캐릭터가 이 시간(게임 초)에 걸쳐 번들 짝 동작의 상대 위치로 각자 절반씩 이동하고, 방어자는 방향도 맞춤. 짝 동작은 칼이 맞닿는 프레임(10.5/7)보다 0.12초 먼저 시작하므로 위치 맞춤이 접촉 순간 끝남 (시작 시점 기준: 앞 164/92 cm, 오른쪽 26/87 cm, 마주보기 180°) |
 | `duel.HitEscape` | 0.25 | 플레이어 피격 모션(약 1초)이 이 시간(초) 지나면 회피·가드로 끊을 수 있음 — 콤보 다음 타격(0.5~1초 뒤)을 피할 수 있게 (-1이면 끔) |
-| `duel.BossWindupRate` / `SwingRate` / `RecoverRate` | 0.95 / 1.10 / 1.05 | 보스 공격 재생 속도: 준비 / 휘두름 / 회수 (예전 0.70 / 0.95 / 0.85는 너무 느렸음) |
+| `duel.BossWindupRate` / `SwingRate` / `RecoverRate` | 0.95 / 1.0 / 1.0 | 보스 공격 재생 속도: 준비 / 휘두름 / 회수 (예전 0.70 / 0.95 / 0.85는 너무 느렸음) |
 | `duel.BossMinReact` / `BossMinWindupRate` | 0.5 / 0.6 | 보스 공격 시작부터 첫 타격까지 최소 시간(초), 이를 위해 준비 동작을 늦출 때의 최저 속도 (예전 0.25는 슬로모션처럼 보였음) |
 | `duel.DeflectMotionLock` | 0.7 | 플레이어 deflect 동작은 이 시간(초) 동안 공격·회피·가드로 끊기지 않음 |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |

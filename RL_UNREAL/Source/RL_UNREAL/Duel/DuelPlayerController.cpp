@@ -59,6 +59,7 @@ static TAutoConsoleVariable<float> CVarDuelPlayerAssistSpeed(TEXT("duel.PlayerAs
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistMax(TEXT("duel.PlayerAssistMax"), 90.f, TEXT("Most the player's attack homing slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistLead(TEXT("duel.PlayerAssistLead"), 0.3f, TEXT("Montage seconds before a hit window where the player's attack homing starts."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistRange(TEXT("duel.PlayerAssistRange"), 380.f, TEXT("Beyond this distance (cm) the player's attacks do not home in."));
+static TAutoConsoleVariable<float> CVarDuelStaminaRun(TEXT("duel.StaminaRun"), 12.f, TEXT("Stamina per second running costs (out of it the player walks until it is back to 30)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
 ADuelGameMode* ADuelPlayerController::Mode() const
@@ -591,12 +592,19 @@ bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 		LastActionText = FString::Printf(TEXT("%s cooling down (%.1f s)"), OpeningAttacks[Action], Left);
 		return false;
 	}
+	if (!HasStamina(Gm->PlayerLog, false))
+	{
+		DenyStamina(GetWorld(), Gm->PlayerLog, TEXT("player"), TEXT("attack"));
+		LastActionText = TEXT("Out of stamina");
+		return false;
+	}
 	if (bCancel) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
 	if (PlayAttack(Fighter, Action, Gm->PlayerLog))
 	{
+		if (StaminaOn(false)) { SpendStamina(GetWorld(), Gm->PlayerLog, AttackStaminaCost(Action, 1)); Gm->PlayerLog.StaminaCharged = 0; }
 		LastActionText = OpeningAttacks[Action];
 		UE_LOG(LogTemp, Display, TEXT("DuelPlayer attack %d %s"), Action, OpeningAttacks[Action]);
 		return true;
@@ -625,6 +633,12 @@ bool ADuelPlayerController::Dodge(ACombatCharacter& Fighter, int32 Direction)
 	ADuelGameMode* Gm = Mode();
 	const bool bCancel = CanCancel(Fighter);
 	if (!CanAct(Fighter) && !bCancel && !EscapeHit(Fighter)) { NoteBusyPress(Fighter, -1, Direction); return false; }
+	if (Gm && !HasStamina(Gm->PlayerLog, false))
+	{
+		DenyStamina(GetWorld(), Gm->PlayerLog, TEXT("player"), TEXT("dodge"));
+		LastActionText = TEXT("Out of stamina");
+		return false;
+	}
 	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
@@ -632,6 +646,7 @@ bool ADuelPlayerController::Dodge(ACombatCharacter& Fighter, int32 Direction)
 	if (PlayDodge(Fighter, Direction))
 	{
 		LastDodgeAt = GetWorld()->GetTimeSeconds();
+		if (Gm && StaminaOn(false)) SpendStamina(GetWorld(), Gm->PlayerLog, DodgeStaminaCost());
 		LastActionText = Direction == 1 ? TEXT("Dodge left") : Direction == 2 ? TEXT("Dodge right") : TEXT("Dodge back");
 		if (Gm && Gm->Boss) PunishDodge(*Gm->Boss, Fighter, Gm->BossLog);
 		return true;
@@ -669,7 +684,12 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	const bool bMoving = Forward != 0.f || Right != 0.f;
 	const bool bDefending = Fighter.IsDefending();
 	const bool bCrouch = KeyDown(EKeys::LeftControl) || KeyDown(EKeys::C);
-	const bool bRun = KeyDown(EKeys::LeftShift) && !bCrouch && !bDefending;
+	// Running costs stamina (duel.StaminaRun); emptied, the fighter walks until it is back to 30.
+	FFighterLog* StaminaLog = Mode() && StaminaOn(false) ? &Mode()->PlayerLog : nullptr;
+	if (StaminaLog && StaminaLog->Stamina <= 0.f) bRunWinded = true;
+	if (!StaminaLog || StaminaLog->Stamina >= 30.f) bRunWinded = false;
+	const bool bRun = KeyDown(EKeys::LeftShift) && !bCrouch && !bDefending && !bRunWinded;
+	if (StaminaLog && bRun && bMoving) SpendStamina(GetWorld(), *StaminaLog, CVarDuelStaminaRun.GetValueOnGameThread() * GetWorld()->GetDeltaSeconds());
 
 	// Direction of the input relative to the way the fighter faces: 0 F, 1 FR, 2 R, 3 BR, 4 B, 5 BL, 6 L, 7 FL.
 	int32 Dir = 0;
@@ -694,7 +714,7 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	if (bDefending) Mode = bMoving ? 5 : 0;
 	else if (bCrouch) Mode = bMoving ? 3 : 4;
 	else if (bMoving) Mode = bRun ? 2 : 1;
-	StateText = bDefending ? (bMoving ? TEXT("Guard walk") : TEXT("Guard")) : bCrouch ? (bMoving ? TEXT("Crouch walk") : TEXT("Crouch")) : bMoving ? (bRun ? TEXT("Run") : TEXT("Walk")) : TEXT("");
+	StateText = bDefending ? (bMoving ? TEXT("Guard walk") : TEXT("Guard")) : bCrouch ? (bMoving ? TEXT("Crouch walk") : TEXT("Crouch")) : bMoving ? (bRun ? TEXT("Run") : bRunWinded && KeyDown(EKeys::LeftShift) ? TEXT("Walk (out of breath)") : TEXT("Walk")) : TEXT("");
 	const int32 Key = Mode * 10 + Dir;
 
 	UAnimMontage* Current = Instance->GetCurrentActiveMontage();

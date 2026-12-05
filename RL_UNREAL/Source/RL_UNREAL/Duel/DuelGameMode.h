@@ -77,6 +77,9 @@ public:
 	/** Hit reaction side from the attacker's swing (duel.HitBySwing): the blade travelling across the defender toward its left
 	 *  came from its right (1), toward its right from its left (3), otherwise front (0); a blow from behind stays back (2). */
 	int32 HitSector(const ACombatCharacter& Defender, const AActor* Attacker) const;
+	/** A blow was parried or blocked: a block costs the defender stamina (duel.StaminaGuard, x the attack's guard-break
+	 *  scale); without enough the guard breaks. */
+	void NoteDefend(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry);
 private:
 	bool bFixedStepSet = false;
 	/** Runs after every actor ticked and the poses were evaluated (the bones then show what the IK was given). */

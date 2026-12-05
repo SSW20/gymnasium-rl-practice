@@ -114,6 +114,9 @@ private:
 	bool bMeshBaseSet = false;
 	void SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds);
 
+	/** Ran out of stamina while running: walk until it is back to 30. */
+	bool bRunWinded = false;
+
 	int32 LocoKey = -1;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> GuardLoop;
 
