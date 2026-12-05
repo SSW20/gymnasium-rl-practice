@@ -38,7 +38,7 @@ private:
 	/** A ready-stance pose taken from a clip (duel.FPStanceR / L / Top: "asset path@seconds"): the local transforms of every
 	 *  bone from the clavicles out (arms, fingers, weapon bone), in parent-before-child order. */
 	struct FStancePose { FString Spec; TArray<int32> Bones; TArray<FTransform> Local; };
-	FStancePose Stances[3];
+	FStancePose Stances[4]; // 0 right, 1 left, 2 top, 3 posture break
 	const FStancePose* LoadStance(const UPoseableMeshComponent& Mesh, int32 Index);
 	int32 StanceNow = 0, StancePrev = 0;
 	float StanceBlend = 1.f;
@@ -51,6 +51,14 @@ private:
 	float ArmTiltPitch = 0.f, ArmTiltYaw = 0.f; // hand mode 1: the copy's turn about its shoulders (eased, degrees)
 	float TiltPitch = 0.f, TiltYaw = 0.f; // the copy's swing tilt about its shoulders (eased, degrees)
 	float IdlePoseW = 0.f; // duel.FPIdlePose: how far the arms are in the first-person ready stance (eased 0..1)
+	// duel.FPStanceHold: the body's chest (component space) where it stood in the stance, and the sway carried from it
+	// into the held stance (a spring: position cm, rotation vector rad, and their velocities).
+	FVector ChestRefLoc = FVector::ZeroVector;
+	FQuat ChestRefRot = FQuat::Identity;
+	bool bChestRef = false;
+	// The stance search's last pick (view space: the blade's direction and the right hand's turned Z axis), for stickiness.
+	FVector StanceLastBlade = FVector::ZeroVector, StanceLastSide = FVector::ZeroVector;
+	FVector CarryPos = FVector::ZeroVector, CarryVel = FVector::ZeroVector, CarryRot = FVector::ZeroVector, CarryRotVel = FVector::ZeroVector;
 	// The left hand relative to the right hand, from the last two-handed pose of the clips (start: the guard clip's grip, logged as fpgrip).
 	FTransform IdleGripL = FTransform(FRotator(-15.148f, -162.589f, 165.102f), FVector(4.745f, 8.613f, -10.562f));
 	bool bIdleGripL = true;

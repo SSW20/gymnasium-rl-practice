@@ -157,6 +157,12 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPStanceClear` | 35 | 상완·팔꿈치·쇄골이 시야 안에서 눈에 이 거리(cm)보다 가까우면 큰 비용 |
 | `duel.FPStanceShoulder` | 0.5 | 어깨가 몸의 원래 어깨 위치에서 30cm 벗어날 때의 비용(칼 방향 1 rad = 1 기준). 탐색 비용에는 이 밖에 어깨·상완·쇄골이 시야에 들어옴(개당 2), 팔꿈치가 오른손보다 위(1.5, 전완이 화면 위에서 내려오던 것)가 있음 |
 | `duel.FPStanceBlend` | 0.2 | 스탠스 바꿀 때 블렌드 시간(초, 뼈마다 부모 기준으로 섞음) |
+| `duel.FPStanceHold` | 1 | 1: 회피·피격·자세붕괴 몽타주 동안에도 준비 자세를 유지(팔이 몽타주 포즈로 블렌드되며 그립이 30~70cm 벌어지던 것). 몸의 기울기·밀림은 아래 Carry로 실림. 0: 이전처럼 몽타주 포즈로 블렌드 |
+| `duel.FPStanceBroken` / `FPStanceAimBroken` | DefenseR_Loop@0 / `34 9 -18 -20 15` | 자세붕괴(그로기) 동안의 "칼 떨군" 자세: 오른쪽 가드 그립 그대로, 손은 화면 아래 가장자리, 칼은 앞쪽 땅으로 내림. 가드 붕괴 클립(DefenseR_Broken)은 양손이 1m 벌어져서 안 씀 |
+| `duel.FPStanceCarry` / `FPStanceCarryMax` / `FPStanceCarryDeg` | 0.5 / 10 / 10 | 유지 중 몸 가슴(spine_03)의 움직임(스탠스 때 위치 기준; 루트 이동은 제외)을 팔에 싣는 비율 / 최대 이동(cm) / 최대 회전(°). 회피의 기울기, 피격의 밀림 |
+| `duel.FPStanceSpring` / `FPStanceDamp` | 150 / 0.45 | 실린 움직임이 따라가는 스프링 강성(1/s²) / 감쇠비(1 미만이면 피격 밀림이 살짝 튕겨 돌아옴) |
+| `duel.FPWristClamp` | 1 | 1: 손 당김·IK가 손목을 원래(클립·스탠스) 각도에서 꺾는 양을 제한하고, 과한 비틀림은 전완으로 넘김(손의 방향은 그대로). 판정 칼에 스냅된 동안(공격 판정 창·접촉)은 건드리지 않음 — 히트·패리 정렬 유지. 두 손 잡기면 오른손만 제한하고 왼손을 그립에 다시 붙임 |
+| `duel.FPWristSwing` / `FPWristTwist` | 35 / 20 | 손목이 원래 각도에서 꺾일 수 있는 최대(°) / 손목에 남기는 비틀림(°, 넘는 만큼 전완이 비틂) |
 | `duel.FPIdleFwd` / `FPIdleRight` / `FPIdleUp` | 36 / 4 / -32 | 준비 자세에서 오른손 위치(눈 기준 앞/오른쪽/위, cm). 44/16일 때 왼손이 칼자루 그립 위치까지 팔이 닿지 않아(어깨에서 ~65cm) 11cm 떨어져 있었음 |
 | `duel.FPIdleBladePitch` / `FPIdleBladeYaw` / `FPIdleBladeRoll` | 35 / -12 / 0 | 준비 자세의 칼날 방향(시선 기준 위로 N°, 오른쪽으로 N°(음수=가운데 쪽), 날 방향 회전) |
 | `duel.FPIdleBlend` | 10 | 준비 자세로 들어가고 나오는 속도(몽타주가 시작되면 이 속도로 원본 포즈로 돌아감) |
