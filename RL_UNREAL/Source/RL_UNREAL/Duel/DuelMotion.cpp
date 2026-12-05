@@ -271,8 +271,12 @@ float TurnFreedom(const ACombatCharacter& Character)
 	if (!Montage || Character.GetHealthForShowcase() <= 0.f) return Montage ? 0.f : 1.f;
 	const ECombatMotion Kind = Current(Character);
 	if (Kind == ECombatMotion::Locomotion || Kind == ECombatMotion::Guard) return 1.f;
-	if (Kind == ECombatMotion::Death || (Kind == ECombatMotion::Groggy && Character.bGroggy)) return 0.f;
+	if (Kind == ECombatMotion::Death) return 0.f;
 	const float Position = Instance->Montage_GetPosition(Montage);
+	// A stagger / deflect-fail clip holds its facing, then eases back toward the opponent over its last part (it used to
+	// stay frozen until the groggy time ran out, then the next attack started 90 deg off).
+	if (Kind == ECombatMotion::Groggy && Character.bGroggy)
+		return Montage->GetPlayLength() > 0.f ? 0.5f * FMath::SmoothStep(0.7f, 0.95f, Position / Montage->GetPlayLength()) : 0.f;
 	if (Kind == ECombatMotion::Attack || Kind == ECombatMotion::Other)
 	{
 		float LastEnd = -1.f;

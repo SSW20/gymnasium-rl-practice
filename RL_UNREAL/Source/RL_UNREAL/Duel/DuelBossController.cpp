@@ -44,7 +44,7 @@ static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160
 static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 320.f, TEXT("Reach assist top slide speed (cm per second of montage time; eased in, so it travels about as far as the old constant 240)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
-static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 180.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
+static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 360.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
 static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
 static TAutoConsoleVariable<int32> CVarDuelBossLocoAnim(TEXT("duel.BossLocoAnim"), 1, TEXT("1: the boss's approach / retreat / strafe moves play the strafe-walk loops (root motion) instead of sliding."));
 static TAutoConsoleVariable<float> CVarDuelBossMoveSpeed(TEXT("duel.BossMoveSpeed"), 260.f, TEXT("Boss move speed in cm/s (training: 260)."));
@@ -375,7 +375,7 @@ void ADuelBossController::Refresh()
 		if (!UpdateTurnInPlace(B, Error) && (Facing.StopAssist(), true))
 			B.SetActorRotation(FRotator(0.f, Facing.Step(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate), 0.f));
 	}
-	else if (const float Freedom = Now >= FrozenUntil && !B.bGroggy ? DuelMotion::TurnFreedom(B) : 0.f; Freedom > 0.f)
+	else if (const float Freedom = Now >= FrozenUntil ? DuelMotion::TurnFreedom(B) : 0.f; Freedom > 0.f)
 		B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), Rate * Freedom), 0.f));
 }
 
