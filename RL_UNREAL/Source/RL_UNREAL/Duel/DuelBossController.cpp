@@ -441,7 +441,8 @@ void ADuelBossController::DoDefend()
 	LastDecision = FString::Printf(TEXT("defense: %s"), Names[Action]);
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=1 action=%d (%s)"), Action, *LastDecision);
 	if (Action == 1) Boss->PressDefense();
-	else if (Action >= 2 && PlayDodge(*Boss.Get(), Action - 2)) PunishDodge(*Player.Get());
+	else if (Action >= 2 && PlayDodge(*Boss.Get(), Action - 2))
+		if (ADuelGameMode* Gm = Mode()) PunishDodge(*Player.Get(), *Boss.Get(), Gm->PlayerLog);
 }
 
 void ADuelBossController::DoOpening()

@@ -80,7 +80,14 @@ private:
 	FRandomStream AutoRandom{1234};
 	bool Attack(ACombatCharacter& Fighter, int32 Action);
 	void Guard(ACombatCharacter& Fighter);
-	void Dodge(ACombatCharacter& Fighter);
+	bool Dodge(ACombatCharacter& Fighter, int32 Direction);
+	bool InRecovery(ACombatCharacter& Fighter) const;
+	/** Input buffer (duel.InputBuffer): one attack (Action >= 0) or dodge (Action -1, Direction) pressed while busy. */
+	int32 BufferedAction = 0;
+	int32 BufferedDirection = 0;
+	double BufferedAt = -1.0;
+	void NoteBusyPress(ACombatCharacter& Fighter, int32 Action, int32 Direction);
+	void FlushBufferedPress(ACombatCharacter& Fighter);
 	/** Plays the looping 8-direction walk / run / crouch / guard-walk montage. True when the animation's root motion moves the fighter. */
 	bool UpdateLocomotion(ACombatCharacter& Fighter, float Forward, float Right);
 

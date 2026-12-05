@@ -24,6 +24,7 @@ namespace DuelRules
 		int32 ChainNext = 0;
 		int32 LastGroup = 0;
 		double ReadyAt[23] = {}; // world time each attack is off cooldown (duel.SPCooldown)
+		int32 PunishedOrdinal = -1; // hit window of Attack whose dodge already cost posture
 	};
 
 	/** Seconds of cooldown of attack `Action` after it starts (duel.SPCooldown; 0 = none). */
@@ -47,8 +48,9 @@ namespace DuelRules
 	/** Direction 0 back, 1 left, 2 right. */
 	bool PlayDodge(ACombatCharacter& Character, int32 Direction);
 
-	/** The attacker overextended into a dodge: it loses posture, more for a multi-hit attack. */
-	void PunishDodge(ACombatCharacter& Attacker);
+	/** The attacker overextended into a dodge: it loses posture, more for a multi-hit attack — only when the dodge really
+	 *  evaded one of its hit windows (open or about to open, in reach), once per window. */
+	void PunishDodge(ACombatCharacter& Attacker, const ACombatCharacter& Dodger, FFighterLog& AttackerLog);
 
 	/** Every animation the duel loads while fighting (attacks, dodges, recoils, locomotion, death, stagger, sheath) and the
 	 *  Niagara systems its attacks fire, so the game mode can stream them in asynchronously at the start instead of a

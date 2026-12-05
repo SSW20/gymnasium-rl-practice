@@ -30,6 +30,10 @@ static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -34.f
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
+static TAutoConsoleVariable<float> CVarDuelPlayerRecoveryCancel(TEXT("duel.PlayerRecoveryCancel"), 0.35f,
+	TEXT("Montage seconds after an attack's last hit window from which the player can cut the rest (attack, dodge, guard, move); -1 = never (training)."));
+static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"), 0.35f,
+	TEXT("An attack or dodge pressed while the player is still busy is played as soon as the player is free, if that is within this many seconds (0 = presses while busy are dropped)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitch"), -74.f, TEXT("Camera pitch after the player dies (looks down at the body)."));
 static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
@@ -86,9 +90,25 @@ bool ADuelPlayerController::CanCancel(ACombatCharacter& Fighter) const
 	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
 	const FFighterLog& Log = Gm->PlayerLog;
-	if (!Active || Active != Log.Attack.Get() || Log.ChainEnds.Num() < 2) return false;
+	if (!Active || Active != Log.Attack.Get() || Log.ChainEnds.IsEmpty()) return false;
 	const float Position = Instance->Montage_GetPosition(Active);
-	return Position >= Log.ChainEnds[0] && Position < Log.ChainEnds.Last();
+	if (Log.ChainEnds.Num() >= 2 && Position >= Log.ChainEnds[0] && Position < Log.ChainEnds.Last()) return true;
+	return InRecovery(Fighter);
+}
+
+bool ADuelPlayerController::InRecovery(ACombatCharacter& Fighter) const
+{
+	// The attacks' tails (held follow-through, then the blade returning to stance) run 1–2 s past the last hit window and
+	// used to swallow every input. From duel.PlayerRecoveryCancel (montage seconds) after the last window, the player may
+	// cut the tail with any action or with movement.
+	ADuelGameMode* Gm = Mode();
+	const float Cancel = CVarDuelPlayerRecoveryCancel.GetValueOnGameThread();
+	if (!Gm || Cancel < 0.f || Fighter.bGroggy || Fighter.GetHealthForShowcase() <= 0.f) return false;
+	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	const FFighterLog& Log = Gm->PlayerLog;
+	if (!Active || Active != Log.Attack.Get() || Log.ChainEnds.IsEmpty()) return false;
+	return Instance->Montage_GetPosition(Active) >= Log.ChainEnds.Last() + Cancel;
 }
 
 void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSeconds)
@@ -441,12 +461,49 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 	for (const FKey& Key : AutoMoveKeys) AutoDown.Add(Key);
 }
 
+void ADuelPlayerController::NoteBusyPress(ACombatCharacter& Fighter, int32 Action, int32 Direction)
+{
+	// A press while the fighter is still busy: remember it for duel.InputBuffer seconds (played the moment the fighter is
+	// free), and log what it was busy with and for how long still.
+	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	const UAnimMontage* Busy = Instance ? Fighter.ActionMontage(Instance) : nullptr;
+	float Left = -1.f;
+	if (Busy && Instance)
+	{
+		const float Rate = FMath::Max(0.05f, Instance->Montage_GetPlayRate(Busy) * Busy->RateScale);
+		Left = FMath::Max(0.f, (Busy->GetPlayLength() - Busy->BlendOut.GetBlendTime() - Instance->Montage_GetPosition(Busy)) / Rate);
+	}
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric busypress kind=%s busy=%s left=%.2f groggy=%d"), Action >= 0 ? TEXT("attack") : TEXT("dodge"),
+		Busy ? *Busy->GetName() : TEXT("none"), Left, Fighter.bGroggy ? 1 : 0);
+	if (CVarDuelInputBuffer.GetValueOnGameThread() <= 0.f) return;
+	BufferedAction = Action;
+	BufferedDirection = Direction;
+	BufferedAt = GetWorld()->GetTimeSeconds();
+}
+
+void ADuelPlayerController::FlushBufferedPress(ACombatCharacter& Fighter)
+{
+	if (BufferedAt < 0.0) return;
+	const double Age = GetWorld()->GetTimeSeconds() - BufferedAt;
+	if (Age > CVarDuelInputBuffer.GetValueOnGameThread())
+	{
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric bufferexpired kind=%s"), BufferedAction >= 0 ? TEXT("attack") : TEXT("dodge"));
+		BufferedAt = -1.0;
+		return;
+	}
+	if (!CanAct(Fighter) && !CanCancel(Fighter)) return;
+	const int32 Action = BufferedAction, Direction = BufferedDirection;
+	BufferedAt = -1.0;
+	const bool bDone = Action >= 0 ? Attack(Fighter, Action) : Dodge(Fighter, Direction);
+	if (bDone) UE_LOG(LogTemp, Display, TEXT("DuelMetric bufferplayed kind=%s wait=%.2f"), Action >= 0 ? TEXT("attack") : TEXT("dodge"), Age);
+}
+
 bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 {
 	ADuelGameMode* Gm = Mode();
 	if (!Gm) return false;
 	const bool bCancel = CanCancel(Fighter);
-	if (!CanAct(Fighter) && !bCancel) return false;
+	if (!CanAct(Fighter) && !bCancel) { NoteBusyPress(Fighter, Action, 0); return false; }
 	if (const float Left = CooldownLeft(GetWorld(), Gm->PlayerLog, Action); Left > 0.f)
 	{
 		LastActionText = FString::Printf(TEXT("%s cooling down (%.1f s)"), OpeningAttacks[Action], Left);
@@ -479,22 +536,23 @@ void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
 	}
 }
 
-void ADuelPlayerController::Dodge(ACombatCharacter& Fighter)
+bool ADuelPlayerController::Dodge(ACombatCharacter& Fighter, int32 Direction)
 {
 	ADuelGameMode* Gm = Mode();
 	const bool bCancel = CanCancel(Fighter);
-	if (!CanAct(Fighter) && !bCancel) return;
+	if (!CanAct(Fighter) && !bCancel) { NoteBusyPress(Fighter, -1, Direction); return false; }
 	if (bCancel && Gm) Anim(Fighter)->Montage_Stop(0.2f, Gm->PlayerLog.Attack.Get());
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
-	const int32 Direction = KeyDown(EKeys::A) ? 1 : KeyDown(EKeys::D) ? 2 : 0;
 	if (PlayDodge(Fighter, Direction))
 	{
 		LastDodgeAt = GetWorld()->GetTimeSeconds();
 		LastActionText = Direction == 1 ? TEXT("Dodge left") : Direction == 2 ? TEXT("Dodge right") : TEXT("Dodge back");
-		if (Gm && Gm->Boss) PunishDodge(*Gm->Boss);
+		if (Gm && Gm->Boss) PunishDodge(*Gm->Boss, Fighter, Gm->BossLog);
+		return true;
 	}
+	return false;
 }
 
 namespace
@@ -653,6 +711,10 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 
 	// Movement (idle only; attacks and dodges move the fighter with root motion). Walk / run / crouch / guard-walk
 	// montages carry their own root motion, so the capsule is only pushed by input when no animation is available.
+	// Movement input in an attack's recovery tail cuts it (duel.PlayerRecoveryCancel).
+	const bool bMoveKey = KeyDown(EKeys::W) || KeyDown(EKeys::A) || KeyDown(EKeys::S) || KeyDown(EKeys::D);
+	if (bMoveKey && !CanAct(*Fighter) && InRecovery(*Fighter))
+		if (UAnimInstance* Instance = Fighter->GetMesh()->GetAnimInstance()) Instance->Montage_Stop(0.25f, Gm->PlayerLog.Attack.Get());
 	if (CanAct(*Fighter))
 	{
 		const float Forward = (KeyDown(EKeys::W) ? 1.f : 0.f) - (KeyDown(EKeys::S) ? 1.f : 0.f);
@@ -676,7 +738,8 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		Fighter->ReleaseDefense();
 	}
 
-	if (KeyPressed(EKeys::SpaceBar)) Dodge(*Fighter);
+	FlushBufferedPress(*Fighter);
+	if (KeyPressed(EKeys::SpaceBar)) Dodge(*Fighter, KeyDown(EKeys::A) ? 1 : KeyDown(EKeys::D) ? 2 : 0);
 
 	// Attacks: the same 18 openers the boss picks from.
 	if (KeyPressed(EKeys::LeftMouseButton)) { Attack(*Fighter, 8 + (LightIndex++ % 4)); }

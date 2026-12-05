@@ -183,6 +183,7 @@ UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog&
 			Instance->Montage_SetNextSection(Montage->GetSectionName(Section), NAME_None, Montage);
 	}
 	Log.Attack = Montage;
+	Log.PunishedOrdinal = -1;
 
 	// Damage rules of the training environment.
 	const bool bSpecial = Montage->GetName().Contains(TEXT("SPAttack"));
@@ -251,11 +252,30 @@ TArray<FSoftObjectPath> PreloadPaths()
 	return Paths;
 }
 
-void PunishDodge(ACombatCharacter& Attacker)
+static TAutoConsoleVariable<float> CVarDuelDodgePunishLead(TEXT("duel.DodgePunishLead"), 0.6f,
+	TEXT("A dodge only costs the attacker posture when one of its hit windows is open or opens within this many seconds (montage time)."));
+static TAutoConsoleVariable<float> CVarDuelDodgePunishRange(TEXT("duel.DodgePunishRange"), 350.f,
+	TEXT("... and the attacker is within this distance (cm) of the dodger."));
+
+void PunishDodge(ACombatCharacter& Attacker, const ACombatCharacter& Dodger, FFighterLog& AttackerLog)
 {
+	// In training a dodge was only ever chosen against an incoming attack, so "the attacker loses posture" meant "its attack
+	// was evaded". The player can dodge at any time: only punish a real evasion — the attacker is in one of its attacks,
+	// a hit window is open or about to open, it is in reach — and only once per hit window.
 	const UAnimInstance* Instance = Anim(Attacker);
-	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
-	if (!Active) return;
-	Attacker.ExtraPostureLoss(DodgePunish * (AttackClass(Active) >= 1 ? 1.f : 0.5f));
+	UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (!Active || Active != AttackerLog.Attack.Get()) return;
+	const float Position = Instance->Montage_GetPosition(Active);
+	int32 Ordinal = -1;
+	float HitEnd = 0.f;
+	const float HitStart = UpcomingHit(Active, Position, &Ordinal, &HitEnd);
+	if (Ordinal < 0 || HitStart - Position > CVarDuelDodgePunishLead.GetValueOnGameThread()) return;
+	if (FVector::Dist2D(Attacker.GetActorLocation(), Dodger.GetActorLocation()) > CVarDuelDodgePunishRange.GetValueOnGameThread()) return;
+	if (AttackerLog.PunishedOrdinal == Ordinal) return;
+	AttackerLog.PunishedOrdinal = Ordinal;
+	const float Loss = DodgePunish * (AttackClass(Active) >= 1 ? 1.f : 0.5f);
+	Attacker.ExtraPostureLoss(Loss);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric dodgepunish attacker=%s attack=%s idx=%d lead=%.2f loss=%.1f"), *Attacker.GetName(), *Active->GetName(),
+		Ordinal, HitStart - Position, Loss);
 }
 }
