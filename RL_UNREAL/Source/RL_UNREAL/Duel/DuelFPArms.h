@@ -1,0 +1,38 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class ACombatCharacter;
+class UPoseableMeshComponent;
+class UStaticMeshComponent;
+struct FMinimalViewInfo;
+
+/**
+ * First-person arms (duel.FPArms, stage 2 of the first-person view). A view layer only: the fight still reads the full
+ * body (montages, notifies, traces, root motion); the player's own screen draws a copy of it.
+ *
+ * Every frame, while the camera manager builds the view, the copy takes the body's evaluated pose (so wind-up / hit /
+ * recovery timing, notifies and the clash IK are the body's own), is turned about its shoulders so the chest faces where
+ * the view looks (spins and turns of the body no longer carry the arms out of view) and is anchored with the shoulders
+ * below and behind the eye (duel.FPAnchor; anchored at the head instead, a leaning dodge brought the chest into the eye in
+ * 15% of the frames). The torso, legs and head shrink to nothing (duel.FPTorso), the arms stay from the shoulders out; the
+ * hands are pulled into the view by a two-bone IK when the clip carries them out of it (the same shift for both while they
+ * grip together, each on its own when apart). Its own katana rides its right hand. The body and its
+ * katana are hidden from the owner only (other views and the shadows keep them).
+ */
+struct FDuelFPArms
+{
+	void Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View, float DeltaSeconds);
+	void Disable(ACombatCharacter& Fighter);
+	bool IsActive() const { return bActive; }
+
+private:
+	void Create(ACombatCharacter& Fighter);
+	void SetBodyHidden(ACombatCharacter& Fighter, bool bHidden);
+	TWeakObjectPtr<UPoseableMeshComponent> Arms;
+	TWeakObjectPtr<UStaticMeshComponent> Katana;
+	TWeakObjectPtr<UStaticMeshComponent> BodyKatana;
+	bool bActive = false;
+	FVector HandShift = FVector::ZeroVector; // view-space shift of the sword hand (eased)
+	FVector HandShiftLeft = FVector::ZeroVector; // of the free hand when the hands are apart
+};

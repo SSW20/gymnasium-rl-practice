@@ -24,7 +24,7 @@ public class RL_UNREAL : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "Sockets", "Niagara" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Sockets", "Niagara", "AnimationCore" });
 
 		// Editor-only tools (Duel/DuelAnimBuild.cpp: builds the duel's AnimBP copy and blend spaces).
 		if (Target.bBuildEditor)

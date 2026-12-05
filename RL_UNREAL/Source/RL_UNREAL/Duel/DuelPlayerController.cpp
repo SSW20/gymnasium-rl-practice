@@ -988,6 +988,14 @@ void ADuelPlayerController::UpdateFirstPerson(ACombatCharacter& Fighter, bool bF
 	Boom->bEnableCameraRotationLag = false;
 }
 
+void ADuelPlayerController::UpdateFirstPersonArms(const FMinimalViewInfo& View, float DeltaSeconds)
+{
+	ACombatCharacter* Fighter = Cast<ACombatCharacter>(GetPawn());
+	if (!Fighter) return;
+	if (bFirstPersonApplied) FPArms.Update(*Fighter, View, DeltaSeconds);
+	else FPArms.Disable(*Fighter);
+}
+
 bool ADuelPlayerController::FirstPersonEye(float DeltaSeconds, FVector& OutEye)
 {
 	// Called by ADuelCameraManager while it builds the view (after the root motion and the pose of this frame): set from

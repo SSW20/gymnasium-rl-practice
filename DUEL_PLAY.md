@@ -59,6 +59,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `Source/RL_UNREAL/Duel/DuelPlayerController.*` | 키보드/마우스 입력, 락온 카메라 |
 | `Source/RL_UNREAL/Duel/DuelRules.*` | 학습 환경과 같은 전투 규칙 |
 | `Source/RL_UNREAL/Duel/DuelCameraManager.*` | 1인칭 눈 위치(뷰를 만들 때 이번 프레임 루트모션·포즈 기준으로 계산) |
+| `Source/RL_UNREAL/Duel/DuelFPArms.*` | 1인칭 팔: 몸 포즈를 복사한 팔 전용 메시(나만 보임)를 시야 앞에 배치하고 손·칼을 화면 안으로 당김(2단계) |
 | `Source/RL_UNREAL/Duel/DuelHUD.*` | 체력/자세/스테미너 바, 보스의 마지막 결정, 조작 안내 |
 
 ## 옵션 (명령줄)
@@ -142,6 +143,12 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPForward` / `FPUp` | 12 / 4 | 눈을 머리 본에서 앞(시선 방향) / 위로 띄우는 거리(cm) |
 | `duel.FPFov` / `FPAimHeight` | 105 / 30 | 1인칭 시야각 / 락온 시 보스 캡슐 중심 위 조준 높이(cm) |
 | `duel.FPBackoff` / `FPBackoffRange` | 0 / 130 | 보스가 이 거리 안이면 눈을 최대 N cm 뒤로 뺌. 25로 켜면 패링 때 보스 칼이 더 보이지만(43→56%) 내 팔이 눈앞 15cm 안에 들어오는 프레임이 5→35%라 끔 |
+| `duel.FPArms` | 1 | 1인칭 2단계: 몸 포즈를 매 프레임 복사한 팔 메시(나만 보임, 몸통·다리·머리는 0으로 축소)를 그리고, 원래 몸·칼은 나에게만 숨김(보스·그림자에는 보임). 판정은 여전히 원래 몸 몽타주 기준. 0이면 1단계 풀바디 |
+| `duel.FPAlign` / `FPUpright` | 1 / 1 | 팔 복사본 가슴을 시선 방향(yaw)으로 돌리는 비율 / 클립의 기울기·롤까지 펴는 비율(0이면 회피 때 어깨 판이 화면을 가림) |
+| `duel.FPAnchor` / `FPShoulderDown` / `FPShoulderBack` | 1 / 20 / 10 | 1: 양 쇄골 중점을 눈 아래 N cm, 뒤 N cm에 고정(0: 머리 기준, `FPHeadBack` 12 / `FPHeadDown` 4) |
+| `duel.FPHandSide` / `FPHandLow` / `FPHandHigh` / `FPHandDepth` / `FPHandEase` | 0.8 / 0.8 / 0.9 / 30 / 16 | 손을 화면 폭·아래·위 비율 안, 눈앞 N cm 이상에 두도록 IK로 당김 / 당기기 속도 |
+| `duel.FPBladeClear` | 28 | 칼날이 시야를 지날 때 눈앞 최소 거리(cm). 칼이 눈을 스치며 화면을 덮던 것 방지. 0=끔 |
+| `duel.FPTorso` / `FPCollapse` | 1 / head,thigh_l,thigh_r | 1: 팔 복사본의 몸통·목·머리·다리를 축소하고 쇄골부터 팔만 남김 / 0일 때 축소할 본 목록 |
 | `duel.Stamina` / `BossStamina` | 1 / 1 | 스테미너 켜기 (플레이어 / 보스도) |
 | `duel.StaminaMax` / `StaminaMin` | 100 / 10 | 최대치 / 공격·회피를 시작하는 데 필요한 양 |
 | `duel.StaminaAttack` | 14,12,22,14,20 | 공격 시작 비용: 콤보 시작기(1 2 3), 약공격, SP, 반격(R F), 긴 콤보(Q) |

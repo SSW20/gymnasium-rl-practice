@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "Duel/DuelRules.h"
+#include "Duel/DuelFPArms.h"
 #include "DuelPlayerController.generated.h"
 
 class ACombatCharacter;
@@ -45,6 +46,8 @@ public:
 	ADuelPlayerController();
 	/** First person: the eye this frame (ADuelCameraManager, while the view is built); false in third person. */
 	bool FirstPersonEye(float DeltaSeconds, FVector& OutEye);
+	/** First-person arms (duel.FPArms) against the view being built; hides them in third person. */
+	void UpdateFirstPersonArms(const struct FMinimalViewInfo& View, float DeltaSeconds);
 	/** Inspection (duel.SnapTransitions): Count screenshots <Prefix>_<centiseconds>.png from now, every duel.SnapEvery frames.
 	 *  Ignored while an earlier burst is still queued. */
 	void SnapBurst(const FString& Prefix, int32 Count, int32 Every = 0, bool bPreempt = false, AActor* Subject = nullptr);
@@ -123,6 +126,7 @@ private:
 	bool bEyeSet = false;
 	FVector EyeLocal = FVector::ZeroVector;
 	float SavedFov = 90.f;
+	FDuelFPArms FPArms;
 	/** Ran out of stamina while running: walk until it is back to 30. */
 	bool bRunWinded = false;
 
