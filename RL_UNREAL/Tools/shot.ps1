@@ -10,9 +10,12 @@ public class PW{public delegate bool CB(IntPtr h,IntPtr l);
 [DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out RECT r);
 [DllImport("user32.dll")]public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint f);
+[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();
 public struct RECT{public int L,T,R,B;}
 public static IntPtr Find(string part){IntPtr found=IntPtr.Zero;EnumWindows((h,l)=>{if(!IsWindowVisible(h))return true;var sb=new StringBuilder(256);GetWindowText(h,sb,256);if(sb.ToString().Contains(part)){found=h;return false;}return true;},IntPtr.Zero);return found;}}
 '@}
+# Physical pixels: without this, at 125% display scaling the window rect is the scaled-down size and only the top-left 80% is kept.
+[PW]::SetProcessDPIAware()|Out-Null
 $h=[PW]::Find('NetMode')
 if($h -eq [IntPtr]::Zero){'no PIE window';exit 1}
 $out='E:\EL\RL_UNREAL\Saved\DuelShots'

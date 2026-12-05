@@ -23,7 +23,13 @@ namespace DuelRules
 		TArray<float> ChainEnds;
 		int32 ChainNext = 0;
 		int32 LastGroup = 0;
+		double ReadyAt[23] = {}; // world time each attack is off cooldown (duel.SPCooldown)
 	};
+
+	/** Seconds of cooldown of attack `Action` after it starts (duel.SPCooldown; 0 = none). */
+	float Cooldown(int32 Action);
+	/** Seconds left before `Action` can be played again by the fighter with this log. */
+	float CooldownLeft(const UWorld* World, const FFighterLog& Log, int32 Action);
 
 	UAnimInstance* Anim(ACombatCharacter& Character);
 	int32 SectorOf(const ACombatCharacter& Origin, const ACombatCharacter& Other);

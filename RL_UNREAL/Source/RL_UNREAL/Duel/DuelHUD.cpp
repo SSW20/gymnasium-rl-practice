@@ -55,6 +55,19 @@ void ADuelHUD::DrawHUD()
 		DrawText(TEXT("PLAYER"), FLinearColor::White, 30.f, H - 90.f, nullptr, 1.1f);
 		Bar(30.f, H - 62.f, BarWidth, Player->GetHealthForShowcase() / 5.f, FLinearColor(0.15f, 0.75f, 0.2f));
 		Bar(30.f, H - 44.f, BarWidth, Player->Posture / FMath::Max(1.f, Player->MaxPosture), FLinearColor(0.95f, 0.7f, 0.1f));
+		// Special attacks (E cycles them): slots with a cooldown show a draining dark bar and the seconds left.
+		float X = 130.f;
+		DrawText(TEXT("E"), FLinearColor(1.f, 1.f, 1.f, 0.8f), X, H - 88.f, nullptr, 0.9f);
+		X += 18.f;
+		for (int32 Action = 12; Action <= 17; ++Action, X += 46.f)
+		{
+			const float Cool = DuelRules::Cooldown(Action);
+			const float Left = DuelRules::CooldownLeft(GetWorld(), Gm->PlayerLog, Action);
+			DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X, H - 88.f, 42.f, 16.f);
+			if (Left > 0.f && Cool > 0.f) DrawRect(FLinearColor(0.55f, 0.2f, 0.2f, 0.9f), X, H - 88.f, 42.f * Left / Cool, 16.f);
+			const FString Label = Left > 0.f ? FString::Printf(TEXT("%.1f"), Left) : FString::Printf(TEXT("SP%d%s"), Action - 11, Cool > 0.f ? TEXT("*") : TEXT(""));
+			DrawText(Label, Left > 0.f ? FLinearColor(1.f, 0.6f, 0.6f) : FLinearColor(0.9f, 0.95f, 1.f), X + 4.f, H - 88.f, nullptr, 0.85f);
+		}
 	}
 	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB light | E heavy | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | Enter restart"),
 		FLinearColor(1.f, 1.f, 1.f, 0.75f), 30.f, H - 20.f, nullptr, 0.85f);

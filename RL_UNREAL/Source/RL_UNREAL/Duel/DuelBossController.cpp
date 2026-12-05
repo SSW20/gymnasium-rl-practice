@@ -453,8 +453,18 @@ void ADuelBossController::DoOpening()
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
 	TArray<bool> Mask;
 	Mask.Init(true, 23);
+	// Attacks still cooling down (duel.SPCooldown) are masked: the table's next-best action is taken instead.
+	FString Cooling;
+	for (int32 A = 5; A < 23; ++A)
+		if (CooldownLeft(GetWorld(), Gm->BossLog, A) > 0.f) { Mask[A] = false; Cooling += FString::Printf(TEXT(" %d"), A); }
 	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
 	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	if (!Cooling.IsEmpty())
+	{
+		int32 Wanted = 0;
+		for (int32 A = 1; A < 23; ++A) if (Opening[Row + A] > Opening[Row + Wanted]) Wanted = A;
+		if (!Mask[Wanted]) UE_LOG(LogTemp, Display, TEXT("DuelMetric cooldown who=boss wanted=%s took=%d"), OpeningAttacks[Wanted], Action);
+	}
 	if (CVarDuelBossCycle.GetValueOnGameThread() != 0)
 	{
 		static int32 CycleIndex = 0;

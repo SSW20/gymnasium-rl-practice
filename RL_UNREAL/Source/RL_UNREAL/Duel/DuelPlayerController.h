@@ -78,7 +78,7 @@ private:
 	int32 AutoChoice = 0;
 	TArray<FKey> AutoMoveKeys;
 	FRandomStream AutoRandom{1234};
-	void Attack(ACombatCharacter& Fighter, int32 Action);
+	bool Attack(ACombatCharacter& Fighter, int32 Action);
 	void Guard(ACombatCharacter& Fighter);
 	void Dodge(ACombatCharacter& Fighter);
 	/** Plays the looping 8-direction walk / run / crouch / guard-walk montage. True when the animation's root motion moves the fighter. */

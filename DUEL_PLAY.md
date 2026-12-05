@@ -84,6 +84,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BladeBlocksPawn` | 0 | 손에 든 칼이 상대 캐릭터를 막지 않음 (1이면 칼에 밀려 캐릭터가 위로 튕겨 오름) |
 | `duel.FlatKnockback` / `HitLaunch` / `HitShove` | 1 / 0 / 250 | 맞았을 때 뒤로만 밀리고 위로 뜨지 않음 |
 | `duel.Preload` | 1 | 시작할 때 애니메이션과 이펙트(NS)를 비동기로 올리고 이펙트를 미리 컴파일한 뒤 싸움 시작 (첫 판 끊김 제거) |
+| `duel.SPCooldown` | SPAttack01=6, 04=6, 05=5, 06=8 | 특수 공격 쿨타임(초, 공격 시작부터). 보스는 쿨타임 중인 공격을 빼고 Q값이 다음으로 높은 행동을 고름, 플레이어 E는 준비된 다음 SP로 넘어감. HUD에 SP1~6 슬롯 표시 (빈 문자열이면 끔) |
 | `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |

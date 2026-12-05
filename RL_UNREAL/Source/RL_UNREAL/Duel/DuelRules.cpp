@@ -8,6 +8,8 @@
 #include "Engine/AssetManager.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 
 namespace DuelRules
 {
@@ -142,13 +144,38 @@ void Prepare(ACombatCharacter& Character)
 	for (int32 Index : {5, 6}) if (UAnimSequenceBase* Clip = Load(Index)) Character.DeathFromBehind.Add(Clip);
 }
 
+static TAutoConsoleVariable<FString> CVarDuelSPCooldown(TEXT("duel.SPCooldown"),
+	TEXT("SPAttack01=6,SPAttack04=6,SPAttack05=5,SPAttack06=8"),
+	TEXT("Cooldowns (s, from the attack's start) of the special attacks, for the player and the boss alike: Name=seconds, comma separated; empty = none."));
+
+float Cooldown(int32 Action)
+{
+	if (Action < 5 || Action > 22 || !OpeningAttacks[Action]) return 0.f;
+	TArray<FString> Entries;
+	CVarDuelSPCooldown.GetValueOnGameThread().ParseIntoArray(Entries, TEXT(","));
+	for (const FString& Entry : Entries)
+	{
+		FString Name, Seconds;
+		if (Entry.TrimStartAndEnd().Split(TEXT("="), &Name, &Seconds) && Name == OpeningAttacks[Action]) return FCString::Atof(*Seconds);
+	}
+	return 0.f;
+}
+
+float CooldownLeft(const UWorld* World, const FFighterLog& Log, int32 Action)
+{
+	if (!World || Action < 0 || Action > 22) return 0.f;
+	return FMath::Max(0.f, float(Log.ReadyAt[Action] - World->GetTimeSeconds()));
+}
+
 UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate)
 {
 	if (Action < 5 || Action > 22 || !OpeningAttacks[Action]) return nullptr;
 	const FString Path = FString::Printf(TEXT("/Game/DuelPlay/AM_Boss_%s"), OpeningAttacks[Action]);
 	auto* Montage = LoadObject<UAnimMontage>(nullptr, *Path);
 	UAnimInstance* Instance = Anim(Character);
+	if (CooldownLeft(Character.GetWorld(), Log, Action) > 0.f) return nullptr;
 	if (!Montage || !Instance || Instance->Montage_Play(Montage, Rate) <= 0.f) return nullptr;
+	if (const float Cool = Cooldown(Action); Cool > 0.f) Log.ReadyAt[Action] = Character.GetWorld()->GetTimeSeconds() + Cool;
 	for (int32 Section = 0; Section < Montage->GetNumSections(); ++Section)
 	{
 		const int32 Next = Instance->Montage_GetNextSectionID(Montage, Section);

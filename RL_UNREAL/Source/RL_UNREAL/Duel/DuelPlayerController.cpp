@@ -441,12 +441,17 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 	for (const FKey& Key : AutoMoveKeys) AutoDown.Add(Key);
 }
 
-void ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
+bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 {
 	ADuelGameMode* Gm = Mode();
-	if (!Gm) return;
+	if (!Gm) return false;
 	const bool bCancel = CanCancel(Fighter);
-	if (!CanAct(Fighter) && !bCancel) return;
+	if (!CanAct(Fighter) && !bCancel) return false;
+	if (const float Left = CooldownLeft(GetWorld(), Gm->PlayerLog, Action); Left > 0.f)
+	{
+		LastActionText = FString::Printf(TEXT("%s cooling down (%.1f s)"), OpeningAttacks[Action], Left);
+		return false;
+	}
 	if (bCancel) Anim(Fighter)->Montage_Stop(0.2f, Gm->PlayerLog.Attack.Get());
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
@@ -455,7 +460,9 @@ void ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 	{
 		LastActionText = OpeningAttacks[Action];
 		UE_LOG(LogTemp, Display, TEXT("DuelPlayer attack %d %s"), Action, OpeningAttacks[Action]);
+		return true;
 	}
+	return false;
 }
 
 void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
@@ -664,7 +671,14 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 
 	// Attacks: the same 18 openers the boss picks from.
 	if (KeyPressed(EKeys::LeftMouseButton)) { Attack(*Fighter, 8 + (LightIndex++ % 4)); }
-	if (KeyPressed(EKeys::E)) { Attack(*Fighter, 12 + (HeavyIndex++ % 6)); }
+	if (KeyPressed(EKeys::E))
+	{
+		// Heavy: the next special attack in the cycle that is not cooling down (duel.SPCooldown).
+		ADuelGameMode* Duel = Mode();
+		int32 Skip = 0;
+		while (Duel && Skip < 5 && CooldownLeft(GetWorld(), Duel->PlayerLog, 12 + (HeavyIndex + Skip) % 6) > 0.f) ++Skip;
+		if (Attack(*Fighter, 12 + (HeavyIndex + Skip) % 6)) HeavyIndex += Skip + 1;
+	}
 	if (KeyPressed(EKeys::Q)) { Attack(*Fighter, 20 + (ComboIndex++ % 3)); }
 	if (KeyPressed(EKeys::One)) Attack(*Fighter, 5);
 	if (KeyPressed(EKeys::Two)) Attack(*Fighter, 6);
