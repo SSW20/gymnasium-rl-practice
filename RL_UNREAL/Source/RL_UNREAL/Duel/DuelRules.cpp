@@ -20,7 +20,6 @@ constexpr float SingleScale = 1.3f;
 constexpr float ComboTotalCap = 2.0f;
 constexpr float RepeatScale = 0.5f;
 constexpr float GuardBreak = 3.0f;
-constexpr float DodgePunish = 4.0f;
 
 // Index = Python OPENING_ACTIONS number. Names resolve to /Game/DuelPlay/AM_Boss_<name> (copies of /Game/CombatSandbox; training uses the originals).
 const TCHAR* OpeningAttacks[23] = {
@@ -324,9 +323,13 @@ static TAutoConsoleVariable<float> CVarDuelDodgePunishLead(TEXT("duel.DodgePunis
 	TEXT("A dodge only costs the attacker posture when one of its hit windows is open or opens within this many seconds (montage time)."));
 static TAutoConsoleVariable<float> CVarDuelDodgePunishRange(TEXT("duel.DodgePunishRange"), 350.f,
 	TEXT("... and the attacker is within this distance (cm) of the dodger."));
+static TAutoConsoleVariable<float> CVarDuelDodgePunish(TEXT("duel.DodgePunish"), 0.f,
+	TEXT("Posture an attacker loses when its attack is dodged (training rule: 4, half for single hits). 0 = a dodge only evades (user: rolling must not drain the boss's posture)."));
 
 void PunishDodge(ACombatCharacter& Attacker, const ACombatCharacter& Dodger, FFighterLog& AttackerLog)
 {
+	const float Punish = CVarDuelDodgePunish.GetValueOnGameThread();
+	if (Punish <= 0.f) return;
 	// In training a dodge was only ever chosen against an incoming attack, so "the attacker loses posture" meant "its attack
 	// was evaded". The player can dodge at any time: only punish a real evasion — the attacker is in one of its attacks,
 	// a hit window is open or about to open, it is in reach — and only once per hit window.
@@ -341,7 +344,7 @@ void PunishDodge(ACombatCharacter& Attacker, const ACombatCharacter& Dodger, FFi
 	if (FVector::Dist2D(Attacker.GetActorLocation(), Dodger.GetActorLocation()) > CVarDuelDodgePunishRange.GetValueOnGameThread()) return;
 	if (AttackerLog.PunishedOrdinal == Ordinal) return;
 	AttackerLog.PunishedOrdinal = Ordinal;
-	const float Loss = DodgePunish * (AttackClass(Active) >= 1 ? 1.f : 0.5f);
+	const float Loss = Punish * (AttackClass(Active) >= 1 ? 1.f : 0.5f);
 	Attacker.ExtraPostureLoss(Loss);
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric dodgepunish attacker=%s attack=%s idx=%d lead=%.2f loss=%.1f"), *Attacker.GetName(), *Active->GetName(),
 		Ordinal, HitStart - Position, Loss);
