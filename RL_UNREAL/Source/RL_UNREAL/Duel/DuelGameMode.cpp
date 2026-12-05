@@ -305,7 +305,8 @@ void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 	if (!Settings || !Player) return;
 	const float Hp[2] = {Boss->GetHealthForShowcase(), Player->GetHealthForShowcase()};
 	const float Stop = CVarDuelHitStop.GetValueOnGameThread();
-	const bool bScenario = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"))->GetInt() != 0;
+	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario")); // looked up once (it was every frame)
+	const bool bScenario = ScenarioVar && ScenarioVar->GetInt() != 0;
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f && !bScenario) TriggerHitStop(Stop);
@@ -322,7 +323,8 @@ void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 void ADuelGameMode::TriggerHitStop(float Seconds)
 {
 	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
-	if (!Settings || Seconds <= 0.f || IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"))->GetInt() != 0) return;
+	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
+	if (!Settings || Seconds <= 0.f || (ScenarioVar && ScenarioVar->GetInt() != 0)) return;
 	const double RealNow = GetWorld()->GetRealTimeSeconds();
 	if (!bHitStopping)
 	{
@@ -465,6 +467,7 @@ void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, floa
 
 void ADuelGameMode::LogSummary()
 {
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric drawngap frames=%d close=%d min=%.0f"), DrawnFrames, DrawnClose, DrawnMin < 1e8f ? DrawnMin : -1.f);
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;

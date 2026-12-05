@@ -6,6 +6,7 @@
 #include "Duel/DuelPlayerController.h"
 #include "Engine/Canvas.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 
 void ADuelHUD::Bar(float X, float Y, float Width, float Fraction, const FLinearColor& Fill)
 {
@@ -25,6 +26,9 @@ void ADuelHUD::DrawHUD()
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
 	const float BarWidth = FMath::Min(420.f, W * 0.38f);
 
+	static IConsoleVariable* MinGap = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.MinGap"));
+	if (MinGap) const_cast<ADuelGameMode*>(Gm)->DrawnCloseLimit = MinGap->GetFloat() + 5.f; // "pressed together"
+	if (Boss && Player) const_cast<ADuelGameMode*>(Gm)->NoteDrawnGap(FVector::Dist2D(Boss->GetActorLocation(), Player->GetActorLocation()));
 	if (Boss)
 	{
 		DrawText(TEXT("BOSS  (tk23 Q-table, Behavior Tree)"), FLinearColor::White, W * 0.5f - BarWidth * 0.5f, 18.f, nullptr, 1.1f);

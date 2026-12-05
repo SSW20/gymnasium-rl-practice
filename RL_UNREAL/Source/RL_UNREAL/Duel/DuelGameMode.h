@@ -35,6 +35,10 @@ public:
 	FString Banner;
 	ACombatCharacter* PlayerCharacter() const;
 	void Restart();
+	/** Distance between the fighters as drawn (called by the HUD, after every actor has moved this frame). */
+	void NoteDrawnGap(float Gap) { ++DrawnFrames; DrawnMin = FMath::Min(DrawnMin, Gap); if (Gap < DrawnCloseLimit) ++DrawnClose; }
+	int32 DrawnFrames = 0, DrawnClose = 0;
+	float DrawnMin = 1e9f, DrawnCloseLimit = 70.f;
 
 private:
 	bool bHarness = false;
