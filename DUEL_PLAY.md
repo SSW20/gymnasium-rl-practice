@@ -142,13 +142,13 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPHeadFollow` / `FPSmooth` | 1.0 / 14 | 눈 위치가 머리 본을 따라가는 비율(0이면 캡슐 위 고정점) / 따라가는 속도. 0.6은 회피 때 카메라가 몸 안에 들어감(29% 프레임) |
 | `duel.FPForward` / `FPUp` | 12 / 4 | 눈을 머리 본에서 앞(시선 방향) / 위로 띄우는 거리(cm) |
 | `duel.FPFov` / `FPAimHeight` | 105 / 30 | 1인칭 시야각 / 락온 시 보스 캡슐 중심 위 조준 높이(cm) |
-| `duel.FPBackoff` / `FPBackoffRange` | 0 / 130 | 보스가 이 거리 안이면 눈을 최대 N cm 뒤로 뺌. 25로 켜면 패링 때 보스 칼이 더 보이지만(43→56%) 내 팔이 눈앞 15cm 안에 들어오는 프레임이 5→35%라 끔 |
+| `duel.FPBackoff` / `FPBackoffRange` | 25 / 130 | 보스가 이 거리 안이면 눈을 최대 N cm 뒤로 뺌(팔 모드에서만; 팔은 눈 기준이라 같이 물러남). 패링 중 보스 칼 노출 36→48%, 보스 몸이 화면을 덮는 프레임 23→10%. 풀바디 1인칭(`FPArms` 0)에서는 몸의 팔이 눈에 붙어서 적용 안 함 |
 | `duel.FPArms` | 1 | 1인칭 2단계: 몸 포즈를 매 프레임 복사한 팔 메시(나만 보임, 몸통·다리·머리는 0으로 축소)를 그리고, 원래 몸·칼은 나에게만 숨김(보스·그림자에는 보임). 판정은 여전히 원래 몸 몽타주 기준. 0이면 1단계 풀바디 |
 | `duel.FPAlign` / `FPUpright` | 1 / 1 | 팔 복사본 가슴을 시선 방향(yaw)으로 돌리는 비율 / 클립의 기울기·롤까지 펴는 비율(0이면 회피 때 어깨 판이 화면을 가림) |
 | `duel.FPAnchor` / `FPShoulderDown` / `FPShoulderBack` | 1 / 20 / 10 | 1: 양 쇄골 중점을 눈 아래 N cm, 뒤 N cm에 고정(0: 머리 기준, `FPHeadBack` 12 / `FPHeadDown` 4) |
 | `duel.FPHandSide` / `FPHandLow` / `FPHandHigh` / `FPHandDepth` / `FPHandEase` | 0.8 / 0.8 / 0.9 / 30 / 16 | 손을 화면 폭·아래·위 비율 안, 눈앞 N cm 이상에 두도록 IK로 당김 / 당기기 속도 |
 | `duel.FPBladeClear` | 28 | 칼날이 시야를 지날 때 눈앞 최소 거리(cm). 칼이 눈을 스치며 화면을 덮던 것 방지. 0=끔 |
-| `duel.FPArmClear` / `FPArmPushMax` | 26 / 20 | 화면 앞쪽의 팔꿈치·손·칼날이 눈에서 N cm 안이면 팔 복사본 전체를 시선 방향 앞으로 밀어냄(최대 N cm, 천천히 복귀). 디플렉트에서 팔뚝이 눈앞 13~17cm에 오던 것 방지. 0=끔 |
+| `duel.FPArmClear` / `FPArmPushMax` | 26 / 20 | 화면 앞쪽의 팔꿈치·위팔 중간·손·칼날이 눈에서 N cm 안이면 팔 복사본 전체를 시선 방향 앞으로 밀어냄(최대 N cm, 천천히 복귀). 디플렉트에서 팔뚝이 눈앞 13~17cm에 오던 것 방지. 0=끔 |
 | `duel.FPTorso` / `FPCollapse` | 1 / head,thigh_l,thigh_r | 1: 팔 복사본의 몸통·목·머리·다리를 축소하고 쇄골부터 팔만 남김 / 0일 때 축소할 본 목록 |
 | `duel.FPSlashFx` | 1 | 1: 공격 노티파이가 몸에 붙이는 슬래시 궤적·버스트(Niagara)를 팔 복사본의 같은 소켓으로 옮겨 보이는 칼을 따라가게 함(바닥 데칼은 몸 위치에 남김). 3인칭으로 돌아가면 다시 몸으로. 0이면 숨긴 몸의 칼에 남음 |
 | `duel.Stamina` / `BossStamina` | 1 / 1 | 스테미너 켜기 (플레이어 / 보스도) |

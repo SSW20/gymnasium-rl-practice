@@ -67,8 +67,8 @@ static TAutoConsoleVariable<float> CVarDuelFPSmooth(TEXT("duel.FPSmooth"), 14.f,
 static TAutoConsoleVariable<float> CVarDuelFPForward(TEXT("duel.FPForward"), 12.f, TEXT("First person: eye this far (cm) in front of the head bone, along the view's yaw."));
 static TAutoConsoleVariable<float> CVarDuelFPUp(TEXT("duel.FPUp"), 4.f, TEXT("First person: eye this far (cm) above the head bone."));
 static TAutoConsoleVariable<float> CVarDuelFPFov(TEXT("duel.FPFov"), 105.f, TEXT("First person field of view (degrees; 105 shows more of both blades than 95: parry 18 -> 24%, guard 23 -> 33% of frames)."));
-static TAutoConsoleVariable<float> CVarDuelFPBackoff(TEXT("duel.FPBackoff"), 0.f,
-	TEXT("First person: most (cm) the eye pulls back along the view when the boss closes in under duel.FPBackoffRange (its body otherwise fills the view at 75-80 cm); 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelFPBackoff(TEXT("duel.FPBackoff"), 25.f,
+	TEXT("First person with the arms (duel.FPArms): most (cm) the eye pulls back along the view when the boss closes in under duel.FPBackoffRange (its body otherwise fills the view at 75-80 cm; the arms are anchored to the eye and go back with it). Not used for the full-body view (it brought the body's own arms to the eye); 0 = off."));
 static TAutoConsoleVariable<float> CVarDuelFPBackoffRange(TEXT("duel.FPBackoffRange"), 130.f, TEXT("First person: boss distance (cm) below which the eye starts to pull back."));
 static TAutoConsoleVariable<float> CVarDuelFPAimHeight(TEXT("duel.FPAimHeight"), 30.f, TEXT("First person lock-on: aim this far (cm) above the boss's capsule centre."));
 static TAutoConsoleVariable<float> CVarDuelStaminaRun(TEXT("duel.StaminaRun"), 12.f, TEXT("Stamina per second running costs (out of it the player walks until it is back to 30)."));
@@ -959,13 +959,6 @@ void ADuelPlayerController::UpdateFirstPerson(ACombatCharacter& Fighter, bool bF
 	{
 		bFirstPersonApplied = bFirst;
 		bEyeSet = false;
-		// The head would fill the view from inside (and the neck clip through it): hidden while the camera is there;
-		// body, arms and sword stay drawn.
-		if (bHasHead)
-		{
-			if (bFirst) Mesh->HideBoneByName(Head, EPhysBodyOp::PBO_None);
-			else Mesh->UnHideBoneByName(Head);
-		}
 		if (bFirst) SavedFov = View->FieldOfView;
 		else
 		{
@@ -975,6 +968,16 @@ void ADuelPlayerController::UpdateFirstPerson(ACombatCharacter& Fighter, bool bF
 		}
 		Boom->bEnableCameraLag = !bFirst;
 	}
+	// The head would fill the view from inside (and the neck clip through it): hidden while the camera is there in the
+	// full-body view (body, arms and sword stay drawn). With the arms (duel.FPArms) the whole body is hidden from the owner
+	// only, so the head stays (hiding the bone took it off the shadow too).
+	const bool bHideHead = bFirst && !FPArms.IsActive();
+	if (bHasHead && bHideHead != bHeadHidden)
+	{
+		if (bHideHead) Mesh->HideBoneByName(Head, EPhysBodyOp::PBO_None);
+		else Mesh->UnHideBoneByName(Head);
+	}
+	bHeadHidden = bHideHead;
 	if (!bFirst) return;
 	View->SetFieldOfView(CVarDuelFPFov.GetValueOnGameThread());
 	// Seen from the eye every swing of the body is a fast camera move: motion blur smeared the whole view.
@@ -1016,7 +1019,7 @@ bool ADuelPlayerController::FirstPersonEye(float DeltaSeconds, FVector& OutEye)
 		+ FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() * CVarDuelFPForward.GetValueOnGameThread()
 		+ FVector(0.f, 0.f, CVarDuelFPUp.GetValueOnGameThread());
 	// The boss closing in: the eye eases back behind the (hidden) head so its body does not fill the view.
-	if (const float Back = CVarDuelFPBackoff.GetValueOnGameThread(); Back > 0.f)
+	if (const float Back = CVarDuelFPBackoff.GetValueOnGameThread(); Back > 0.f && FPArms.IsActive())
 		if (ADuelGameMode* Gm = Mode(); Gm && Gm->Boss)
 		{
 			const float Range = FMath::Max(1.f, CVarDuelFPBackoffRange.GetValueOnGameThread());

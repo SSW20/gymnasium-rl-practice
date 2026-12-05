@@ -306,7 +306,14 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 		TArray<FVector, TInlineAllocator<12>> Points;
 		for (int32 Side = 0; Side < 2; ++Side)
 		{
-			if (Mesh->GetBoneIndex(Lower[Side]) != INDEX_NONE) Points.Add(Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetLocation());
+			if (Mesh->GetBoneIndex(Lower[Side]) != INDEX_NONE)
+			{
+				const FVector Elbow = Mesh->GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetLocation();
+				Points.Add(Elbow);
+				// The upper arm's middle (its shoulder plate filled a corner of the view in 30-56% of parry / deflect frames).
+				if (Mesh->GetBoneIndex(Upper[Side]) != INDEX_NONE)
+					Points.Add((Elbow + Mesh->GetBoneTransformByName(Upper[Side], EBoneSpaces::WorldSpace).GetLocation()) * 0.5f);
+			}
 			if (Mesh->GetBoneIndex(Hand[Side]) != INDEX_NONE) Points.Add(Mesh->GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace).GetLocation());
 		}
 		if (Sword && Socket && Sword->GetStaticMesh() && Mesh->GetBoneIndex(Socket->BoneName) != INDEX_NONE)
