@@ -50,8 +50,8 @@ static TAutoConsoleVariable<int32> CVarDuelBossLocoAnim(TEXT("duel.BossLocoAnim"
 static TAutoConsoleVariable<float> CVarDuelBossMoveSpeed(TEXT("duel.BossMoveSpeed"), 260.f, TEXT("Boss move speed in cm/s (training: 260)."));
 static TAutoConsoleVariable<float> CVarDuelParryStop(TEXT("duel.ParryStop"), 0.08f, TEXT("Real seconds the world nearly freezes on a parry (0 = off)."));
 static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"), 0.7f, TEXT("Seconds a parried attacker plays its recoil clip before blending out (0 = just stop the attack)."));
-static TAutoConsoleVariable<float> CVarDuelBossMinWindupRate(TEXT("duel.BossMinWindupRate"), 0.7f, TEXT("Slowest the BossMinReact stretch plays a wind-up (was 0.25: quick openers read as slow motion)."));
-static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.45f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
+static TAutoConsoleVariable<float> CVarDuelBossMinWindupRate(TEXT("duel.BossMinWindupRate"), 0.6f, TEXT("Slowest the BossMinReact stretch plays a wind-up (was 0.25: quick openers read as slow motion)."));
+static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.5f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
 using namespace DuelRules;
 
