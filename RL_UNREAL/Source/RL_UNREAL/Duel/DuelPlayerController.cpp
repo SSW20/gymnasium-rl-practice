@@ -62,7 +62,9 @@ static TAutoConsoleVariable<float> CVarDuelPlayerAssistLead(TEXT("duel.PlayerAss
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistRange(TEXT("duel.PlayerAssistRange"), 380.f, TEXT("Beyond this distance (cm) the player's attacks do not home in."));
 static TAutoConsoleVariable<int32> CVarDuelFirstPerson(TEXT("duel.FirstPerson"), 0, TEXT("1: first-person view from the player's eyes (V toggles it); 0: third person."));
 static TAutoConsoleVariable<float> CVarDuelFPHeadFollow(TEXT("duel.FPHeadFollow"), 1.0f,
-	TEXT("First person: 0..1, how far the eye follows the head bone through the clips (0 = a steady point above the capsule at head height)."));
+	TEXT("First person (full body): 0..1, how far the eye follows the head bone through the clips (0 = a steady point above the capsule at head height). Below 1 the eye ended inside the body in dodges."));
+static TAutoConsoleVariable<float> CVarDuelFPArmsHeadFollow(TEXT("duel.FPArmsHeadFollow"), 0.3f,
+	TEXT("First person with the arms (duel.FPArms): the same, used while the body is hidden from the owner (the eye inside it shows nothing). Lower keeps the view steadier through dodges and hits."));
 static TAutoConsoleVariable<float> CVarDuelFPSmooth(TEXT("duel.FPSmooth"), 14.f, TEXT("First person: eye follow speed (interp, 1/s; 0 = no smoothing)."));
 static TAutoConsoleVariable<float> CVarDuelFPForward(TEXT("duel.FPForward"), 12.f, TEXT("First person: eye this far (cm) in front of the head bone, along the view's yaw."));
 static TAutoConsoleVariable<float> CVarDuelFPUp(TEXT("duel.FPUp"), 4.f, TEXT("First person: eye this far (cm) above the head bone."));
@@ -1015,7 +1017,7 @@ bool ADuelPlayerController::FirstPersonEye(float DeltaSeconds, FVector& OutEye)
 	const FVector Actor = Fighter->GetActorLocation();
 	const FVector HeadAt = Mesh->GetBoneIndex(Head) != INDEX_NONE ? Mesh->GetSocketLocation(Head) : Actor + FVector(0.f, 0.f, 70.f);
 	const FVector Steady(Actor.X, Actor.Y, HeadAt.Z);
-	FVector Eye = FMath::Lerp(Steady, HeadAt, FMath::Clamp(CVarDuelFPHeadFollow.GetValueOnGameThread(), 0.f, 1.f))
+	FVector Eye = FMath::Lerp(Steady, HeadAt, FMath::Clamp(FPArms.IsActive() ? CVarDuelFPArmsHeadFollow.GetValueOnGameThread() : CVarDuelFPHeadFollow.GetValueOnGameThread(), 0.f, 1.f))
 		+ FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() * CVarDuelFPForward.GetValueOnGameThread()
 		+ FVector(0.f, 0.f, CVarDuelFPUp.GetValueOnGameThread());
 	// The boss closing in: the eye eases back behind the (hidden) head so its body does not fill the view.
