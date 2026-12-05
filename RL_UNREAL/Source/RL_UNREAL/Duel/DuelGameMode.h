@@ -90,6 +90,7 @@ private:
 	float ClashHoldFor = 0.f;
 	float ClashStartGap = 0.f, ClashMinGap = 0.f;
 	bool bClashParry = false;
+	bool bClashDeflect = false;
 	void UpdateDeflect(float DeltaSeconds);
 	TWeakObjectPtr<ACombatCharacter> DeflectFighters[2]; // defender, attacker
 	FVector DeflectShift[2] = {FVector::ZeroVector, FVector::ZeroVector};

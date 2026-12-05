@@ -721,6 +721,8 @@ static TAutoConsoleVariable<float> CVarDuelClashOut(TEXT("duel.ClashOut"), 0.3f,
 static TAutoConsoleVariable<float> CVarDuelClashReach(TEXT("duel.ClashReach"), 45.f, TEXT("Most a sword hand is moved (cm) to make the blades meet."));
 static TAutoConsoleVariable<float> CVarDuelClashTrack(TEXT("duel.ClashTrack"), 30.f,
 	TEXT("While the blades are held together, how fast (1/game s) the reach follows the blades as the reaction clips move them; 0 = aimed once."));
+static TAutoConsoleVariable<float> CVarDuelClashBounce(TEXT("duel.ClashBounce"), 18.f,
+	TEXT("Parry / guard impact: as the blades part, the attacker's sword hand is knocked back (and up) this far (cm), the defender's 40% of it, then both settle; not on deflects (their clips knock the sword away)."));
 static TAutoConsoleVariable<float> CVarDuelClashShare(TEXT("duel.ClashShare"), 0.6f, TEXT("Part of the way the defender's blade travels to the clash (the attacker's blade the rest)."));
 
 namespace
@@ -795,6 +797,7 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 	bClashParry = bParry;
 	bClashSolved = false; // the reach is worked out after this frame's poses (the reaction clips start now)
 	const bool bDeflect = bParry && Defender.bLastParryDeflected;
+	bClashDeflect = bDeflect;
 	ClashHoldFor = bDeflect ? CVarDuelClashHoldDeflect.GetValueOnGameThread() : CVarDuelClashHold.GetValueOnGameThread();
 	ClashStart = GetWorld()->GetRealTimeSeconds();
 	// A deflect pair starts DeflectLead before its blade contact: the arms reach when the clips get there.
@@ -857,13 +860,30 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 			ClashMinGap = FMath::Min(ClashMinGap, float(FVector::Dist(A, B)));
 		}
 	}
+	// Impact bounce while letting go: the swords spring apart (quick out over the first quarter, eased back).
+	float Bounce = 0.f;
+	if (!bDone && !bClashDeflect && Since >= In + ClashHoldFor)
+	{
+		const float Part = (Since - In - ClashHoldFor) / Out;
+		Bounce = Part < 0.25f ? FMath::SmoothStep(0.f, 1.f, Part / 0.25f) : 1.f - FMath::SmoothStep(0.f, 1.f, (Part - 0.25f) / 0.75f);
+	}
+	FVector Away[2] = {FVector::ZeroVector, FVector::ZeroVector};
+	if (Bounce > 0.f)
+	{
+		const FVector Apart = (Fighters[1]->GetActorLocation() - Fighters[0]->GetActorLocation()).GetSafeNormal2D();
+		const float Size = CVarDuelClashBounce.GetValueOnGameThread();
+		Away[1] = (Apart + FVector(0.f, 0.f, 0.6f)).GetSafeNormal() * Size * Bounce;
+		Away[0] = (-Apart + FVector(0.f, 0.f, 0.3f)).GetSafeNormal() * Size * 0.4f * Bounce;
+	}
 	for (int32 i = 0; i < 2; ++i)
 	{
 		USkeletalMeshComponent* Mesh = Fighters[i] ? Fighters[i]->GetMesh() : nullptr;
 		if (UDuelAnimInstance* Instance = Mesh ? Cast<UDuelAnimInstance>(Mesh->GetAnimInstance()) : nullptr)
 		{
-			Instance->SetClash(ClashLocal[i], Weight);
-			ClashApplied[i] = Mesh->GetComponentTransform().TransformVectorNoScale(ClashLocal[i]) * Weight;
+			const FVector World = Mesh->GetComponentTransform().TransformVectorNoScale(ClashLocal[i]) * Weight + Away[i];
+			if (Bounce > 0.f) Instance->SetClash(Mesh->GetComponentTransform().InverseTransformVectorNoScale(World), 1.f);
+			else Instance->SetClash(ClashLocal[i], Weight);
+			ClashApplied[i] = World;
 		}
 		else ClashApplied[i] = FVector::ZeroVector;
 	}
