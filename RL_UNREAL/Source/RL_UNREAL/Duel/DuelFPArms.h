@@ -39,6 +39,7 @@ private:
 	TArray<TWeakObjectPtr<UNiagaraComponent>> MovedFx;
 	bool bActive = false;
 	FVector HandShift = FVector::ZeroVector; // view-space shift of the sword hand (eased)
+	float ArmTiltPitch = 0.f, ArmTiltYaw = 0.f; // hand mode 1: the copy's turn about its shoulders (eased, degrees)
 	float TiltPitch = 0.f, TiltYaw = 0.f; // the copy's swing tilt about its shoulders (eased, degrees)
 	float CopyPush = 0.f; // the whole copy moved forward along the view (eased out) to keep the arms off the eye
 	FVector HandShiftLeft = FVector::ZeroVector; // of the free hand when the hands are apart
