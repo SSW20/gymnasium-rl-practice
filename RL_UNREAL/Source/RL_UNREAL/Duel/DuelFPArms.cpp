@@ -8,6 +8,8 @@
 #include "Engine/SkeletalMeshSocket.h"
 #include "Engine/StaticMesh.h"
 #include "HAL/IConsoleManager.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 #include "TwoBoneIK.h"
 
 static TAutoConsoleVariable<int32> CVarDuelFPArms(TEXT("duel.FPArms"), 1,
@@ -27,6 +29,8 @@ static TAutoConsoleVariable<int32> CVarDuelFPTorso(TEXT("duel.FPTorso"), 1,
 	TEXT("First-person arms: 1 the copy's torso (pelvis, spine, neck, head, legs) shrinks to nothing and only the arms from the shoulders out stay (a twisting dodge brought the copy's shoulder and chest up beside the eye); 0 only duel.FPCollapse."));
 static TAutoConsoleVariable<int32> CVarDuelFPAnchor(TEXT("duel.FPAnchor"), 1,
 	TEXT("First-person arms: 0 the copy's head is held at the eye (duel.FPHeadBack / FPHeadDown); 1 its shoulders (clavicle midpoint) are held below and behind the eye (duel.FPShoulderDown / FPShoulderBack), so a lean or a twist of the clip cannot bring the chest to the eye."));
+static TAutoConsoleVariable<int32> CVarDuelFPSlashFx(TEXT("duel.FPSlashFx"), 1,
+	TEXT("First-person arms: 1 the sword trails / bursts the attack notifies attach to the (hidden) body are moved to the same socket of the copy, so they follow the sword seen; 0 they stay on the body."));
 static TAutoConsoleVariable<float> CVarDuelFPUpright(TEXT("duel.FPUpright"), 1.f,
 	TEXT("First-person arms: 0..1, how far the copy's chest is also stood upright (the clip's lean and roll taken out) besides turned to the view's yaw."));
 static TAutoConsoleVariable<float> CVarDuelFPShoulderDown(TEXT("duel.FPShoulderDown"), 20.f, TEXT("First-person arms (anchor 1): shoulders this far (cm) below the eye."));
@@ -97,11 +101,42 @@ void FDuelFPArms::SetBodyHidden(ACombatCharacter& Fighter, bool bHidden)
 	if (UStaticMeshComponent* Sword = BodyKatana.Get()) { Sword->SetOwnerNoSee(bHidden); Sword->bCastHiddenShadow = bHidden; }
 }
 
+void FDuelFPArms::MoveSlashFx(USkeletalMeshComponent& Body, bool bToArms)
+{
+	UPoseableMeshComponent* Mesh = Arms.Get();
+	if (!bToArms)
+	{
+		// Back to the body, where they were (same socket, same offset).
+		for (const TWeakObjectPtr<UNiagaraComponent>& Weak : MovedFx)
+			if (UNiagaraComponent* Fx = Weak.Get(); Fx && Mesh && Fx->GetAttachParent() == Mesh)
+				Fx->AttachToComponent(&Body, FAttachmentTransformRules::KeepRelativeTransform, Fx->GetAttachSocketName());
+		MovedFx.Reset();
+		return;
+	}
+	MovedFx.RemoveAll([](const TWeakObjectPtr<UNiagaraComponent>& Weak) { return !Weak.IsValid(); });
+	if (!Mesh || CVarDuelFPSlashFx.GetValueOnGameThread() == 0) return;
+	TArray<UNiagaraComponent*> Found;
+	for (USceneComponent* Child : Body.GetAttachChildren())
+		if (UNiagaraComponent* Fx = Cast<UNiagaraComponent>(Child))
+			// Ground marks (NS_Slash_Decal_*) stay where the body really stands.
+			if (!Fx->GetAsset() || !Fx->GetAsset()->GetName().Contains(TEXT("Decal"))) Found.Add(Fx);
+	for (UNiagaraComponent* Fx : Found)
+	{
+		// The copy shares the skeleton, so the same socket and relative offset put it on the sword the player sees.
+		// Restarted: in the frame it was spawned it may already have emitted from the hidden body's sword (a streak).
+		Fx->AttachToComponent(Mesh, FAttachmentTransformRules::KeepRelativeTransform, Fx->GetAttachSocketName());
+		if (Fx->IsActive()) Fx->ResetSystem();
+		MovedFx.Add(Fx);
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric fpfx moved system=%s socket=%s"), Fx->GetAsset() ? *Fx->GetAsset()->GetName() : TEXT("-"), *Fx->GetAttachSocketName().ToString());
+	}
+}
+
 void FDuelFPArms::Disable(ACombatCharacter& Fighter)
 {
 	if (!bActive) return;
 	bActive = false;
 	SetBodyHidden(Fighter, false);
+	if (USkeletalMeshComponent* Body = Fighter.GetMesh()) MoveSlashFx(*Body, false);
 	if (Arms.IsValid()) Arms->SetVisibility(false, true);
 	HandShift = HandShiftLeft = FVector::ZeroVector;
 }
@@ -256,4 +291,5 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 			Mesh->SetBoneTransformByName(Lower[Side], Joint, EBoneSpaces::WorldSpace);
 			Mesh->SetBoneTransformByName(Hand[Side], End, EBoneSpaces::WorldSpace);
 		}
+	MoveSlashFx(*Body, true);
 }

@@ -155,8 +155,14 @@ void CutSlashFx(ACombatCharacter& Character, ECombatMotion From, ECombatMotion T
 	if (To != ECombatMotion::Hit && To != ECombatMotion::GuardHit && To != ECombatMotion::Recoil && To != ECombatMotion::Parry
 		&& To != ECombatMotion::Groggy && To != ECombatMotion::Death) return;
 	int32 Cut = 0;
-	for (USceneComponent* Child : Character.GetMesh()->GetAttachChildren())
-		if (UNiagaraComponent* Fx = Cast<UNiagaraComponent>(Child); Fx && Fx->IsActive()) { Fx->Deactivate(); ++Cut; }
+	// On the body, or moved to the first-person arms' copy (DuelFPArms, a component of the character named FPArms).
+	TArray<USceneComponent*> Parents = {Character.GetMesh()};
+	TArray<USceneComponent*> Scene;
+	Character.GetComponents<USceneComponent>(Scene);
+	for (USceneComponent* C : Scene) if (C && C->GetFName() == TEXT("FPArms")) Parents.Add(C);
+	for (USceneComponent* Parent : Parents)
+		for (USceneComponent* Child : Parent->GetAttachChildren())
+			if (UNiagaraComponent* Fx = Cast<UNiagaraComponent>(Child); Fx && Fx->IsActive()) { Fx->Deactivate(); ++Cut; }
 	if (Cut) UE_LOG(LogTemp, Display, TEXT("DuelMetric slashfxcut who=%s to=%s count=%d"), Who(Character), Name(To), Cut);
 }
 

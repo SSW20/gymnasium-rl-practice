@@ -5,6 +5,8 @@
 class ACombatCharacter;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
+class UNiagaraComponent;
+class USkeletalMeshComponent;
 struct FMinimalViewInfo;
 
 /**
@@ -29,9 +31,12 @@ struct FDuelFPArms
 private:
 	void Create(ACombatCharacter& Fighter);
 	void SetBodyHidden(ACombatCharacter& Fighter, bool bHidden);
+	/** Sword trails / bursts the montage notifies attach to the body move to the same socket of the copy (and back). */
+	void MoveSlashFx(USkeletalMeshComponent& Body, bool bToArms);
 	TWeakObjectPtr<UPoseableMeshComponent> Arms;
 	TWeakObjectPtr<UStaticMeshComponent> Katana;
 	TWeakObjectPtr<UStaticMeshComponent> BodyKatana;
+	TArray<TWeakObjectPtr<UNiagaraComponent>> MovedFx;
 	bool bActive = false;
 	FVector HandShift = FVector::ZeroVector; // view-space shift of the sword hand (eased)
 	FVector HandShiftLeft = FVector::ZeroVector; // of the free hand when the hands are apart

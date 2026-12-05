@@ -149,6 +149,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPHandSide` / `FPHandLow` / `FPHandHigh` / `FPHandDepth` / `FPHandEase` | 0.8 / 0.8 / 0.9 / 30 / 16 | 손을 화면 폭·아래·위 비율 안, 눈앞 N cm 이상에 두도록 IK로 당김 / 당기기 속도 |
 | `duel.FPBladeClear` | 28 | 칼날이 시야를 지날 때 눈앞 최소 거리(cm). 칼이 눈을 스치며 화면을 덮던 것 방지. 0=끔 |
 | `duel.FPTorso` / `FPCollapse` | 1 / head,thigh_l,thigh_r | 1: 팔 복사본의 몸통·목·머리·다리를 축소하고 쇄골부터 팔만 남김 / 0일 때 축소할 본 목록 |
+| `duel.FPSlashFx` | 1 | 1: 공격 노티파이가 몸에 붙이는 슬래시 궤적·버스트(Niagara)를 팔 복사본의 같은 소켓으로 옮겨 보이는 칼을 따라가게 함(바닥 데칼은 몸 위치에 남김). 3인칭으로 돌아가면 다시 몸으로. 0이면 숨긴 몸의 칼에 남음 |
 | `duel.Stamina` / `BossStamina` | 1 / 1 | 스테미너 켜기 (플레이어 / 보스도) |
 | `duel.StaminaMax` / `StaminaMin` | 100 / 10 | 최대치 / 공격·회피를 시작하는 데 필요한 양 |
 | `duel.StaminaAttack` | 14,12,22,14,20 | 공격 시작 비용: 콤보 시작기(1 2 3), 약공격, SP, 반격(R F), 긴 콤보(Q) |
