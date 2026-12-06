@@ -135,7 +135,7 @@ void ADuelHUD::DrawHUD()
 				FLinearColor(1.f, 0.9f, 0.4f), W * 0.5f - BarWidth * 0.5f, 94.f, nullptr, 1.0f);
 	}
 	if (Boss && Gm->BossBrain && CVarDuelShowMind.GetValueOnGameThread() != 0) MindPanel(*Gm->BossBrain, W);
-	if (Controller_ && Boss)
+	if (Controller_ && Boss && !Gm->IsOver()) // after the fight the death camera frames the boss under these labels
 	{
 		// Lock-on indicator: a label under the boss bars, and a diamond over the boss while the lock is on.
 		const bool bOn = Controller_->bLockOn;

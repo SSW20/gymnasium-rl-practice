@@ -853,6 +853,9 @@ void ADuelBossController::DoOpening()
 	if (bWinded)
 	{
 		for (int32 A = 5; A < 23; ++A) Mask[A] = false;
+		// Catching its breath it cannot strike, so walking up to the player (close / mid range) only stood it in reach doing
+		// nothing (40 of 125 winded decisions were "approach").
+		if (Band <= 1) Mask[1] = false;
 		DenyStamina(GetWorld(), Gm->BossLog, TEXT("boss"), TEXT("attack"));
 	}
 	// Variety: not the same attack more than duel.BossMaxRepeat times in a row (when another attack is open).
