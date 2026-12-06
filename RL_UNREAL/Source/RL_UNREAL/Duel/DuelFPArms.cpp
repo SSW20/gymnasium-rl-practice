@@ -82,7 +82,7 @@ static TAutoConsoleVariable<float> CVarDuelFPWristSwing(TEXT("duel.FPWristSwing"
 static TAutoConsoleVariable<float> CVarDuelFPWristTwist(TEXT("duel.FPWristTwist"), 20.f, TEXT("First-person arms: wrist twist (deg) about the forearm kept at the wrist; past it the forearm takes the twist (the hand's turn in the world is unchanged)."));
 static TAutoConsoleVariable<float> CVarDuelFPStanceSticky(TEXT("duel.FPStanceSticky"), 0.5f, TEXT("First-person stance search: cost per radian of moving away from the last frame's pick (blade direction and roll, in the view's frame); two near-equal picks swapped frame to frame and the blade jittered between them in hit reactions."));
 static TAutoConsoleVariable<float> CVarDuelFPStanceBlend(TEXT("duel.FPStanceBlend"), 0.2f, TEXT("First-person stance change: blend time (s), bone by bone in each bone's parent space (the hand turns relative to the forearm)."));
-static TAutoConsoleVariable<FString> CVarDuelFPGripAimR(TEXT("duel.FPGripAimR"), TEXT("44 17 -20 52 -22 0"), TEXT("First-person grip stance (duel.FPIdlePose 3), stance 0 (right guard): the hilt's top (by the guard) at eye-relative cm ahead, right, up; the blade pointing deg up, right of the view; its roll (deg, 0: the back of the blade toward the eye, the edge toward the opponent); optional 7-9: this stance's elbow pole (as duel.FPGripPole). Default: the hilt low right, the blade rising toward the upper left."));
+static TAutoConsoleVariable<FString> CVarDuelFPGripAimR(TEXT("duel.FPGripAimR"), TEXT("48 14 -17 55 -16 0"), TEXT("First-person grip stance (duel.FPIdlePose 3), stance 0 (right guard): the hilt's top (by the guard) at eye-relative cm ahead, right, up; the blade pointing deg up, right of the view; its roll (deg, 0: the back of the blade toward the eye, the edge toward the opponent); optional 7-9: this stance's elbow pole (as duel.FPGripPole). Default: the hilt low right, the blade rising toward the upper left."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimL(TEXT("duel.FPGripAimL"), TEXT("44 -8 -22 60 -14 0"), TEXT("First-person grip stance, stance 1 (left guard): as duel.FPGripAimR (the hilt low left of the middle, the blade upright)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimTop(TEXT("duel.FPGripAimTop"), TEXT("44 22 -6 28 -62 0"), TEXT("First-person grip stance, stance 2 (top): as duel.FPGripAimR (the hilt at the right at chest height, the blade across the upper left; hands raised above the eye brought the forearms across the view)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimBroken(TEXT("duel.FPGripAimBroken"), TEXT("42 12 -28 -20 -15 0"), TEXT("First-person grip stance, stance 3 (posture broken): as duel.FPGripAimR (the hands low, the blade let down ahead)."));
@@ -219,8 +219,23 @@ void FDuelFPArms::GripStance(UPoseableMeshComponent& Mesh, const FMinimalViewInf
 	FTransform LinS = FullL.GetRelativeTransform(FullR) * RinS;
 	if (CVarDuelFPGripSwap.GetValueOnGameThread() != 0)
 	{
-		// The left hand up by the guard and the right one below it (each keeps its turn; they slide along the hilt).
-		const float D = RinS.GetLocation().Y - LinS.GetLocation().Y;
+		// The left hand up by the guard and the right one below it (each keeps its turn; they slide along the hilt). The fists
+		// trade places, not the hand bones: the fingers wrap above the right hand's bone and below the left's, and trading the
+		// bones put both fists on the same 8 cm of the hilt.
+		auto FistOf = [&](int32 Side)
+		{
+			static const TCHAR* Fingers[] = {TEXT("index_01"), TEXT("index_03"), TEXT("middle_01"), TEXT("middle_03"), TEXT("ring_01"), TEXT("ring_03"), TEXT("pinky_01"), TEXT("pinky_03")};
+			const FTransform HandT = Mesh.GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace);
+			FVector Sum = FVector::ZeroVector; int32 N = 0;
+			for (const TCHAR* F : Fingers)
+			{
+				const FName Bone(*FString::Printf(TEXT("%s_%s"), F, Side == 0 ? TEXT("r") : TEXT("l")));
+				if (Mesh.GetBoneIndex(Bone) == INDEX_NONE) continue;
+				Sum += HandT.InverseTransformPosition(Mesh.GetBoneTransformByName(Bone, EBoneSpaces::WorldSpace).GetLocation()); ++N;
+			}
+			return N > 0 ? Sum / N : FVector::ZeroVector; // in the hand's frame
+		};
+		const float D = RinS.TransformPosition(FistOf(0)).Y - LinS.TransformPosition(FistOf(1)).Y;
 		RinS.AddToTranslation(FVector(0.f, -D, 0.f));
 		LinS.AddToTranslation(FVector(0.f, D, 0.f));
 	}
