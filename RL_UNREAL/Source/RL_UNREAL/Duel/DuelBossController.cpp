@@ -40,6 +40,9 @@ static TAutoConsoleVariable<int32> CVarDuelBossMixTable(TEXT("duel.BossMixTable"
 static TAutoConsoleVariable<float> CVarDuelMixTarget(TEXT("duel.MixTarget"), 0.28f, TEXT("With a mix table: share of all boss attacks that get a mix-up. A table pick is played only while the bout's share is below this (the table says where, this says how often)."));
 static TAutoConsoleVariable<float> CVarDuelMixFeintShare(TEXT("duel.MixFeintShare"), 0.4f, TEXT("With a mix table: chance that a played mix-up is a feint / combo cut, else a delay / combo pause (0.28 x 0.4: feint 11%, delay 17% of attacks)."));
 static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk30"), TEXT("Boss Q tables DuelAI/<name>_*.bin, read when the boss spawns (mk30: trained with mix-ups; tk23: the previous boss). -BossTable=<prefix> overrides."));
+static TAutoConsoleVariable<float> CVarDuelSPChargeAt(TEXT("duel.SPChargeAt"), 0.55f, TEXT("Special attacks: a mix-up holds the still charging pose at this montage time (at most 0.4 s before the hit) instead of the cocked pose."));
+static TAutoConsoleVariable<float> CVarDuelSPChargeMin(TEXT("duel.SPChargeMin"), 0.5f, TEXT("Special attacks: shortest extra charge of a mix-up (s)."));
+static TAutoConsoleVariable<float> CVarDuelSPChargeMax(TEXT("duel.SPChargeMax"), 1.0f, TEXT("Special attacks: longest extra charge of a mix-up (s)."));
 static TAutoConsoleVariable<float> CVarDuelComboCutBack(TEXT("duel.ComboCutBack"), 0.35f, TEXT("Blend from a cut combo to standing (s)."));
 static TAutoConsoleVariable<float> CVarDuelMixHoldLead(TEXT("duel.MixHoldLead"), 0.08f, TEXT("The hold starts this many montage seconds before the swing (duel.BossSwingLead before the hit window)."));
 static TAutoConsoleVariable<float> CVarDuelMixMinWindup(TEXT("duel.MixMinWindup"), 0.2f, TEXT("Attacks whose hold point comes sooner than this (montage seconds; the quick starters) never delay or feint."));
@@ -288,10 +291,21 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 			MixOrdinal = bTable ? 1 : FMath::RandRange(1, Hits.Num() - 1);
 			MixFloor = Hits[MixOrdinal - 1].Y + 0.05f;
 		}
+		// Dodge attacks never mix. Special attacks (SPAttack*) open with a still charging pose (about 0.4-0.9 s): their
+		// mix-up is a longer charge there (any kind), released at the normal tempo, instead of a hold at the cocked pose.
+		const FString AttackName = Attack.GetName();
+		if (AttackName.Contains(TEXT("Dodge_Attack"))) Mix = 0;
+		bMixCharge = Mix != 0 && AttackName.Contains(TEXT("SPAttack")) && Hits.Num() > 0;
+		if (bMixCharge)
+		{
+			Mix = 1;
+			MixOrdinal = 0;
+		}
 		// Hold at the cocked pose before the blow, or right where the previous blow's window closes when they follow tightly.
-		MixHoldAt = Hits.IsValidIndex(MixOrdinal) ? FMath::Max(Hits[MixOrdinal].X - HoldLead, MixOrdinal > 0 ? Hits[MixOrdinal - 1].Y : 0.f) : 0.f;
+		MixHoldAt = bMixCharge ? FMath::Min(CVarDuelSPChargeAt.GetValueOnGameThread(), Hits[0].X - 0.4f)
+			: Hits.IsValidIndex(MixOrdinal) ? FMath::Max(Hits[MixOrdinal].X - HoldLead, MixOrdinal > 0 ? Hits[MixOrdinal - 1].Y : 0.f) : 0.f;
 		static const TCHAR* Kinds[5] = {TEXT("normal"), TEXT("delay"), TEXT("feint"), TEXT("combocut"), TEXT("combopause")};
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix attack=%s kind=%s blow=%d/%d holdat=%.2f"), *Attack.GetName(), Kinds[Mix], MixOrdinal, Hits.Num(), MixHoldAt);
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix attack=%s kind=%s blow=%d/%d holdat=%.2f"), *AttackName, bMixCharge ? TEXT("charge") : Kinds[Mix], MixOrdinal, Hits.Num(), MixHoldAt);
 	}
 	if (Mix == 0 || MixPhase >= 3) return false;
 	switch (MixPhase)
@@ -302,7 +316,8 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		MixPhase = 1;
 		MixT0 = Now;
 		++MixPlayed;
-		MixHold =!MixFeintLike() ? FMath::FRandRange(CVarDuelDelayMin.GetValueOnGameThread(), CVarDuelDelayMax.GetValueOnGameThread()) : CVarDuelFeintHold.GetValueOnGameThread();
+		MixHold = bMixCharge ? FMath::FRandRange(CVarDuelSPChargeMin.GetValueOnGameThread(), CVarDuelSPChargeMax.GetValueOnGameThread())
+			: !MixFeintLike() ? FMath::FRandRange(CVarDuelDelayMin.GetValueOnGameThread(), CVarDuelDelayMax.GetValueOnGameThread()) : CVarDuelFeintHold.GetValueOnGameThread();
 		BossAnim.Montage_SetPlayRate(&Attack, CVarDuelMixHoldRate.GetValueOnGameThread());
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix hold attack=%s blow=%d at=%.2f for=%.2fs"), *Attack.GetName(), MixOrdinal, Position, MixHold);
 		return true;
@@ -314,6 +329,12 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix release attack=%s kind=%s at=%.2f"), *Attack.GetName(), MixFeintLike() ? TEXT("back") : TEXT("strike"), Position);
 		return true;
 	case 2:
+		if (bMixCharge)
+		{
+			// Longer charge over: the attack goes on at its normal tempo.
+			MixPhase = 3;
+			return false;
+		}
 		if (!MixFeintLike())
 		{
 			// The delayed blow snaps out, then the normal tempo takes over at the hit window.

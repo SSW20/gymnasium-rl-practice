@@ -103,6 +103,7 @@ private:
 	int32 MixInstance = -1;
 	int32 MixPhase = 0; // 0 winding up, 1 holding, 2 released (delay: snapping out / feint: pulling back), 3 done
 	int32 MixCycle = 0;
+	bool bMixCharge = false; // special attack: the mix-up is a longer charge in its still charging pose
 	int32 MixAttacks = 0, MixPlayed = 0; // boss attacks this bout / those given a table mix-up (duel.MixTarget)
 	float MixHoldAt = 0.f;
 	float MixHold = 0.f;

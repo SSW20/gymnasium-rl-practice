@@ -205,6 +205,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.MixTarget` | 0.28 | 섞기 표가 있을 때 전체 공격 중 섞는 비율 목표. 이번 판에서 실제로 멈칫한 비율이 이보다 낮을 때만 표가 고른 섞기를 실행 |
 | `duel.MixFeintShare` | 0.4 | 실행하는 섞기 중 페인트(콤보는 끊기)의 비율, 나머지는 늦게 치기(콤보는 멈칫). 0.28 x 0.4 = 페인트 약 11%, 늦게 치기 약 17% |
 | `duel.BossModel` | mk30 | 보스 Q 표 `DuelAI/<이름>_*.bin` (보스가 생길 때 읽음). mk30: 섞기 학습한 보스, tk23: 이전 보스 |
+| `duel.SPChargeAt` / `SPChargeMin` / `SPChargeMax` | 0.55 / 0.5 / 1.0 | SP 공격의 섞기: 칼 든 자세에서 멈추는 대신, 처음 기 모으는 정지 자세(이 시점)에서 0.5~1.0초 더 모은 뒤 원래 속도로 벰 (딜레이·페인트 둘 다 이걸로). 회피 평타(Dodge_Attack)는 섞지 않음 |
 | `duel.ComboCutBack` | 0.35 | 콤보 끊기: 거둔 뒤 서 있는 자세로 섞이는 시간(초) |
 | `duel.DelayMin` / `DelayMax` / `DelaySnapRate` | 0.35 / 0.7 / 1.15 | 늦게 치기: 멈추는 시간(초, 이 사이 무작위) / 멈춘 뒤 내려칠 때 재생 속도 |
 | `duel.FeintHold` / `FeintBackRate` / `FeintBackSeconds` / `FeintBlendOut` | 0.15 / 0.8 / 0.3 / 0.3 | 페인트: 멈추는 시간 / 거꾸로 거두는 속도 / 거두는 시간 / 서 있는 자세로 섞이는 시간 |
