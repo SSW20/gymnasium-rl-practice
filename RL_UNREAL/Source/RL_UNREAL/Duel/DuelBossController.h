@@ -11,7 +11,7 @@ class ADuelPlayerController;
 
 /**
  * AI controller of the duel boss. A Behavior Tree (built in code, see BuildTree) decides which branch runs, and each
- * branch asks this controller to look up the trained Q table (duel.BossModel, mk30 by default):
+ * branch asks this controller to look up the trained Q table (duel.BossModel, mk31 by default):
  *
  *   Selector "Boss"
  *     [Chain point]  -> Chain decision   (keep combo / cut / cut and back off / cut and strafe, after each hit window)
@@ -34,7 +34,7 @@ public:
 	/** Refreshes every frame (facing, attack tempo) even while the tree waits on a montage. */
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Tables to play: DuelAI/<duel.BossModel>_*.bin in the project folder (mk30), -BossTable=<path prefix> overrides. */
+	/** Tables to play: DuelAI/<duel.BossModel>_*.bin in the project folder (mk31), -BossTable=<path prefix> overrides. */
 	bool LoadTables();
 	void BuildTree();
 
