@@ -11,7 +11,7 @@ class ADuelPlayerController;
 
 /**
  * AI controller of the duel boss. A Behavior Tree (built in code, see BuildTree) decides which branch runs, and each
- * branch asks this controller to look up the trained Q table (tk23 by default):
+ * branch asks this controller to look up the trained Q table (duel.BossModel, mk30 by default):
  *
  *   Selector "Boss"
  *     [Chain point]  -> Chain decision   (keep combo / cut / cut and back off / cut and strafe, after each hit window)
@@ -34,7 +34,7 @@ public:
 	/** Refreshes every frame (facing, attack tempo) even while the tree waits on a montage. */
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Table pair to play; defaults to DuelAI/tk23_*.bin in the project folder, -BossTable=<path prefix> overrides. */
+	/** Tables to play: DuelAI/<duel.BossModel>_*.bin in the project folder (mk30), -BossTable=<path prefix> overrides. */
 	bool LoadTables();
 	void BuildTree();
 
@@ -103,6 +103,7 @@ private:
 	int32 MixInstance = -1;
 	int32 MixPhase = 0; // 0 winding up, 1 holding, 2 released (delay: snapping out / feint: pulling back), 3 done
 	int32 MixCycle = 0;
+	int32 MixAttacks = 0, MixPlayed = 0; // boss attacks this bout / those given a table mix-up (duel.MixTarget)
 	float MixHoldAt = 0.f;
 	float MixHold = 0.f;
 	double MixT0 = 0.0;
