@@ -415,6 +415,7 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectParryClip;
 	float DeflectParryStart = 0.f;  // clip time played at the clash (its sweep comes 0.13-0.2 s into the clip)
 	float BreakDeflectBlend = 0.06f; // blend from the attack into the deflect-fail clip
+	float GroggyActionBlend = 0.3f; // blend into the posture-break stagger out of an attack / dodge / parry / hit (duel.GroggyBlend)
 	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeflectDefenderClips; // [side] as BreakDeflectClips
 	float DeflectRootScale = 1.f;
 	float DeflectPassSeconds = 1.2f;

@@ -880,8 +880,14 @@ void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, f
 	UAnimSequenceBase* Clip = BreakClip ? BreakClip : GroggyClip.Get();
 	BreakRate = FMath::Max(BreakRate, 0.1f);
 	float Hold = GroggySeconds;
+	// Unless it comes out of a walk or the guard (poses close to its own guard pose), the stagger blends in over
+	// duel.GroggyBlend: 0.12-0.2 s from an attack, a hit reaction or the idle pose read as a snap (head 740-1150 m/s^2
+	// against 230 from a guard walk).
+	const UAnimMontage* Playing = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+	const bool bFromAction = !(Playing && Playing == ActiveMotionMontage.Get()
+		&& (ActiveMotion == ECombatMotion::Locomotion || ActiveMotion == ECombatMotion::Guard));
 	if (UAnimMontage* Stagger = Anim && Clip ? PlayMotion(ECombatMotion::Groggy, Clip,
-		BreakClip ? BreakDeflectBlend : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
+		BreakClip ? BreakDeflectBlend : bFromAction ? GroggyActionBlend : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
 	{
 		// The stagger's 3.6 m slide is scaled down; a deflect clip's stumble is the other half of a pair and plays out.
 		SetAnimRootMotionTranslationScale(BreakClip ? DeflectRootScale : GroggyRootScale);

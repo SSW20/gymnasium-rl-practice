@@ -755,6 +755,7 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 		Track.TransTo = Label(Active, Loco);
 		Track.TransAt = Now;
 		Track.TransBody = Track.TransHand = 0.f;
+		Track.TransPeakAt = 0.f;
 		Track.TransSeq = ++GTransitionCount;
 		// Inspection: a burst of screenshots from the start of the transition (use with duel.FixedStep so capturing does not
 		// change the animation's timing). Skipped while the previous burst is still being taken.
@@ -770,6 +771,7 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 	if (Track.BoneFrames < 2) return;
 	if (Track.TransAt >= 0.0 && Now - Track.TransAt <= 0.3)
 	{
+		if (Body > Track.TransBody) Track.TransPeakAt = float(Now - Track.TransAt); // seconds into the transition
 		Track.TransBody = FMath::Max(Track.TransBody, Body);
 		Track.TransHand = FMath::Max(Track.TransHand, Hand);
 	}

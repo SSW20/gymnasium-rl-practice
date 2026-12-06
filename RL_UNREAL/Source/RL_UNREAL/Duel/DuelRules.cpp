@@ -289,6 +289,9 @@ void Prepare(ACombatCharacter& Character)
 	Character.GroggyClip = Stagger->GetInt() != 0 ? LoadObject<UAnimSequenceBase>(nullptr,
 		TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Broken_Root.GhostSamurai_DefenseR_Broken_Root")) : nullptr;
 	Character.GroggyRootScale = StaggerScale->GetFloat();
+	static IConsoleVariable* StaggerBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.GroggyBlend"), 0.3f,
+		TEXT("Blend (a crossfade, duel.CrossfadeReactions) into the guard-break stagger, except out of a walk or the guard (0.12 s). Read at spawn."));
+	Character.GroggyActionBlend = StaggerBlend->GetFloat();
 	// Parry (duel.ParryMode 1): a parry drains the attacker's posture and its attack goes on; only the parry that empties the
 	// posture is a deflect — the attacker's deflect-fail clip (its sword knocked away, then the stumble) for its whole length
 	// instead of the stagger, the defender's big R2L parry. The defender's ordinary parry motion plays slower and cuts in sooner.
