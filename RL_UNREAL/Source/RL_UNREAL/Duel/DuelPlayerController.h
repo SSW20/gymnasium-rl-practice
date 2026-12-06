@@ -77,6 +77,7 @@ private:
 	double StepT0 = 0.0;
 	int32 StepShots = 0;
 	TWeakObjectPtr<UAnimMontage> WatchedMontage;
+	int32 WatchedInstance = -1;
 	int32 WatchedShots = 0;
 	double WatchedEndAt = -1.0;
 	TArray<FString> SnapQueue;

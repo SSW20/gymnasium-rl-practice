@@ -11,7 +11,7 @@ class ADuelPlayerController;
 
 /**
  * AI controller of the duel boss. A Behavior Tree (built in code, see BuildTree) decides which branch runs, and each
- * branch asks this controller to look up the trained Q table (tk23 by default):
+ * branch asks this controller to look up the trained Q table (duel.BossModel, mk30 by default):
  *
  *   Selector "Boss"
  *     [Chain point]  -> Chain decision   (keep combo / cut / cut and back off / cut and strafe, after each hit window)
@@ -34,7 +34,7 @@ public:
 	/** Refreshes every frame (facing, attack tempo) even while the tree waits on a montage. */
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Table pair to play; defaults to DuelAI/tk23_*.bin in the project folder, -BossTable=<path prefix> overrides. */
+	/** Tables to play: DuelAI/<duel.BossModel>_*.bin in the project folder (mk30), -BossTable=<path prefix> overrides. */
 	bool LoadTables();
 	void BuildTree();
 
@@ -89,6 +89,27 @@ private:
 	FVector Toward = FVector::ZeroVector;
 	TWeakObjectPtr<ACombatCharacter> Boss;
 	TWeakObjectPtr<ACombatCharacter> Player;
+	/** duel.Stance: the player blow (attack, hit window) the boss last turned its guard to. */
+	TWeakObjectPtr<const UAnimMontage> StanceReadMontage;
+	int32 StanceReadHit = -1;
+	void UpdateStance();
+	/** Timing mix-ups (duel.BossMix): 0 normal, 1 delayed strike, 2 feint, 3 combo cut (stops before blow MixOrdinal and
+	 *  draws back), 4 combo pause (holds before blow MixOrdinal, then strikes), decided per attack (montage instance). */
+	int32 Mix = 0;
+	int32 MixOrdinal = 0; // the blow the mix-up acts on
+	TArray<float> MixTable; // trained mix-up table (<model>_mix.bin), empty when the model has none
+	float MixFloor = 0.f; // a pull-back stops here (past the previous blow's window, so no blow replays backward)
+	bool MixFeintLike() const { return Mix == 2 || Mix == 3; }
+	int32 MixInstance = -1;
+	int32 MixPhase = 0; // 0 winding up, 1 holding, 2 released (delay: snapping out / feint: pulling back), 3 done
+	int32 MixCycle = 0;
+	bool bMixCharge = false; // special attack: the mix-up is a longer charge in its still charging pose
+	int32 MixAttacks = 0, MixPlayed = 0; // boss attacks this bout / those given a table mix-up (duel.MixTarget)
+	float MixHoldAt = 0.f;
+	float MixHold = 0.f;
+	double MixT0 = 0.0;
+	/** Shapes the attack's play rate for its mix-up; true while it does (the tempo code then leaves the rate alone). */
+	bool UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attack, int32 InstanceId, float Position, float Hit, int32 Ordinal, float Lead);
 
 	// Player attack seen by the boss.
 	bool bPlayerAttack = false;
@@ -120,5 +141,6 @@ private:
 	float AssistUsed = 0.f;
 	FTimerHandle BossRecoilTimer, PlayerRecoilTimer;
 	int32 LocoMove = 0; // move whose walk loop is playing
+	double LocoMovingAt = -1.0; // last time a decision asked for a move (the loop carries on briefly between decisions)
 	void UpdateLocomotion();
 };

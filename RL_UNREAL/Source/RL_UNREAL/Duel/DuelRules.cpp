@@ -33,6 +33,101 @@ const TCHAR* OpeningAttacks[23] = {
 	TEXT("Attack01_4_ALL"), TEXT("Attack02_6_ALL"), TEXT("Attack03_5_ALL")
 };
 
+// Per opening action, per hit window: where the blade crosses during the first half of the window, in cm across the
+// attacker (- its right, + its left), the middle of hilt and tip averaged (scanned from the clips: AnimPose, root frame).
+// A blow on the attacker's right arrives at the defender's left.
+const TCHAR* BlowLateral[23] = {
+	nullptr, nullptr, nullptr, nullptr, nullptr,
+	TEXT("-70"), TEXT("16"), TEXT("-54"),
+	TEXT("-47"), TEXT("-23"), TEXT("12"), TEXT("-18"),
+	TEXT("-31"), TEXT("3"), TEXT("75"),
+	TEXT("8"), TEXT("71"), TEXT("-46"),
+	TEXT("-38"), TEXT("-73"),
+	TEXT("-70,70,8,94"), TEXT("16,15,-48,-54,-42,-51"), TEXT("-55,12,-24,69,82,-76")
+};
+
+static TAutoConsoleVariable<int32> CVarDuelStance(TEXT("duel.Stance"), 0,
+	TEXT("1: the guard covers one side (player: Z left, X right, or a mouse flick while locked on); it parries or blocks only blows from that side. 0: any guard stops any blow."));
+static TAutoConsoleVariable<float> CVarDuelStanceCenter(TEXT("duel.StanceCenter"), 20.f,
+	TEXT("A blow crossing within this many cm of the attacker's middle (overheads, thrusts) is stopped by either guard side; 0: every blow has a side."));
+static TAutoConsoleVariable<int32> CVarDuelStanceFlip(TEXT("duel.StanceFlip"), 0,
+	TEXT("1: swap which guard side each blow needs (if the sides read the wrong way round)."));
+static TAutoConsoleVariable<float> CVarDuelStanceBlend(TEXT("duel.StanceBlend"), 0.2f,
+	TEXT("Seconds the held guard takes to cross to the other side."));
+
+bool StanceOn()
+{
+	return CVarDuelStance.GetValueOnGameThread() != 0;
+}
+
+int32 BlowSide(const UAnimMontage* Montage, int32 Ordinal)
+{
+	if (!Montage || Ordinal < 0) return -1;
+	const FString Name = Montage->GetName();
+	for (int32 Action = 5; Action < 23; ++Action)
+	{
+		if (!OpeningAttacks[Action] || Name != FString(TEXT("AM_Boss_")) + OpeningAttacks[Action]) continue;
+		TArray<FString> Values;
+		FString(BlowLateral[Action]).ParseIntoArray(Values, TEXT(","));
+		if (!Values.IsValidIndex(Ordinal)) return -1;
+		const float Lateral = FCString::Atof(*Values[Ordinal]);
+		if (FMath::Abs(Lateral) < CVarDuelStanceCenter.GetValueOnGameThread()) return -1;
+		const int32 Side = Lateral < 0.f ? 1 : 0;
+		return CVarDuelStanceFlip.GetValueOnGameThread() ? 1 - Side : Side;
+	}
+	return -1;
+}
+
+int32 IncomingSide(const ACombatCharacter& Attacker, float* TimeToHit, int32* Ordinal, const UAnimMontage** Montage)
+{
+	const UAnimInstance* Instance = Attacker.GetMesh() ? Attacker.GetMesh()->GetAnimInstance() : nullptr;
+	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (!Active || !Active->GetName().StartsWith(TEXT("AM_Boss_"))) return -2;
+	const float Position = Instance->Montage_GetPosition(Active);
+	int32 Hit = -1;
+	const float Start = UpcomingHit(Active, Position, &Hit);
+	if (Hit < 0) return -2;
+	if (TimeToHit) *TimeToHit = FMath::Max(0.f, (Start - Position) / FMath::Max(0.01f, Active->RateScale * Instance->Montage_GetPlayRate(Active)));
+	if (Ordinal) *Ordinal = Hit;
+	if (Montage) *Montage = Active;
+	return BlowSide(Active, Hit);
+}
+
+UAnimSequenceBase* StanceLoop(int32 Side)
+{
+	return LoadObject<UAnimSequenceBase>(nullptr, Side == 1
+		? TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseL/GhostSamurai_DefenseL_Loop_Root.GhostSamurai_DefenseL_Loop_Root")
+		: TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Loop_Root.GhostSamurai_DefenseR_Loop_Root"));
+}
+
+void SetStance(ACombatCharacter& Fighter, int32 Side)
+{
+	Side = Side == 1 ? 1 : 0;
+	if (Fighter.StanceSide == Side) return;
+	Fighter.StanceSide = Side;
+	UAnimSequenceBase* To = StanceLoop(Side);
+	// Only the held loop is swapped here; a guard walk picks its side's walk itself (the player's locomotion).
+	if (!To || Fighter.GuardPose != StanceLoop(1 - Side)) return;
+	Fighter.GuardPose = To;
+	UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	UAnimMontage* Current = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (Current && Fighter.IsGuardPoseMontage(Current) && !Fighter.IsGuardEntering())
+		Fighter.PlayGuardPose(CVarDuelStanceBlend.GetValueOnGameThread(), Current);
+}
+
+bool StanceAllows(const ACombatCharacter& Defender, const AActor* Attacker)
+{
+	const ACombatCharacter* By = Cast<ACombatCharacter>(Attacker);
+	if (!StanceOn() || !By) return true;
+	int32 Hit = -1;
+	const UAnimMontage* Montage = nullptr;
+	const int32 Need = IncomingSide(*By, nullptr, &Hit, &Montage);
+	const bool bAllowed = Need < 0 || Need == Defender.StanceSide;
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric stance defender=%s attack=%s hit=%d need=%d have=%d ok=%d"),
+		*Defender.GetName(), *GetNameSafe(Montage), Hit, Need, Defender.StanceSide, int32(bAllowed));
+	return bAllowed;
+}
+
 UAnimInstance* Anim(ACombatCharacter& Character)
 {
 	return Character.GetMesh()->GetAnimInstance();
@@ -92,6 +187,43 @@ int32 GroupOf(int32 Action)
 	return Action <= 7 ? 1 : Action <= 11 ? 2 : Action <= 17 ? 3 : Action <= 19 ? 4 : Action - 15;
 }
 
+static float StepPhase(const UAnimSequenceBase* Clip)
+{
+	// Left foot at its highest, as a share of the loop, scanned from the bundle's walk clips (all 1.13 s; they start on
+	// different steps). -1 for other clips.
+	struct FEntry { const TCHAR* Name; float Phase; };
+	static const FEntry Table[] = {
+		{TEXT("GhostSamurai_APose_Strafe_Walk_F_Loop_Root"), 0.94f}, {TEXT("GhostSamurai_APose_Strafe_Walk_FR_Root"), 0.94f},
+		{TEXT("GhostSamurai_APose_Strafe_Walk_R_Root"), 0.92f}, {TEXT("GhostSamurai_APose_Strafe_Walk_BR_Root"), 0.15f},
+		{TEXT("GhostSamurai_APose_Strafe_Walk_B_Root"), 0.06f}, {TEXT("GhostSamurai_APose_Strafe_Walk_BL_Root"), 0.08f},
+		{TEXT("GhostSamurai_APose_Strafe_Walk_L_Root"), 0.04f}, {TEXT("GhostSamurai_APose_Strafe_Walk_FL_Root"), 0.92f},
+		{TEXT("GhostSamurai_DefenseR_Walk_F_Root"), 0.44f}, {TEXT("GhostSamurai_DefenseR_Walk_FR_Root"), 0.46f},
+		{TEXT("GhostSamurai_DefenseR_Walk_R_Root"), 0.40f}, {TEXT("GhostSamurai_DefenseR_Walk_BR_Root"), 0.56f},
+		{TEXT("GhostSamurai_DefenseR_Walk_B_Root"), 0.56f}, {TEXT("GhostSamurai_DefenseR_Walk_BL_Root"), 0.62f},
+		{TEXT("GhostSamurai_DefenseR_Walk_L_Root"), 0.56f}, {TEXT("GhostSamurai_DefenseR_Walk_FL_Root"), 0.44f},
+		{TEXT("GhostSamurai_DefenseL_Walk_F_Root"), 0.94f}, {TEXT("GhostSamurai_DefenseL_Walk_FR_Root"), 0.96f},
+		{TEXT("GhostSamurai_DefenseL_Walk_R_Root"), 0.08f}, {TEXT("GhostSamurai_DefenseL_Walk_BR_Root"), 0.15f},
+		{TEXT("GhostSamurai_DefenseL_Walk_B_Root"), 0.06f}, {TEXT("GhostSamurai_DefenseL_Walk_BL_Root"), 0.06f},
+		{TEXT("GhostSamurai_DefenseL_Walk_L_Root"), 0.88f}, {TEXT("GhostSamurai_DefenseL_Walk_FL_Root"), 0.94f}};
+	if (!Clip) return -1.f;
+	const FName Name = Clip->GetFName();
+	for (const FEntry& Entry : Table)
+		if (Name == FName(Entry.Name)) return Entry.Phase;
+	return -1.f;
+}
+
+float MatchedStart(UAnimInstance& Instance, const UAnimMontage* From, const UAnimSequenceBase* To)
+{
+	if (!From || !To || !Instance.Montage_IsActive(From) || From->SlotAnimTracks.Num() == 0 || From->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() == 0)
+		return 0.f;
+	const UAnimSequenceBase* Old = From->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference();
+	const float OldPhase = StepPhase(Old), NewPhase = StepPhase(To);
+	if (OldPhase < 0.f || NewPhase < 0.f || Old->GetPlayLength() <= 0.f) return 0.f;
+	const float Length = Old->GetPlayLength();
+	const float Phase = FMath::Fmod(Instance.Montage_GetPosition(From), Length) / Length;
+	return FMath::Frac(Phase - OldPhase + NewPhase + 1.f) * To->GetPlayLength();
+}
+
 UDuelAnimInstance* AnimLoco(ACombatCharacter& Character)
 {
 	static IConsoleVariable* Loco = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimLoco"), 0,
@@ -115,6 +247,9 @@ void Prepare(ACombatCharacter& Character)
 		ADuelGameMode* Gm = Defender.GetWorld() ? Defender.GetWorld()->GetAuthGameMode<ADuelGameMode>() : nullptr;
 		if (ACombatCharacter* By = Cast<ACombatCharacter>(Attacker); Gm && By) { Gm->NoteDefend(Defender, *By, bParry); Gm->StartClash(Defender, *By, bParry, EffectAt); }
 	};
+	// Duel stance (duel.Stance): a guard on the wrong side lets the blow through.
+	Character.DefendSideHook = [](const ACombatCharacter& Defender, const AActor* Attacker) { return StanceAllows(Defender, Attacker); };
+	Character.StanceSide = 0;
 	// Hit reactions follow the blow's swing (DuelGameMode::HitSector).
 	Character.HitSectorHook = [](const ACombatCharacter& Defender, const AActor* Source)
 	{

@@ -360,7 +360,7 @@ public:
 	bool IsDefending() const { return DefensePressedAt >= 0.; }
 	bool IsGuardMontage(const UAnimMontage* Montage) const { return Montage && (Montage == GuardPoseMontage.Get() || Montage == GuardHitMontage.Get()); }
 	bool IsGuardPoseMontage(const UAnimMontage* Montage) const { return Montage && Montage == GuardPoseMontage.Get(); }
-	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr);
+	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr, float Start = 0.f);
 	/** Playable duel: looping walk/run/crouch montage. It never counts as an action in progress. */
 	TWeakObjectPtr<UAnimMontage> LocomotionMontage;
 	const UAnimMontage* ActionMontage(const UAnimInstance* Instance) const;
@@ -421,6 +421,11 @@ public:
 	TFunction<void(ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)> DefendContactHook;
 	/** Optional: which hit reaction a blow from Source plays (0 front, 1 right, 2 back, 3 left; -1 = by where Source stands). */
 	TFunction<int32(const ACombatCharacter& Defender, const AActor* Source)> HitSectorHook;
+	/** Playable duel (duel.Stance): may refuse a parry or guard of Attacker's blow (the guard covers the other side); the
+	 *  blow then lands. Unset elsewhere. */
+	TFunction<bool(const ACombatCharacter& Defender, const AActor* Attacker)> DefendSideHook;
+	/** Playable duel (duel.Stance): the side the guard covers, 0 right (DefenseR), 1 left (DefenseL). Stays 0 elsewhere. */
+	int32 StanceSide = 0;
 	/** What the current motion is (kept by the router): ActiveMotion holds while ActiveMotionMontage is the active montage. */
 	ECombatMotion ActiveMotion = ECombatMotion::Other;
 	TWeakObjectPtr<UAnimMontage> ActiveMotionMontage;

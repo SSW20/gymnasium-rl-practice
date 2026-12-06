@@ -40,6 +40,12 @@ private:
 	struct FStancePose { FString Spec; TArray<int32> Bones; TArray<FTransform> Local; };
 	FStancePose Stances[4]; // 0 right, 1 left, 2 top, 3 posture break
 	const FStancePose* LoadStance(const UPoseableMeshComponent& Mesh, int32 Index);
+	/** duel.FPIdlePose 3: the katana put in the view's frame (A: "ahead right up pitch yaw roll" of the hilt's top and the
+	 *  blade, then the elbow pole "out down ahead"), blended by W from the montage's hands / katana (RNow, LNow,
+	 *  SwordInHandNow) as one piece, both hands on the hilt by the clip's grip (FullR / FullL; duel.FPGripSwap puts the left hand by the guard),
+	 *  the arms by two-bone IK (elbows down and out, duel.FPGripPole), weighted by W. */
+	void GripStance(UPoseableMeshComponent& Mesh, const FMinimalViewInfo& View, const float A[9], const FQuat& Sway, const FVector& Pivot,
+		const FVector& CarryOff, const FTransform& FullR, const FTransform& FullL, const FTransform& RNow, const FTransform& LNow, const FTransform& SwordInHandNow, float W);
 	int32 StanceNow = 0, StancePrev = 0;
 	float StanceBlend = 1.f;
 	TWeakObjectPtr<UPoseableMeshComponent> Arms;
@@ -62,6 +68,11 @@ private:
 	// The left hand relative to the right hand, from the last two-handed pose of the clips (start: the guard clip's grip, logged as fpgrip).
 	FTransform IdleGripL = FTransform(FRotator(-15.148f, -162.589f, 165.102f), FVector(4.745f, 8.613f, -10.562f));
 	bool bIdleGripL = true;
+	bool GripFlipLog[2] = {false, false};
+	bool GripGuard = false; float GuardJoin = 0.f; // grip stance, one hand: the guard held, and the left hand's share of its way onto the hilt
+	float LeftRest = 1.f, LeftRestPrevW = 1.f; // grip stance, one hand: the left hand's share of the way to its rest, and the stance weight last frame
+	FVector NaturalFore[2] = {FVector::XAxisVector, FVector::XAxisVector}; // grip stance: the clip's forearm direction in each hand's frame
+	float GripRollLog[2] = {0.f, 0.f}, GripBendLog[2] = {0.f, 0.f}; // grip stance: each hand's turn about the hilt and its wrist bend (deg, logged)
 	float SnapW = 0.f; // duel.FPSnap: how far the visible katana is on the real one (active window / contacts)
 	FVector SnapFollow = FVector::ZeroVector; // the copy moved toward a hand it could not reach while snapped
 	float CopyPush = 0.f; // the whole copy moved forward along the view (eased out) to keep the arms off the eye

@@ -16,8 +16,10 @@ prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
 s._port[0] = 9800  # keep clear of the training run ports
-s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0), "wk": (0.5, 2.0), "xk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
-if prefix == "xk":
+s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0), "wk": (0.5, 2.0), "xk": (0.5, 2.0), "mk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
+if prefix == "mk":
+    s.READER = True  # the mk chain trains against the parry reader
+if prefix in ("xk", "mk"):
     s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
 if prefix == "uk":
     s.GUARD_BREAK, s.DODGE_PUNISH = 3.0, 4.0
@@ -27,16 +29,19 @@ if prefix == "vk":
     s.GUARD_BREAK, s.DODGE_PUNISH = 5.0, 8.0
 if mode == "scripted":
     s.EVAL_ROUNDS = 288  # more games: per-type shares are noisy at 144
-ARCH = ("aggressor", "turtle", "dodger", "punisher")
+ARCH = ("aggressor", "turtle", "dodger", "punisher", "reader")[:5 if s.READER else 4]
 for d in deltas:
     name = f"pp-near{d}-{mode}-{prefix}{version}"
     port = s.next_port()
     run = s.TRAINING / "runs" / f"duel-{name}-{time.strftime('%Y%m%d-%H%M%S')}"
     learner = [run, s.MODELS / f"{prefix}{version}_defense_q.npy", "--play", s.MODELS / f"{prefix}{version}_opening_q.npy",
                "--eval-rounds", s.EVAL_ROUNDS, "--port", port, "--near-delta", d]
+    mix = s.MODELS / f"{prefix}{version}_mix_q.npy"
+    if mix.exists():  # chains with mix-ups (mk): the boss plays its trained mix table
+        learner += ["--mix", mix]
     (s.TRAINING / f"Unreal-{name}.log").unlink(missing_ok=True)
     pool = ",".join(f"{prefix}{i}" for i in range(int(mode))) if mode != "scripted" else prefix + "0"
-    args = s.unreal_args(name, port, 1, pool)
+    args = s.unreal_args(name, port, 1, pool, mix=mix.exists())
     if mode == "scripted":
         args = [a for a in args if not a.startswith(("-OppOpeningTable", "-OppDefenseTable", "-OppPool", "-OppEpsilon"))]
     s.finish([s.run_pair(name, learner, args, port)])
@@ -47,12 +52,21 @@ for d in deltas:
     tot = collections.Counter(x for _, x in rows)
     n = sum(tot.values())
     ent = lambda c: -sum(v / sum(c.values()) * math.log(v / sum(c.values())) for v in c.values()) / math.log(18) if c else 0
-    dists = [{x: collections.Counter(y for a, y in rows if a == k)[x] / max(1, sum(1 for a, _ in rows if a == k)) for x in range(5, 23)} for k in range(4)]
+    dists = [{x: collections.Counter(y for a, y in rows if a == k)[x] / max(1, sum(1 for a, _ in rows if a == k)) for x in range(5, 23)} for k in range(len(ARCH))]
     pairs = [0.5 * sum(abs(p[x] - q[x]) for x in p) for i, p in enumerate(dists) for q in dists[i + 1:]]
     top = ", ".join(f"{a}:{c / n:.0%}" for a, c in tot.most_common(5)) if n else "-"
     print(f"delta={d:<5} {mode} win {wins}/{len(results)} loss {losses} draw {len(results) - wins - losses} entropy {ent(tot):.2f} "
           f"diff {sum(pairs) / len(pairs):.2f} top {top}", flush=True)
-    for k in range(4):
+    mixes = [(int(a), int(x)) for a, x in re.findall(r"BossAction round=\d+ archetype=(\d) kind=3 action=(\d+)", text)]
+    if mixes:
+        print("    mix " + " ".join(f"{ARCH[k]}:" + "/".join(str(sum(1 for a, x in mixes if a == k and x == m)) for m in range(3))
+                                   for k in range(len(ARCH))) + " (normal/delay/feint)", flush=True)
+    if mode == "scripted":  # wins per archetype (round -> archetype from the boss's action lines)
+        arch = {int(r): int(a) for r, a in re.findall(r"BossAction round=(\d+) archetype=(\d)", text)}
+        res = {int(r): int(x) for r, x in re.findall(r"Duel round=(\d+) result=(\d)", text)}
+        print("    wins " + " ".join(f"{ARCH[k]}:{sum(1 for r, x in res.items() if arch.get(r) == k and x == 1)}/"
+                                    f"{sum(1 for r in res if arch.get(r) == k)}" for k in range(len(ARCH))), flush=True)
+    for k in range(len(ARCH)):
         per = collections.Counter(x for a, x in rows if a == k)
         if per:
             print(f"    {ARCH[k]:<9} n={sum(per.values())} " + ", ".join(f"{a}:{c / sum(per.values()):.0%}" for a, c in per.most_common(3)), flush=True)

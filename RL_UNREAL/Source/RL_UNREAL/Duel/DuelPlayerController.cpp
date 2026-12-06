@@ -26,10 +26,10 @@ using namespace DuelRules;
 static TAutoConsoleVariable<int32> CVarDuelAutoPlayer(TEXT("duel.AutoPlayer"), 0, TEXT("1: a scripted test player drives the player's fighter in the playable duel."));
 static TAutoConsoleVariable<int32> CVarDuelScenario(TEXT("duel.Scenario"), 0, TEXT("Test scenario for the playable duel (see ADuelPlayerController::RunScenario)."));
 static TAutoConsoleVariable<float> CVarDuelScenarioSlomo(TEXT("duel.ScenarioSlomo"), 0.25f, TEXT("Time dilation while a test scenario runs (slow motion for frame-by-frame screenshots)."));
-static TAutoConsoleVariable<float> CVarDuelCamArm(TEXT("duel.CamArm"), 480.f, TEXT("Camera boom length."));
+static TAutoConsoleVariable<float> CVarDuelCamArm(TEXT("duel.CamArm"), 340.f, TEXT("Camera boom length (was 480; closer per the user)."));
 static TAutoConsoleVariable<float> CVarDuelCamHeight(TEXT("duel.CamHeight"), 35.f, TEXT("Camera socket height offset."));
 static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, TEXT("Camera socket shoulder offset."));
-static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -34.f, TEXT("Lock-on camera pitch."));
+static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -24.f, TEXT("Lock-on camera pitch (was -34, from higher up)."));
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
@@ -51,6 +51,7 @@ static TAutoConsoleVariable<float> CVarDuelDeflectMotionLock(TEXT("duel.DeflectM
 	TEXT("Montage seconds of the player's deflect sidestep (pair clip, 1.2 s) before anything may cut it; no re-parry inside it."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitch"), -74.f, TEXT("Camera pitch after the player dies (looks down at the body)."));
 static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
+static TAutoConsoleVariable<int32> CVarDuelScenarioStance(TEXT("duel.ScenarioStance"), -1, TEXT("Scenario 5 with duel.Stance: the guard side the player takes before each block (0 right, 1 left, 2 the blow's side; -1 untouched)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
 static TAutoConsoleVariable<float> CVarDuelPlayerSnapSmooth(TEXT("duel.PlayerSnapSmooth"), 0.18f, TEXT("Seconds the player's mesh takes to catch up with the instant turn toward the boss when an action starts (0 = the mesh snaps too)."));
 static TAutoConsoleVariable<int32> CVarDuelPlayerReachAssist(TEXT("duel.PlayerReachAssist"), 1,
@@ -78,6 +79,7 @@ static TAutoConsoleVariable<float> CVarDuelFPSnapEyeSpeed(TEXT("duel.FPSnapEyeSp
 static TAutoConsoleVariable<float> CVarDuelFPBackoffRange(TEXT("duel.FPBackoffRange"), 130.f, TEXT("First person: boss distance (cm) below which the eye starts to pull back."));
 static TAutoConsoleVariable<float> CVarDuelFPAimHeight(TEXT("duel.FPAimHeight"), 30.f, TEXT("First person lock-on: aim this far (cm) above the boss's capsule centre."));
 static TAutoConsoleVariable<float> CVarDuelStaminaRun(TEXT("duel.StaminaRun"), 12.f, TEXT("Stamina per second running costs (out of it the player walks until it is back to 30)."));
+static TAutoConsoleVariable<float> CVarDuelStanceFlick(TEXT("duel.StanceFlick"), 12.f, TEXT("duel.Stance, locked on: a sideways mouse move this large in one frame turns the guard to that side (0 = keys only)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnRate(TEXT("duel.PlayerTurnRate"), 720.f, TEXT("Degrees per second the player turns toward the boss while locked on (0 = snap)."));
 
 ADuelPlayerController::ADuelPlayerController()
@@ -379,23 +381,35 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 		ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
 		UAnimInstance* Instance = Boss ? Anim(*Boss) : nullptr;
 		UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
-		if (Active && Active == Gm->BossLog.Attack.Get() && Active != WatchedMontage.Get())
+		// Each new play of an attack counts, also the same montage again (duel.BossOnly).
+		const FAnimMontageInstance* Playing = Active ? Instance->GetActiveInstanceForMontage(Active) : nullptr;
+		const int32 PlayingId = Playing ? Playing->GetInstanceID() : -1;
+		if (Active && Active == Gm->BossLog.Attack.Get() && (Active != WatchedMontage.Get() || PlayingId != WatchedInstance))
 		{
 			const float Position = Instance->Montage_GetPosition(Active);
 			const float Rate = FMath::Max(0.05f, Instance->Montage_GetPlayRate(Active) * Active->RateScale);
 			const float Hit = UpcomingHit(Active, Position);
-			if (Hit > 0.f && (Hit - Position) / Rate <= CVarDuelScenarioLead.GetValueOnGameThread())
+			// A negative duel.ScenarioLead films each attack from its start without guarding (timing mix-up checks).
+			const bool bWatchOnly = CVarDuelScenarioLead.GetValueOnGameThread() < 0.f;
+			if (bWatchOnly || (Hit > 0.f && (Hit - Position) / Rate <= CVarDuelScenarioLead.GetValueOnGameThread()))
 			{
 				WatchedMontage = Active;
+				WatchedInstance = PlayingId;
 				++ScenarioStep;
 				StepT0 = Now;
 				SnapOrigin = Now;
 				FaceBoss(Fighter);
-				AutoPressed.Add(EKeys::RightMouseButton);
-				AutoDown.Add(EKeys::RightMouseButton);
+				if (!bWatchOnly) AutoPressed.Add(EKeys::RightMouseButton);
+				if (!bWatchOnly) AutoDown.Add(EKeys::RightMouseButton);
+				// duel.Stance tests: turn the guard to a fixed side (0 right, 1 left) or to the blow's side (2).
+				if (const int32 Stance = CVarDuelScenarioStance.GetValueOnGameThread(); Stance >= 0)
+				{
+					const int32 Need = Stance == 2 ? DuelRules::IncomingSide(*Boss) : Stance;
+					if (Need >= 0) AutoPressed.Add(Need == 1 ? EKeys::Z : EKeys::X);
+				}
 			}
 		}
-		if (StepT0 > 0.0 && Now - StepT0 < FMath::Max(0.35f, CVarDuelScenarioLead.GetValueOnGameThread() + 0.4f)) AutoDown.Add(EKeys::RightMouseButton);
+		if (StepT0 > 0.0 && CVarDuelScenarioLead.GetValueOnGameThread() >= 0.f && Now - StepT0 < FMath::Max(0.35f, CVarDuelScenarioLead.GetValueOnGameThread() + 0.4f)) AutoDown.Add(EKeys::RightMouseButton);
 		if (StepT0 > 0.0 && Now - StepT0 < 2.4 && SnapQueue.Num() == 0 && WatchedMontage.IsValid())
 			Snap(FString::Printf(TEXT("parry_%02d_%s_{t}"), ScenarioStep, *WatchedMontage->GetName().RightChop(8)));
 		return;
@@ -681,7 +695,7 @@ namespace
 {
 const TCHAR* DirName[8] = {TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL")};
 
-UAnimSequenceBase* LoadMove(int32 Mode, int32 Dir)
+UAnimSequenceBase* LoadMove(int32 Mode, int32 Dir, int32 Side = 0)
 {
 	// Mode: 1 walk, 2 run, 3 crouch walk, 4 crouch idle, 5 guard walk.
 	const FString Root = TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/");
@@ -693,7 +707,13 @@ UAnimSequenceBase* LoadMove(int32 Mode, int32 Dir)
 	case 2: Folder = Root + TEXT("Movement/Run/"); Name = FString(TEXT("GhostSamurai_APose_Strafe_Run_")) + Loop + TEXT("_Root"); break;
 	case 3: Folder = Root + TEXT("Movement/Crouch/"); Name = FString(TEXT("GhostSamurai_Crouch_Walk_")) + Loop + TEXT("_Root"); break;
 	case 4: Folder = Root + TEXT("Movement/Crouch/"); Name = TEXT("GhostSamurai_Crouch_Loop_Root"); break;
-	case 5: Folder = Root + TEXT("Defense/DefenseR/"); Name = FString(TEXT("GhostSamurai_DefenseR_Walk_")) + DirName[Dir] + TEXT("_Root"); break;
+	case 5:
+	{
+		// Guard walk on the stance's side (duel.Stance).
+		const TCHAR* S = Side == 1 ? TEXT("L") : TEXT("R");
+		Folder = Root + TEXT("Defense/Defense") + S + TEXT("/"); Name = FString(TEXT("GhostSamurai_Defense")) + S + TEXT("_Walk_") + DirName[Dir] + TEXT("_Root");
+		break;
+	}
 	default: return nullptr;
 	}
 	return LoadObject<UAnimSequenceBase>(nullptr, *(Folder + Name + TEXT(".") + Name));
@@ -720,7 +740,9 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	if (bMoving)
 	{
 		const float InputYaw = FMath::RadiansToDegrees(FMath::Atan2(Right, Forward));
-		if (bLockOn)
+		// Locked on, or guarding with a free camera (the body keeps facing its way): the clip follows the input relative to
+		// the facing (the guard walk used to play forward whatever the direction).
+		if (bLockOn || bDefending)
 		{
 			Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw - Fighter.GetActorRotation().Yaw);
 			Dir = (FMath::RoundToInt(Relative / 45.f) + 8) % 8;
@@ -729,7 +751,7 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 		{
 			// Free camera: turn toward the movement direction and run forward.
 			const FRotator Target(0.f, GetControlRotation().Yaw + InputYaw, 0.f);
-			if (!bDefending) Fighter.SetActorRotation(FMath::RInterpTo(Fighter.GetActorRotation(), Target, GetWorld()->GetDeltaSeconds(), 12.f));
+			Fighter.SetActorRotation(FMath::RInterpTo(Fighter.GetActorRotation(), Target, GetWorld()->GetDeltaSeconds(), 12.f));
 		}
 	}
 
@@ -738,7 +760,7 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	else if (bCrouch) Mode = bMoving ? 3 : 4;
 	else if (bMoving) Mode = bRun ? 2 : 1;
 	StateText = bDefending ? (bMoving ? TEXT("Guard walk") : TEXT("Guard")) : bCrouch ? (bMoving ? TEXT("Crouch walk") : TEXT("Crouch")) : bMoving ? (bRun ? TEXT("Run") : bRunWinded && KeyDown(EKeys::LeftShift) ? TEXT("Walk (out of breath)") : TEXT("Walk")) : TEXT("");
-	const int32 Key = Mode * 10 + Dir;
+	const int32 Key = Mode * 10 + Dir + Fighter.StanceSide * 100;
 
 	UAnimMontage* Current = Instance->GetCurrentActiveMontage();
 	// AnimBP locomotion (duel.AnimLoco): walk / run / crouch live in the base pose, blended by direction; guard walk stays a montage.
@@ -755,17 +777,21 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 		// The guard pose montage itself changes between the held guard and the 8 guard-walk loops.
 		// While the raise clip plays and the fighter stands still, let it finish; it hands over to the loop by itself.
 		// Moving off while the raise clip plays: let the sword get up first (its first 0.25 s), then go to the guard walk.
-		const bool bRaising = Fighter.IsGuardEntering() && (Mode == 0 || Instance->Montage_GetPosition(Current) < 0.25f);
-		if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current) && !bRaising)
+		// The raise clip hands over to whatever GuardPose is when it ends: the held guard, or the guard walk when moving
+		// (it used to hand over to the held guard and switch to the walk a frame later).
+		const bool bRaising = Fighter.IsGuardEntering();
+		UAnimSequenceBase* Pose = Mode == 5 ? LoadMove(5, Dir, Fighter.StanceSide) : GuardLoop.Get();
+		if (bRaising)
 		{
-			UAnimSequenceBase* Pose = Mode == 5 ? LoadMove(5, Dir) : GuardLoop.Get();
-			if (Pose)
-			{
-				Fighter.GuardPose = Pose;
-				Fighter.PlayGuardPose(0.25f, Current);
-			}
+			if (Pose) Fighter.GuardPose = Pose;
 		}
-		if (!bRaising || Mode == 0) LocoKey = Key;
+		else if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current) && Pose)
+		{
+			// A new guard-walk direction picks up on the same step.
+			Fighter.GuardPose = Pose;
+			Fighter.PlayGuardPose(0.25f, Current, DuelRules::MatchedStart(*Instance, Current, Pose));
+		}
+		LocoKey = Key;
 		return Mode == 5;
 	}
 	if (Fighter.GuardPose != GuardLoop && GuardLoop) Fighter.GuardPose = GuardLoop;
@@ -780,7 +806,9 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	{
 		if (UAnimSequenceBase* Sequence = LoadMove(Mode, Dir))
 		{
-			Fighter.LocomotionMontage = DuelMotion::Play(Fighter, ECombatMotion::Locomotion, Sequence, 0.2f, 0.22f, 1.f, 100000);
+			// A new direction picks up on the same step (MatchedStart), not on the loop's first frame.
+			const float Start = bStillPlaying ? DuelRules::MatchedStart(*Instance, Fighter.LocomotionMontage.Get(), Sequence) : 0.f;
+			Fighter.LocomotionMontage = DuelMotion::Play(Fighter, ECombatMotion::Locomotion, Sequence, 0.2f, 0.22f, 1.f, 100000, Start);
 			LocoKey = Key;
 		}
 	}
@@ -884,6 +912,32 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		GetInputMouseDelta(DeltaX, DeltaY);
 		AddYawInput(DeltaX * 0.12f);
 		AddPitchInput(-DeltaY * 0.12f);
+	}
+
+	// Stance (duel.Stance): Z turns the guard left, X right; locked on, a sideways mouse flick does too.
+	if (DuelRules::StanceOn())
+	{
+		int32 Want = -1;
+		if (KeyPressed(EKeys::Z)) Want = 1;
+		else if (KeyPressed(EKeys::X)) Want = 0;
+		const float Flick = CVarDuelStanceFlick.GetValueOnGameThread();
+		if (bLockOn && Cine <= 0.f && Flick > 0.f)
+		{
+			float FlickX = 0.f, FlickY = 0.f;
+			GetInputMouseDelta(FlickX, FlickY);
+			if (FMath::Abs(FlickX) >= Flick) Want = FlickX < 0.f ? 1 : 0;
+		}
+		if (Want >= 0 && Want != Fighter->StanceSide)
+		{
+			DuelRules::SetStance(*Fighter, Want);
+			GuardLoop = DuelRules::StanceLoop(Want);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric stanceswitch who=player side=%d guarding=%d"), Want, int32(Fighter->IsDefending()));
+		}
+	}
+	else if (Fighter->StanceSide != 0)
+	{
+		DuelRules::SetStance(*Fighter, 0);
+		GuardLoop = DuelRules::StanceLoop(0);
 	}
 
 	// Movement (idle only; attacks and dodges move the fighter with root motion). Walk / run / crouch / guard-walk

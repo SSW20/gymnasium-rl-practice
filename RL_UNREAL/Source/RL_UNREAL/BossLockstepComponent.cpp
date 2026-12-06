@@ -112,10 +112,13 @@ bool UBossLockstepComponent::SendRequest(const TArray<int32>& StateRow, const TA
 {
 	UWorld* World = GetWorld();
 	APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+	// Row limits per table: opening (23 actions), defense (5), mix-up (3, BossDuel -MixDecisions).
+	static const int32 Limits[3][4] = {{4, 4, 10, 48}, {4, 9, 3, 9}, {4, 4, 3, 8}};
+	const int32 Kind = bOpening ? 0 : AllowedActions.Num() == 3 ? 2 : 1;
+	bool bRowOk = StateRow.Num() == 4;
+	for (int32 i = 0; bRowOk && i < 4; ++i) bRowOk = StateRow[i] >= 0 && StateRow[i] < Limits[Kind][i];
 	if (!World || !Controller || bWaitingForAction || UGameplayStatics::IsGamePaused(World)
-		|| StateRow.Num() != 4 || AllowedActions.Num() != (bOpening ? 23 : 5) || !AllowedActions.Contains(true)
-		|| StateRow[0] < 0 || StateRow[0] >= 4 || StateRow[1] < 0 || StateRow[1] >= (bOpening ? 4 : 9)
-		|| StateRow[2] < 0 || StateRow[2] >= (bOpening ? 10 : 3) || StateRow[3] < 0 || StateRow[3] >= (bOpening ? 48 : 9)
+		|| !bRowOk || AllowedActions.Num() != (Kind == 0 ? 23 : Kind == 1 ? 5 : 3) || !AllowedActions.Contains(true)
 		|| !UGameplayStatics::SetGamePaused(World, true))
 	{
 		return false;
