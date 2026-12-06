@@ -22,6 +22,7 @@
 #include "Misc/Parse.h"
 #include "HAL/IConsoleManager.h"
 
+static TAutoConsoleVariable<float> CVarDuelBossStanceMiss(TEXT("duel.BossStanceMiss"), 0.f, TEXT("duel.Stance: chance (0-1) the boss turns its guard to the wrong side of a player blow."));
 static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossTurnInPlace(TEXT("duel.BossTurnInPlace"), 1,
@@ -167,7 +168,29 @@ void ADuelBossController::Tick(float DeltaSeconds)
 	{
 		Refresh();
 		UpdateLocomotion();
+		UpdateStance();
 	}
+}
+
+void ADuelBossController::UpdateStance()
+{
+	// duel.Stance: the boss turns its guard to each of the player's blows as it winds up (its table knows no sides);
+	// duel.BossStanceMiss is the chance it reads a blow the wrong way.
+	if (!Boss.IsValid()) return;
+	if (!DuelRules::StanceOn() || !Player.IsValid())
+	{
+		if (Boss->StanceSide != 0) DuelRules::SetStance(*Boss, 0);
+		return;
+	}
+	int32 Hit = -1;
+	const UAnimMontage* Montage = nullptr;
+	const int32 Need = DuelRules::IncomingSide(*Player, nullptr, &Hit, &Montage);
+	if (Need < 0 || (Montage == StanceReadMontage.Get() && Hit == StanceReadHit)) return;
+	StanceReadMontage = Montage;
+	StanceReadHit = Hit;
+	const bool bMiss = FMath::FRand() < CVarDuelBossStanceMiss.GetValueOnGameThread();
+	DuelRules::SetStance(*Boss, bMiss ? 1 - Need : Need);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric stanceswitch who=boss side=%d need=%d attack=%s hit=%d"), Boss->StanceSide, Need, *GetNameSafe(Montage), Hit);
 }
 
 void ADuelBossController::OnUnPossess()

@@ -64,6 +64,27 @@ void ADuelHUD::DrawHUD()
 			DrawLine(At.X - R, At.Y, At.X, At.Y - R, Red, 3.f);
 		}
 	}
+	if (DuelRules::StanceOn() && Player && Boss)
+	{
+		// Stance: the player's guard side, the boss's, and the side of the boss's next blow while it winds up (green when
+		// the player's guard is already on that side, red when not; a blow down the middle is stopped by either side).
+		const TCHAR* Names[2] = {TEXT("RIGHT"), TEXT("LEFT")};
+		DrawText(FString::Printf(TEXT("GUARD  %s   [Z left / X right / flick]"), Names[Player->StanceSide]),
+			FLinearColor(0.7f, 0.9f, 1.f), 30.f, H - 172.f, nullptr, 1.1f);
+		DrawText(FString::Printf(TEXT("Boss guard: %s"), Names[Boss->StanceSide]), FLinearColor(0.85f, 0.85f, 0.85f),
+			W * 0.5f + BarWidth * 0.5f - 150.f, 114.f, nullptr, 1.0f);
+		float ToHit = 0.f;
+		const int32 Need = DuelRules::IncomingSide(*Boss, &ToHit);
+		if (Need > -2 && ToHit < 1.2f)
+		{
+			const bool bCovered = Need < 0 || Need == Player->StanceSide;
+			const FLinearColor Color = bCovered ? FLinearColor(0.3f, 1.f, 0.4f) : FLinearColor(1.f, 0.25f, 0.2f);
+			const FString Label = Need < 0 ? FString(TEXT("| MIDDLE |")) : Need == 1 ? FString(TEXT("<<<  LEFT")) : FString(TEXT("RIGHT  >>>"));
+			const FVector2D At(Project(Boss->GetActorLocation() + FVector(0.f, 0.f, 150.f)));
+			const float Offset = Need < 0 ? -45.f : Need == 1 ? -150.f : 40.f;
+			DrawText(Label, Color, At.X + Offset, At.Y - 40.f, nullptr, 1.8f);
+		}
+	}
 	if (Player)
 	{
 		DrawText(TEXT("PLAYER"), FLinearColor::White, 30.f, H - 104.f, nullptr, 1.1f);

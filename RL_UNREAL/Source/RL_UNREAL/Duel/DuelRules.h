@@ -6,6 +6,7 @@ class ACombatCharacter;
 class UAnimMontage;
 class UAnimInstance;
 class UDuelAnimInstance;
+class UAnimSequenceBase;
 
 /**
  * Combat rules and state helpers shared by the playable duel (player and boss). They repeat, bit for bit, what the
@@ -70,6 +71,20 @@ namespace DuelRules
 
 	/** The fighter's AnimBP locomotion (duel AnimBP copy + duel.AnimLoco), or null when it walks with montages. */
 	UDuelAnimInstance* AnimLoco(ACombatCharacter& Character);
+
+	/** duel.Stance: a raised guard covers one side (ACombatCharacter::StanceSide, 0 right, 1 left) and parries or blocks
+	 *  only the blows that come from that side; blows down the middle (duel.StanceCenter) are stopped by either. */
+	bool StanceOn();
+	/** The guard side hit window Ordinal of an attack montage needs: 0 right, 1 left, -1 either (a blow down the middle,
+	 *  or not a duel attack). From where the blade crosses in the attacker's frame (BlowLateral). */
+	int32 BlowSide(const UAnimMontage* Montage, int32 Ordinal);
+	/** The side the attacker's current or next hit window needs (as BlowSide); -2 when it is not swinging a duel attack or
+	 *  has no hit window left. TimeToHit: seconds until that window opens (0 once open); Ordinal / Montage identify it. */
+	int32 IncomingSide(const ACombatCharacter& Attacker, float* TimeToHit = nullptr, int32* Ordinal = nullptr, const UAnimMontage** Montage = nullptr);
+	/** The held guard loop of a side (DefenseR / DefenseL). */
+	UAnimSequenceBase* StanceLoop(int32 Side);
+	/** Turns the fighter's guard to Side; a held guard loop crossfades to the other side's loop (duel.StanceBlend). */
+	void SetStance(ACombatCharacter& Fighter, int32 Side);
 
 	/** Root motion from montages only, animation always ticking. Call once after spawning a fighter. */
 	void Prepare(ACombatCharacter& Character);

@@ -765,6 +765,8 @@ void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* O
 
 bool ACombatCharacter::TryDefendContact(AActor* Attacker, const FHitResult& Hit)
 {
+	// Duel stance: a guard on the wrong side neither parries nor blocks.
+	if (DefendSideHook && DefensePressedAt >= 0. && !DefendSideHook(*this, Attacker)) return false;
 	const bool bParry = TryParryMeleeContact(Attacker);
 	if (!bParry && !TryGuardContact(Attacker)) return false;
 	FVector EffectAt = Hit.ImpactPoint;
@@ -815,7 +817,7 @@ const UAnimMontage* ACombatCharacter::ActionMontage(const UAnimInstance* Instanc
 
 bool ACombatCharacter::UsesLeftGuard() const
 {
-	return GuardPose && GuardPose->GetFName() == FName(TEXT("GhostSamurai_DefenseL_Loop_Root"));
+	return StanceSide == 1 || (GuardPose && GuardPose->GetFName() == FName(TEXT("GhostSamurai_DefenseL_Loop_Root")));
 }
 
 void ACombatCharacter::ReturnToGuardAfter(UAnimInstance& Anim, UAnimMontage* Montage)

@@ -89,6 +89,10 @@ private:
 	FVector Toward = FVector::ZeroVector;
 	TWeakObjectPtr<ACombatCharacter> Boss;
 	TWeakObjectPtr<ACombatCharacter> Player;
+	/** duel.Stance: the player blow (attack, hit window) the boss last turned its guard to. */
+	TWeakObjectPtr<const UAnimMontage> StanceReadMontage;
+	int32 StanceReadHit = -1;
+	void UpdateStance();
 
 	// Player attack seen by the boss.
 	bool bPlayerAttack = false;
