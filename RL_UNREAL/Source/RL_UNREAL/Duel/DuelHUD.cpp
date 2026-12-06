@@ -130,7 +130,9 @@ void ADuelHUD::DrawHUD()
 		Bar(W * 0.5f - BarWidth * 0.5f, 62.f, BarWidth, Boss->Posture / FMath::Max(1.f, Boss->MaxPosture), FLinearColor(0.95f, 0.7f, 0.1f));
 		if (DuelRules::StaminaOn(true)) StaminaBar(W * 0.5f - BarWidth * 0.5f, 80.f, BarWidth, Gm->BossLog);
 		if (Gm->BossBrain)
-			DrawText(Gm->BossBrain->LastDecision, FLinearColor(1.f, 0.9f, 0.4f), W * 0.5f - BarWidth * 0.5f, 94.f, nullptr, 1.0f);
+			// Once the fight is over the last decision is stale ("chain 1: keep combo" over a fallen player).
+			DrawText(Gm->IsOver() ? FString(Boss->GetHealthForShowcase() > 0.f ? TEXT("victorious") : TEXT("defeated")) : Gm->BossBrain->LastDecision,
+				FLinearColor(1.f, 0.9f, 0.4f), W * 0.5f - BarWidth * 0.5f, 94.f, nullptr, 1.0f);
 	}
 	if (Boss && Gm->BossBrain && CVarDuelShowMind.GetValueOnGameThread() != 0) MindPanel(*Gm->BossBrain, W);
 	if (Controller_ && Boss)
@@ -197,7 +199,7 @@ void ADuelHUD::DrawHUD()
 	}
 	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB combo (click on to continue) | G light | E special (SP) | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | Enter restart"),
 		FLinearColor(1.f, 1.f, 1.f, 0.75f), 30.f, H - 20.f, nullptr, 0.85f);
-	if (Controller && !Controller->LastActionText.IsEmpty())
+	if (Controller && !Controller->LastActionText.IsEmpty() && !Gm->IsOver())
 		DrawText(FString(TEXT("You: ")) + Controller->LastActionText, FLinearColor(0.6f, 1.f, 0.6f), 30.f, H - 126.f, nullptr, 1.0f);
 	if (Controller && !Controller->StateText.IsEmpty())
 		DrawText(Controller->StateText, FLinearColor(0.7f, 0.85f, 1.f), 30.f, H - 148.f, nullptr, 1.0f);

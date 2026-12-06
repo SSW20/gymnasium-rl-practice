@@ -34,6 +34,10 @@ static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -24.f
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
+static TAutoConsoleVariable<int32> CVarDuelPlayerTurnInPlace(TEXT("duel.PlayerTurnInPlace"), 1,
+	TEXT("1: locked on and standing, the player turns with the turn-in-place clips (feet step round) when the boss is duel.PlayerTurnMin off the facing, instead of pivoting on the spot."));
+static TAutoConsoleVariable<float> CVarDuelPlayerTurnMin(TEXT("duel.PlayerTurnMin"), 30.f, TEXT("Facing error (degrees) from which a standing, locked-on player steps round with a turn clip."));
+static TAutoConsoleVariable<float> CVarDuelPlayerTurnClipRate(TEXT("duel.PlayerTurnClipRate"), 1.4f, TEXT("Play rate of the player's turn-in-place clips."));
 static TAutoConsoleVariable<float> CVarDuelPlayerRecoveryCancel(TEXT("duel.PlayerRecoveryCancel"), 0.35f,
 	TEXT("Montage seconds after an attack's last hit window from which the player can cut the rest (attack, dodge, guard, move); -1 = never (training)."));
 static TAutoConsoleVariable<float> CVarDuelClickComboGrace(TEXT("duel.ClickComboGrace"), 0.1f,
@@ -214,6 +218,41 @@ void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSecon
 		}
 	}
 	else Fighter.SetActorRotation(FRotator(0.f, FacingSpring.Step(Fighter.GetActorRotation().Yaw, Direction.Rotation().Yaw, DeltaSeconds, Rate), 0.f));
+}
+
+void ADuelPlayerController::UpdateTurnInPlace(ACombatCharacter& Fighter, bool bMoving)
+{
+	// The facing spring alone pivots the standing body on its feet (60-80 deg in 0.3-0.6 s while the boss circles or
+	// dodges); like the boss (duel.BossTurnInPlace) a turn clip steps the feet round while the spring keeps the aim.
+	UAnimInstance* Instance = Anim(Fighter);
+	ADuelGameMode* Gm = Mode();
+	if (!Instance || !Gm || !Gm->Boss) return;
+	const FVector ToBoss = (Gm->Boss->GetActorLocation() - Fighter.GetActorLocation()).GetSafeNormal2D();
+	const float Error = ToBoss.IsNearlyZero() ? 0.f : FRotator::NormalizeAxis(ToBoss.Rotation().Yaw - Fighter.GetActorRotation().Yaw);
+	const bool bCrouch = KeyDown(EKeys::LeftControl) || KeyDown(EKeys::C);
+	UAnimMontage* Turning = Fighter.TurnInPlaceMontage.Get();
+	if (Turning && !Instance->Montage_IsActive(Turning)) { Fighter.TurnInPlaceMontage.Reset(); Turning = nullptr; }
+	if (Turning)
+	{
+		const FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Turning);
+		if (Playing && !Playing->IsStopped() && (bMoving || bCrouch || !bLockOn || Fighter.IsDefending() || FMath::Abs(Error) < 10.f || FMath::Sign(Error) != TurnSign))
+		{
+			DuelMotion::Stop(Fighter, Turning, bMoving ? 0.2f : 0.3f);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace who=player end=%.0f moving=%d"), Error, bMoving ? 1 : 0);
+		}
+		return;
+	}
+	if (CVarDuelPlayerTurnInPlace.GetValueOnGameThread() == 0 || !bLockOn || bMoving || bCrouch || Fighter.IsDefending() || Fighter.bGroggy
+		|| FMath::Abs(Error) < CVarDuelPlayerTurnMin.GetValueOnGameThread() || Instance->GetCurrentActiveMontage()) return;
+	const TCHAR* Clip = Error > 0.f ? (Error > 135.f ? TEXT("TurnR180") : TEXT("TurnR90")) : (Error < -135.f ? TEXT("TurnL180") : TEXT("TurnL90"));
+	const FString Name = FString::Printf(TEXT("GhostSamurai_APose_%s_Root"), Clip);
+	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/%s.%s"), *Name, *Name));
+	UAnimMontage* Montage = Sequence ? DuelMotion::Play(Fighter, ECombatMotion::Locomotion, Sequence, 0.2f, 0.3f, CVarDuelPlayerTurnClipRate.GetValueOnGameThread()) : nullptr;
+	if (!Montage) return;
+	Fighter.TurnInPlaceMontage = Montage;
+	TurnSign = FMath::Sign(Error);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace who=player clip=%s error=%.0f"), Clip, Error);
 }
 
 void ADuelPlayerController::SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds)
@@ -1020,6 +1059,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		const float Right = (KeyDown(EKeys::D) ? 1.f : 0.f) - (KeyDown(EKeys::A) ? 1.f : 0.f);
 		FacingSpring.StopAssist();
 		if (bLockOn) FaceBoss(*Fighter, DeltaSeconds);
+		UpdateTurnInPlace(*Fighter, Forward != 0.f || Right != 0.f);
 		const bool bAnimated = UpdateLocomotion(*Fighter, Forward, Right);
 		if (!bAnimated && !Fighter->IsDefending() && (Forward != 0.f || Right != 0.f)) Fighter->DoMove(Right, Forward);
 		FVector Location = Fighter->GetActorLocation();

@@ -373,6 +373,8 @@ public:
 	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr, float Start = 0.f);
 	/** Playable duel: looping walk/run/crouch montage. It never counts as an action in progress. */
 	TWeakObjectPtr<UAnimMontage> LocomotionMontage;
+	/** Duel: a turn-in-place clip playing (never blocks an action, see ActionMontage). */
+	TWeakObjectPtr<UAnimMontage> TurnInPlaceMontage;
 	const UAnimMontage* ActionMontage(const UAnimInstance* Instance) const;
 	/** Playable duel: slower guard raise / lower. */
 	void SetParryWindow(float Seconds) { ParryWindowSeconds = Seconds; }

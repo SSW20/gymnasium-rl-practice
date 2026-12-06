@@ -554,6 +554,8 @@ TArray<FSoftObjectPath> PreloadPaths()
 		Add(Root + TEXT("Defense/DefenseR/"), FString(TEXT("GhostSamurai_DefenseR_Walk_")) + Dirs[Dir] + TEXT("_Root"));
 	}
 	Add(Root + TEXT("Movement/Crouch/"), TEXT("GhostSamurai_Crouch_Loop_Root"));
+	for (const TCHAR* Turn : {TEXT("TurnL90"), TEXT("TurnR90"), TEXT("TurnL180"), TEXT("TurnR180")})
+		Add(Root + TEXT("Movement/"), FString::Printf(TEXT("GhostSamurai_APose_%s_Root"), Turn));
 	for (int32 Index : {4, 5, 6, 9}) Add(Root + TEXT("Die/"), FString::Printf(TEXT("GhostSamurai_APose_Die%02d_Root"), Index));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Broken_Root"));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Parry_R2L_Up_Root"));

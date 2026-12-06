@@ -137,6 +137,9 @@ private:
 	float SavedFov = 90.f;
 	FDuelFPArms FPArms;
 	bool bHeadHidden = false; // the body's neck / head bone hidden (full-body first person)
+	/** Locked on and standing: a turn-in-place clip steps the feet round when the boss gets duel.PlayerTurnMin off the facing. */
+	void UpdateTurnInPlace(ACombatCharacter& Fighter, bool bMoving);
+	float TurnSign = 0.f;
 	/** Ran out of stamina while running: walk until it is back to 30. */
 	bool bRunWinded = false;
 

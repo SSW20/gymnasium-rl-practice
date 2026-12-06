@@ -132,6 +132,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.HitBySwing` | 1 | 피격 리액션 방향을 공격자의 칼 궤적으로 정함(칼이 방어자 왼쪽으로 지나가면 오른쪽 피격, 반대면 왼쪽, 찌르기·내려베기는 정면). 0 = 공격자 위치 기준 |
 | `duel.HitSwingSide` | 0.55 | 칼끝 속도 중 옆 방향 비율이 이 이상이어야 측면 피격 |
 | `duel.BossTurnInPlace` | 1 | 보스가 서 있는 상태에서 플레이어와 각도가 크게 벌어지면 제자리 회전 애니메이션(Turn L/R 90·180)으로 발을 디디며 돎. 0 = 발 고정 회전 |
+| `duel.PlayerTurnInPlace` / `duel.PlayerTurnMin` / `duel.PlayerTurnClipRate` | 1 / 30 / 1.4 | 플레이어도 락온 상태로 서 있을 때 보스가 30° 넘게 벗어나면 같은 회전 애니메이션으로 발을 디디며 돎 (이동·가드·앉기·공격이 들어오면 바로 끊김). 0 = 발 고정 회전 |
 | `duel.BossTurnMin` | 50 | 제자리 회전 애니메이션을 쓰는 최소 각도(도) |
 | `duel.BossTurnClipRate` | 1.3 | 회전 애니메이션 재생 속도 |
 | `duel.BossTurnClipAssist` | 0.75 | 회전 애니메이션 위에 더하는 보정 회전(BossTurnRate 비율). 0이면 공격이 엇나감 |

@@ -836,7 +836,7 @@ bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 const UAnimMontage* ACombatCharacter::ActionMontage(const UAnimInstance* Instance) const
 {
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
-	return Active && (Active == LocomotionMontage.Get() || Active == GuardExitMontage.Get()) ? nullptr : Active;
+	return Active && (Active == LocomotionMontage.Get() || Active == GuardExitMontage.Get() || Active == TurnInPlaceMontage.Get()) ? nullptr : Active;
 }
 
 bool ACombatCharacter::UsesLeftGuard() const

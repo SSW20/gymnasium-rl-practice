@@ -19,6 +19,8 @@ class ADuelGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
 public:
+	/** The fight is decided (banner shown, restart pending). */
+	bool IsOver() const { return bOver; }
 	ADuelGameMode();
 
 	virtual void StartPlay() override;
