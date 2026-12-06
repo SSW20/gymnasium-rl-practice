@@ -93,8 +93,12 @@ private:
 	TWeakObjectPtr<const UAnimMontage> StanceReadMontage;
 	int32 StanceReadHit = -1;
 	void UpdateStance();
-	/** Timing mix-ups (duel.BossMix): 0 normal, 1 delayed strike, 2 feint, decided per attack (montage instance). */
+	/** Timing mix-ups (duel.BossMix): 0 normal, 1 delayed strike, 2 feint, 3 combo cut (stops before blow MixOrdinal and
+	 *  draws back), 4 combo pause (holds before blow MixOrdinal, then strikes), decided per attack (montage instance). */
 	int32 Mix = 0;
+	int32 MixOrdinal = 0; // the blow the mix-up acts on
+	float MixFloor = 0.f; // a pull-back stops here (past the previous blow's window, so no blow replays backward)
+	bool MixFeintLike() const { return Mix == 2 || Mix == 3; }
 	int32 MixInstance = -1;
 	int32 MixPhase = 0; // 0 winding up, 1 holding, 2 released (delay: snapping out / feint: pulling back), 3 done
 	int32 MixCycle = 0;
