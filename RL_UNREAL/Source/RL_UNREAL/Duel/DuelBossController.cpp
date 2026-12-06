@@ -544,6 +544,14 @@ void ADuelBossController::Refresh()
 	PlayerHit = bPlayerAttack ? UpcomingHit(Active, PlayerPosition, &PlayerOrdinal) : 0.f;
 	bThreat = bPlayerAttack && PlayerHit > 0.f && Distance < 225.f && PlayerPosition < PlayerHit + 0.04f
 		&& PlayerHit - PlayerPosition <= 0.45f && SectorOf(P, B) == 0;
+	// The start freeze gives the player time to get ready; it ends as soon as the player engages (an attack, or closing in),
+	// so the first seconds are not free hits on a boss that cannot defend.
+	if (Now < FrozenUntil && (bPlayerAttack || Distance < 200.f))
+	{
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric freezebreak left=%.2f attack=%d dist=%.0f"), FrozenUntil - Now, bPlayerAttack ? 1 : 0, Distance);
+		FrozenUntil = Now;
+		NextDecision = FMath::Min(NextDecision, Now);
+	}
 	// When each blow first became a threat (the reaction time counts from here, not from when the tree got to look at it:
 	// after a decision's 0.28 s cooldown plus the 0.15 s reaction the blow had already landed), and whether it was answered.
 	if (!bThreat) { ThreatMontage.Reset(); ThreatOrdinal = -1; }
