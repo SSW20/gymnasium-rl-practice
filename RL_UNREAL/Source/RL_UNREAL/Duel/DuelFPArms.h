@@ -69,6 +69,7 @@ private:
 	FTransform IdleGripL = FTransform(FRotator(-15.148f, -162.589f, 165.102f), FVector(4.745f, 8.613f, -10.562f));
 	bool bIdleGripL = true;
 	bool GripFlipLog[2] = {false, false};
+	float LeftRest = 1.f, LeftRestPrevW = 1.f; // grip stance, one hand: the left hand's share of the way to its rest, and the stance weight last frame
 	FVector NaturalFore[2] = {FVector::XAxisVector, FVector::XAxisVector}; // grip stance: the clip's forearm direction in each hand's frame
 	float GripRollLog[2] = {0.f, 0.f}, GripBendLog[2] = {0.f, 0.f}; // grip stance: each hand's turn about the hilt and its wrist bend (deg, logged)
 	float SnapW = 0.f; // duel.FPSnap: how far the visible katana is on the real one (active window / contacts)

@@ -92,6 +92,7 @@ static TAutoConsoleVariable<int32> CVarDuelFPGripFlip(TEXT("duel.FPGripFlip"), 0
 static TAutoConsoleVariable<float> CVarDuelFPGripWristL(TEXT("duel.FPGripWristL"), 1.f, TEXT("First-person grip stance: share (0..1) of the left wrist's bend from the clip's angle taken out by turning the hand toward its forearm about the fist's middle (the fist stays on the hilt, the hilt runs a little slanted through it). Seen with the blade aimed at the opponent: 0 left the wrist bent 91 deg and the forearm across the view, 0.6 bent 11, 1 bent 3."));
 static TAutoConsoleVariable<int32> CVarDuelFPGripOneHand(TEXT("duel.FPGripOneHand"), 1, TEXT("First-person grip stance: 1 the katana in the right hand alone (by the guard), the left hand down out of view at duel.FPGripRestL (as the user's reference video, a UE5 first-person katana set, holds it at rest); attack / guard montages bring the left hand back to the hilt as they blend in. 0: both hands on the hilt (duel.FPGripSwap / FPGripGap / FPGripWristL)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripRestL(TEXT("duel.FPGripRestL"), TEXT("5 -28 -80"), TEXT("First-person grip stance, one hand (duel.FPGripOneHand 1): where the left hand rests (eye-relative cm ahead, right, up), below the view."));
+static TAutoConsoleVariable<float> CVarDuelFPGripRestSpeed(TEXT("duel.FPGripRestSpeed"), 6.f, TEXT("First-person grip stance, one hand: as the stance blends back in (after a montage) the left hand goes to its rest at this rate (share per second, 6: 0.17 s), dropping down first; it comes back to the hilt with the stance's own blend as a montage starts. Blended with the stance, after an attack it rose and crossed the lower left of the view for ~0.1 s on its way down."));
 static TAutoConsoleVariable<float> CVarDuelFPGripGap(TEXT("duel.FPGripGap"), 0.f, TEXT("First-person grip stance (duel.FPGripSwap 1): the left fist sits this far (cm, finger joint to finger joint along the hilt) above the right one (negative: the joints overlap along the hilt; -3 is where the fists touch without merging, -5 merged them; the clip left 7-8 cm)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripPole(TEXT("duel.FPGripPole"), TEXT("35 45 0"), TEXT("First-person grip stance: each elbow is bent toward this point from its shoulder (view-relative cm out to its side, down, ahead)."));
 static TAutoConsoleVariable<int32> CVarDuelFPIdlePose(TEXT("duel.FPIdlePose"), 3,
@@ -387,8 +388,17 @@ void FDuelFPArms::GripStance(UPoseableMeshComponent& Mesh, const FMinimalViewInf
 		TArray<FString> Parts;
 		CVarDuelFPGripRestL.GetValueOnGameThread().ParseIntoArrayWS(Parts);
 		for (int32 i = 0; i < 3 && i < Parts.Num(); ++i) Rest[i] = FCString::Atof(*Parts[i]);
-		const FTransform RestT(LTarget.GetRotation(), View.Location + Forward * Rest[0] + Right * Rest[1] + Up * Rest[2]);
-		LTarget.Blend(LTarget, RestT, W);
+		const FVector RestAt = View.Location + Forward * Rest[0] + Right * Rest[1] + Up * Rest[2];
+		// Out of the view first: the hand drops (its share along the view's up) ahead of its move across.
+		const float Dt = Mesh.GetWorld() ? Mesh.GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
+		if (W >= 0.999f) LeftRest = 1.f;
+		else if (W > LeftRestPrevW + 1e-4f) LeftRest = FMath::Min(1.f, FMath::Max(LeftRest, W) + Dt * CVarDuelFPGripRestSpeed.GetValueOnGameThread());
+		else LeftRest = FMath::Min(LeftRest, W);
+		LeftRestPrevW = W;
+		const float WL = LeftRest;
+		const FVector Move = RestAt - LTarget.GetLocation();
+		const FVector Drop = Up * FVector::DotProduct(Move, Up);
+		LTarget.SetLocation(LTarget.GetLocation() + Drop * FMath::Sqrt(WL) + (Move - Drop) * WL);
 	}
 	float ErrL = Solve(1, LTarget);
 	// The left wrist turned toward its forearm (duel.FPGripWristL, share of the bend from the clip's own wrist angle), about
@@ -1059,8 +1069,11 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	if (Wanted.X > HandShift.X) HandShift.X = Wanted.X;
 	HandShiftLeft = Ease > 0.f && DeltaSeconds > 0.f ? FMath::VInterpTo(HandShiftLeft, bTwoHanded ? HandShift : WantedLeft, DeltaSeconds, Ease) : (bTwoHanded ? HandShift : WantedLeft);
 	if (bTwoHanded) HandShiftLeft = HandShift; // a grip holds
+	// One-handed grip stance: the left hand on its way to rest drops the pull into the box at its own (fast) pace. Eased out
+	// with the stance, the pull held it at the lower left of the view for a while after each attack.
+	const float LeftOff = StanceHold > 0.f && CVarDuelFPIdlePose.GetValueOnGameThread() == 3 && CVarDuelFPGripOneHand.GetValueOnGameThread() != 0 ? LeftRest : 0.f;
 	const FVector Shifts[2] = {Forward * HandShift.X + Right * HandShift.Y + Up * HandShift.Z,
-		Forward * HandShiftLeft.X + Right * HandShiftLeft.Y + Up * HandShiftLeft.Z};
+		(Forward * HandShiftLeft.X + Right * HandShiftLeft.Y + Up * HandShiftLeft.Z) * (1.f - LeftOff)};
 	for (int32 Side = 0; Side < 2; ++Side)
 		{
 			const FVector& Shift = Shifts[Side];
