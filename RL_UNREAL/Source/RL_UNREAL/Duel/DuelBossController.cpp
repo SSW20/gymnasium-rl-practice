@@ -60,6 +60,8 @@ static TAutoConsoleVariable<float> CVarDuelBossRepeatDecay(TEXT("duel.BossRepeat
 	TEXT("How much of an attack's recent use is kept after each boss attack (0.6: the last one counts 1, the one before 0.6, ...; an attack used every time weighs up to penalty / (1 - decay) less)."));
 static TAutoConsoleVariable<int32> CVarDuelBossMaxRepeat(TEXT("duel.BossMaxRepeat"), 2,
 	TEXT("Variety: the boss opens with the same attack at most this many times in a row (then the table's next best is taken; 0 = no limit). The learned value could outgrow duel.BossRepeatPenalty: Attack02_6 52 of 100 attacks."));
+static TAutoConsoleVariable<int32> CVarDuelBossGuardDecides(TEXT("duel.BossGuardDecides"), 1,
+	TEXT("1: the boss keeps deciding while it holds its guard (counter, dodge, keep guarding at the next blow); 0: a held guard blocks decisions until the guard pose ends."));
 static TAutoConsoleVariable<int32> CVarDuelBossHitEscape(TEXT("duel.BossHitEscape"), 1,
 	TEXT("1: the boss may cut its hit reaction past duel.HitEscape to guard or dodge the player's next blow, as the player can (0: every blow of a player combo lands)."));
 static TAutoConsoleVariable<int32> CVarDuelBossOnly(TEXT("duel.BossOnly"), 0, TEXT("Tests: 5..22 makes every boss attack this opening action (0 = the table decides)."));
@@ -692,7 +694,9 @@ bool ADuelBossController::IsBlocked()
 	// The guard-lower clip and the turn-in-place clip never block a decision.
 	const UAnimMontage* Action = Instance ? Boss->ActionMontage(Instance) : nullptr;
 	if (Boss->bGroggy) return true;
-	if (!Action || Action == TurnMontage.Get()) return false;
+	// Nor does the held guard: the boss kept guarding under a stream of blows (each guard hit returns to the guard pose) and
+	// made no decision for up to 14 s; the tables decide every 0.28 s, guarding included, so it may counter between blows.
+	if (!Action || Action == TurnMontage.Get() || (CVarDuelBossGuardDecides.GetValueOnGameThread() != 0 && Boss->IsGuardPoseMontage(Action))) return false;
 	// Like the player (duel.HitEscape): past the escape point of a hit reaction the boss may answer the next blow of a combo
 	// (guard or dodge, DoDefend) instead of taking every one of them.
 	return !(bThreat && CanEscapeHit());
