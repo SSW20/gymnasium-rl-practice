@@ -8,6 +8,10 @@
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
+// Registered at load (it was registered on the first HUD draw, so setting it before Play did nothing).
+static TAutoConsoleVariable<int32> CVarDuelShowMind(TEXT("duel.ShowMind"), 1,
+	TEXT("1: the boss's mind panel (top right): what it weighs for its next move (trained value + what it learned from you), how it reads you, and its latest lessons."));
+
 void ADuelHUD::Bar(float X, float Y, float Width, float Fraction, const FLinearColor& Fill, float Height)
 {
 	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.6f), X - 2.f, Y - 2.f, Width + 4.f, Height + 4.f);
@@ -128,9 +132,7 @@ void ADuelHUD::DrawHUD()
 		if (Gm->BossBrain)
 			DrawText(Gm->BossBrain->LastDecision, FLinearColor(1.f, 0.9f, 0.4f), W * 0.5f - BarWidth * 0.5f, 94.f, nullptr, 1.0f);
 	}
-	static IConsoleVariable* ShowMind = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.ShowMind"), 1,
-		TEXT("1: the boss's mind panel (top right): what it weighs for its next move (trained value + what it learned from you), how it reads you, and its latest lessons."));
-	if (Boss && Gm->BossBrain && ShowMind->GetInt() != 0) MindPanel(*Gm->BossBrain, W);
+	if (Boss && Gm->BossBrain && CVarDuelShowMind.GetValueOnGameThread() != 0) MindPanel(*Gm->BossBrain, W);
 	if (Controller_ && Boss)
 	{
 		// Lock-on indicator: a label under the boss bars, and a diamond over the boss while the lock is on.

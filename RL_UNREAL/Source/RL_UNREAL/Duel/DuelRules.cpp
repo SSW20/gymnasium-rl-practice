@@ -236,17 +236,17 @@ static TAutoConsoleVariable<float> CVarDuelSPAreaReach(TEXT("duel.SPAreaReach"),
 	TEXT("Special attacks (SPAttack*): their hit window also sweeps a sphere this far forward from the body (cm), so the slash wave hits what it visibly reaches (the blade sweep alone missed); 0 = blade only."));
 static TAutoConsoleVariable<float> CVarDuelSPAreaRadius(TEXT("duel.SPAreaRadius"), 90.f, TEXT("Radius (cm) of the special attacks' area sweep (duel.SPAreaReach)."));
 static TAutoConsoleVariable<int32> CVarDuelContactFx(TEXT("duel.ContactFx"), 1,
-	TEXT("1: parry, guard and hit each have their own effect: a parry bursts (NS_Slash_PowerUp_Burst_01 + sparks), a guard sparks small (NS_Damage), a landed hit cuts (NS_Slash_Hit_L). Read at spawn."));
+	TEXT("1: parry, guard and hit each have their own effect: a parry bursts (NS_Slash_PowerUp_Burst_01 + sparks), a guard sparks small (NS_Damage), a landed hit draws a short tilted arc cut across the body (NS_Slash_S; NS_Slash_Hit_L flew off across the arena, NS_Slash_Stab_01 read as a beam). Read at spawn."));
 static TAutoConsoleVariable<float> CVarDuelFxParryScale(TEXT("duel.FxParryScale"), 0.6f, TEXT("Size of the parry burst."));
 static TAutoConsoleVariable<float> CVarDuelFxGuardScale(TEXT("duel.FxGuardScale"), 0.6f, TEXT("Size of the guard sparks (a parry's sparks stay at 1)."));
-static TAutoConsoleVariable<float> CVarDuelFxHitScale(TEXT("duel.FxHitScale"), 0.8f, TEXT("Size of the hit slash."));
+static TAutoConsoleVariable<float> CVarDuelFxHitScale(TEXT("duel.FxHitScale"), 0.4f, TEXT("Size of the hit cut."));
 
 void Prepare(ACombatCharacter& Character)
 {
 	if (CVarDuelContactFx.GetValueOnGameThread() != 0)
 	{
 		Character.ParryContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_PowerUp_Burst_01.NS_Slash_PowerUp_Burst_01"));
-		Character.HitContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_Hit_L.NS_Slash_Hit_L"));
+		Character.HitContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_S.NS_Slash_S"));
 		Character.ParryEffectScale = CVarDuelFxParryScale.GetValueOnGameThread();
 		Character.GuardEffectScale = CVarDuelFxGuardScale.GetValueOnGameThread();
 		Character.HitEffectScale = CVarDuelFxHitScale.GetValueOnGameThread();

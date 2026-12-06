@@ -249,8 +249,8 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.PostureLossScale` | 0.5,1 | 체간 깎이는 양 배수 "보스,플레이어" (맞음·가드·패링당함 전부). 보스는 절반만 깎임. 보스가 생길 때 읽음 |
 | `duel.PlayerParryWindow` | 0.16 | 가드를 누른 뒤 패링이 되는 시간(초). 0.30이었을 때는 너무 쉬웠음 (보스·학습은 0.10). 스폰 때 읽음 |
 | `duel.SPAreaReach` / `duel.SPAreaRadius` | 320 / 90 | SP 공격은 칼날 판정에 더해, 몸에서 앞으로 320cm까지 반경 90cm 구를 쓸어서 판정 (베기 파동이 닿는 범위. 칼날만 볼 때는 자주 빗나감). 0: 칼날만 |
-| `duel.ContactFx` | 1 | 패링·가드·피격 이펙트 구분: 패링은 파란 폭발(NS_Slash_PowerUp_Burst_01) + 불꽃, 가드는 작은 불꽃(NS_Damage), 피격은 베기(NS_Slash_Hit_L). 스폰 때 읽음 |
-| `duel.FxParryScale` / `duel.FxGuardScale` / `duel.FxHitScale` | 0.6 / 0.6 / 0.8 | 위 이펙트 크기 |
+| `duel.ContactFx` | 1 | 패링·가드·피격 이펙트 구분: 패링은 파란 폭발(NS_Slash_PowerUp_Burst_01) + 불꽃, 가드는 작은 불꽃(NS_Damage), 피격은 맞은 자리에 비스듬한 짧은 베기 자국(NS_Slash_S, 좌우 번갈아 기울임. NS_Slash_Hit_L은 경기장 끝까지 날아가는 파동이라 바꿈). 스폰 때 읽음 |
+| `duel.FxParryScale` / `duel.FxGuardScale` / `duel.FxHitScale` | 0.6 / 0.6 / 0.4 | 위 이펙트 크기 |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |
 | `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |

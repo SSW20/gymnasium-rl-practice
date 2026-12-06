@@ -533,10 +533,13 @@ void ACombatCharacter::ApplyDamage(float Damage, AActor* DamageCauser, const FVe
 
 		if (HitContactEffect)
 		{
-			// Duel: a landed blow is marked at the impact (a slash cut across the victim, facing the attacker).
+			// Duel: a landed blow is marked at the impact: a short arc cut across the victim's body, tilted like a diagonal
+			// slash (alternating sides), its plane square to the attacker's line.
 			const FVector At = DamageLocation.IsNearlyZero() ? GetActorLocation() : DamageLocation;
 			const FRotator Facing = DamageCauser ? (DamageCauser->GetActorLocation() - GetActorLocation()).Rotation() : GetActorRotation();
-			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitContactEffect, At, FRotator(0.f, Facing.Yaw, 0.f), FVector(HitEffectScale));
+			static bool bFlip = false;
+			bFlip = !bFlip;
+			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitContactEffect, At, FRotator(0.f, Facing.Yaw + 90.f, bFlip ? 35.f : -35.f), FVector(HitEffectScale));
 		}
 		// pass control to BP to play effects, etc.
 		ReceivedDamage(ActualDamage, DamageLocation, DamageImpulse.GetSafeNormal());
