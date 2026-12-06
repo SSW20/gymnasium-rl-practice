@@ -82,11 +82,17 @@ static TAutoConsoleVariable<float> CVarDuelFPWristSwing(TEXT("duel.FPWristSwing"
 static TAutoConsoleVariable<float> CVarDuelFPWristTwist(TEXT("duel.FPWristTwist"), 20.f, TEXT("First-person arms: wrist twist (deg) about the forearm kept at the wrist; past it the forearm takes the twist (the hand's turn in the world is unchanged)."));
 static TAutoConsoleVariable<float> CVarDuelFPStanceSticky(TEXT("duel.FPStanceSticky"), 0.5f, TEXT("First-person stance search: cost per radian of moving away from the last frame's pick (blade direction and roll, in the view's frame); two near-equal picks swapped frame to frame and the blade jittered between them in hit reactions."));
 static TAutoConsoleVariable<float> CVarDuelFPStanceBlend(TEXT("duel.FPStanceBlend"), 0.2f, TEXT("First-person stance change: blend time (s), bone by bone in each bone's parent space (the hand turns relative to the forearm)."));
-static TAutoConsoleVariable<FString> CVarDuelFPGripAimR(TEXT("duel.FPGripAimR"), TEXT("48 14 -17 55 -16 0"), TEXT("First-person grip stance (duel.FPIdlePose 3), stance 0 (right guard): the hilt's top (by the guard) at eye-relative cm ahead, right, up; the blade pointing deg up, right of the view; its roll (deg, 0: the back of the blade toward the eye, the edge toward the opponent); optional 7-9: this stance's elbow pole (as duel.FPGripPole). Default: the hilt low right, the blade rising toward the upper left."));
+static TAutoConsoleVariable<FString> CVarDuelFPGripAimR(TEXT("duel.FPGripAimR"), TEXT("38 20 -24 64 -30 0"), TEXT("First-person grip stance (duel.FPIdlePose 3), stance 0 (right guard): the hilt's top (by the guard) at eye-relative cm ahead, right, up; the blade pointing deg up, right of the view; its roll (deg, 0: the back of the blade toward the eye, the edge toward the opponent); optional 7-9: this stance's elbow pole (as duel.FPGripPole). Default: the fist at the bottom right edge, the blade standing up, its tip leaning a little left (the user's reference video, one hand). With both hands (duel.FPGripOneHand 0) 42 16 -17 24 -12 aims the blade at the opponent."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimL(TEXT("duel.FPGripAimL"), TEXT("44 -8 -22 60 -14 0"), TEXT("First-person grip stance, stance 1 (left guard): as duel.FPGripAimR (the hilt low left of the middle, the blade upright)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimTop(TEXT("duel.FPGripAimTop"), TEXT("44 22 -6 28 -62 0"), TEXT("First-person grip stance, stance 2 (top): as duel.FPGripAimR (the hilt at the right at chest height, the blade across the upper left; hands raised above the eye brought the forearms across the view)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimBroken(TEXT("duel.FPGripAimBroken"), TEXT("42 12 -28 -20 -15 0"), TEXT("First-person grip stance, stance 3 (posture broken): as duel.FPGripAimR (the hands low, the blade let down ahead)."));
 static TAutoConsoleVariable<int32> CVarDuelFPGripSwap(TEXT("duel.FPGripSwap"), 1, TEXT("First-person grip stance: 1 the left hand by the guard and the right below it toward the pommel (the user's choice; the attack / guard clips hold it the other way, so the hands slide past each other along the hilt as a montage starts / ends); 0 the guard clip's grip (the right hand by the guard)."));
+static TAutoConsoleVariable<float> CVarDuelFPGripRoll(TEXT("duel.FPGripRoll"), 90.f, TEXT("First-person grip stance: each hand may turn this far (deg) about the hilt to keep its wrist straight against the IK's forearm; 0 the clip's turn."));
+static TAutoConsoleVariable<int32> CVarDuelFPGripFlip(TEXT("duel.FPGripFlip"), 0, TEXT("First-person grip stance: 1 a hand may also hold the hilt flipped end for end (thumb toward the other end) when that leaves its wrist straighter (the left hand up by the guard: wrist bend 88 -> 27 deg, but the hand went behind the hilt out of sight); 0 (default) the clip's way only."));
+static TAutoConsoleVariable<float> CVarDuelFPGripWristL(TEXT("duel.FPGripWristL"), 1.f, TEXT("First-person grip stance: share (0..1) of the left wrist's bend from the clip's angle taken out by turning the hand toward its forearm about the fist's middle (the fist stays on the hilt, the hilt runs a little slanted through it). Seen with the blade aimed at the opponent: 0 left the wrist bent 91 deg and the forearm across the view, 0.6 bent 11, 1 bent 3."));
+static TAutoConsoleVariable<int32> CVarDuelFPGripOneHand(TEXT("duel.FPGripOneHand"), 1, TEXT("First-person grip stance: 1 the katana in the right hand alone (by the guard), the left hand down out of view at duel.FPGripRestL (as the user's reference video, a UE5 first-person katana set, holds it at rest); attack / guard montages bring the left hand back to the hilt as they blend in. 0: both hands on the hilt (duel.FPGripSwap / FPGripGap / FPGripWristL)."));
+static TAutoConsoleVariable<FString> CVarDuelFPGripRestL(TEXT("duel.FPGripRestL"), TEXT("5 -28 -80"), TEXT("First-person grip stance, one hand (duel.FPGripOneHand 1): where the left hand rests (eye-relative cm ahead, right, up), below the view."));
+static TAutoConsoleVariable<float> CVarDuelFPGripGap(TEXT("duel.FPGripGap"), 0.f, TEXT("First-person grip stance (duel.FPGripSwap 1): the left fist sits this far (cm, finger joint to finger joint along the hilt) above the right one (negative: the joints overlap along the hilt; -3 is where the fists touch without merging, -5 merged them; the clip left 7-8 cm)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripPole(TEXT("duel.FPGripPole"), TEXT("35 45 0"), TEXT("First-person grip stance: each elbow is bent toward this point from its shoulder (view-relative cm out to its side, down, ahead)."));
 static TAutoConsoleVariable<int32> CVarDuelFPIdlePose(TEXT("duel.FPIdlePose"), 3,
 	TEXT("First-person arms: standing / moving (no montage) the arms hold the katana in a ready stance in front of the view (first-person games' idle weapon pose; the clip holds it low at the back hip, out of view). 3: the katana put in the view's frame (duel.FPGripAim*: the hilt low right, the blade rising toward the upper left), both hands on the hilt (the left by the guard, duel.FPGripSwap), the arms by two-bone IK with the elbows down and out; 2 (looked broken in play: the hands jammed into the corner, the blade level to the right): the arms, wrists, fingers and grip of a guard clip (duel.FPStance), the whole copy moved rigidly to put the right hand where duel.FPStanceAim* says and the blade near its wanted direction (the wrist keeps its authored angle to the forearm); 1: hands placed by IK and the hand turned to aim the blade (computed wrists); 0: the clip's pose pulled into the view."));
@@ -217,34 +223,40 @@ void FDuelFPArms::GripStance(UPoseableMeshComponent& Mesh, const FMinimalViewInf
 	const FTransform SNow = SwordInHandNow * RNow; // the montage's katana (its weapon bone may differ from the stance clip's)
 	FTransform RinS = SwordInHand.Inverse();
 	FTransform LinS = FullL.GetRelativeTransform(FullR) * RinS;
-	if (CVarDuelFPGripSwap.GetValueOnGameThread() != 0)
+	const bool bOneHand = CVarDuelFPGripOneHand.GetValueOnGameThread() != 0;
+	const bool bSwap = !bOneHand && CVarDuelFPGripSwap.GetValueOnGameThread() != 0; // one hand: the right one stays by the guard
+	if (bSwap)
 	{
 		// The left hand up by the guard and the right one below it (each keeps its turn; they slide along the hilt). The fists
 		// trade places, not the hand bones: the fingers wrap above the right hand's bone and below the left's, and trading the
 		// bones put both fists on the same 8 cm of the hilt.
-		auto FistOf = [&](int32 Side)
+		auto Joints = [&](int32 Side)
 		{
+			TArray<FVector, TInlineAllocator<8>> Out; // the finger joints in the hand's frame
 			static const TCHAR* Fingers[] = {TEXT("index_01"), TEXT("index_03"), TEXT("middle_01"), TEXT("middle_03"), TEXT("ring_01"), TEXT("ring_03"), TEXT("pinky_01"), TEXT("pinky_03")};
 			const FTransform HandT = Mesh.GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace);
-			FVector Sum = FVector::ZeroVector; int32 N = 0;
 			for (const TCHAR* F : Fingers)
 			{
 				const FName Bone(*FString::Printf(TEXT("%s_%s"), F, Side == 0 ? TEXT("r") : TEXT("l")));
 				if (Mesh.GetBoneIndex(Bone) == INDEX_NONE) continue;
-				Sum += HandT.InverseTransformPosition(Mesh.GetBoneTransformByName(Bone, EBoneSpaces::WorldSpace).GetLocation()); ++N;
+				Out.Add(HandT.InverseTransformPosition(Mesh.GetBoneTransformByName(Bone, EBoneSpaces::WorldSpace).GetLocation()));
 			}
-			return N > 0 ? Sum / N : FVector::ZeroVector; // in the hand's frame
+			return Out;
 		};
-		const float D = RinS.TransformPosition(FistOf(0)).Y - LinS.TransformPosition(FistOf(1)).Y;
-		RinS.AddToTranslation(FVector(0.f, -D, 0.f));
-		LinS.AddToTranslation(FVector(0.f, D, 0.f));
-	}
-	// Blending in / out (W < 1) the katana moves as one piece from where the clip has it, and each hand slides from its own
-	// place on it to the stance's grip: blended hand by hand, the grip came 40-50 cm apart around attacks.
-	{
-		FTransform R0 = RNow.GetRelativeTransform(SNow), L0 = LNow.GetRelativeTransform(SNow);
-		R0.Blend(R0, RinS, W); L0.Blend(L0, LinS, W);
-		RinS = R0; LinS = L0;
+		const auto JR = Joints(0), JL = Joints(1);
+		auto Span = [](const FTransform& InS, const TArray<FVector, TInlineAllocator<8>>& J, float& Lo, float& Hi, float& Mid)
+		{
+			Lo = TNumericLimits<float>::Max(); Hi = -Lo; Mid = 0.f;
+			for (const FVector& P : J) { const float Y = InS.TransformPosition(P).Y; Lo = FMath::Min(Lo, Y); Hi = FMath::Max(Hi, Y); Mid += Y / J.Num(); }
+		};
+		if (JR.Num() > 0 && JL.Num() > 0)
+		{
+			float RLo, RHi, RMid, LLo, LHi, LMid;
+			Span(RinS, JR, RLo, RHi, RMid); Span(LinS, JL, LLo, LHi, LMid);
+			const float D = RMid - LMid;
+			RinS.AddToTranslation(FVector(0.f, -D, 0.f));
+			LinS.AddToTranslation(FVector(0.f, D, 0.f));
+		}
 	}
 	// The wanted katana in the view's frame, with the carried sway.
 	const FQuat AimQ = ViewQ * FRotator(A[3], A[4], 0.f).Quaternion();
@@ -254,9 +266,94 @@ void FDuelFPArms::GripStance(UPoseableMeshComponent& Mesh, const FMinimalViewInf
 	FVector SPos = View.Location + Forward * A[0] + Right * A[1] + Up * A[2];
 	SPos = Pivot + Sway.RotateVector(SPos - Pivot) + CarryOff;
 	SRot = (Sway * SRot).GetNormalized();
-	FTransform SWant;
-	SWant.Blend(SNow, FTransform(SRot, SPos), W);
+	const FTransform STarget(SRot, SPos);
 	const float PoleOut = A[6], PoleDown = A[7], PoleAhead = A[8];
+	// Each hand may turn about the hilt (a grip can roll around it): the turn that leaves its wrist straightest against the
+	// forearm the IK will give it (the clip's own wrist angle is the straight one). Moved up by the guard (duel.FPGripSwap)
+	// the left hand kept the clip's turn for the lower place and its wrist bent hard (seen by the user).
+	const float RollMax = CVarDuelFPGripRoll.GetValueOnGameThread();
+	if (RollMax > 0.f)
+		for (int32 Side = 0; Side < (bOneHand ? 1 : 2); ++Side)
+		{
+			const FTransform HandT = Mesh.GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace);
+			const FVector U = Mesh.GetBoneTransformByName(Upper[Side], EBoneSpaces::WorldSpace).GetLocation(), E = Mesh.GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetLocation();
+			const FVector Natural = HandT.GetRotation().UnrotateVector((HandT.GetLocation() - E).GetSafeNormal()); // the clip's forearm, in the hand's frame
+			NaturalFore[Side] = Natural;
+			const float L1 = FVector::Dist(U, E), L2 = FVector::Dist(E, HandT.GetLocation());
+			const float S = Side == 0 ? 1.f : -1.f;
+			const FVector PoleAt = U + Right * (S * PoleOut) - Up * PoleDown + Forward * PoleAhead;
+			FTransform& InS = Side == 0 ? RinS : LinS;
+			// The hand flipped end for end on the hilt (half a turn about its palm's normal through the fist's middle: the
+			// thumb toward the other end, the fingers still round the hilt). The guard clip's left hand holds the hilt the way
+			// its forearm comes in from above; put up by the guard with the forearm from below, no turn about the hilt brought
+			// its wrist under 88 deg of bend, flipped it is 27.
+			FVector Fist = FVector::ZeroVector; int32 NF = 0;
+			{
+				static const TCHAR* Fingers[] = {TEXT("index_01"), TEXT("index_03"), TEXT("middle_01"), TEXT("middle_03"), TEXT("ring_01"), TEXT("ring_03"), TEXT("pinky_01"), TEXT("pinky_03")};
+				for (const TCHAR* F : Fingers)
+				{
+					const FName Bone(*FString::Printf(TEXT("%s_%s"), F, Side == 0 ? TEXT("r") : TEXT("l")));
+					if (Mesh.GetBoneIndex(Bone) == INDEX_NONE) continue;
+					Fist += InS.TransformPosition(HandT.InverseTransformPosition(Mesh.GetBoneTransformByName(Bone, EBoneSpaces::WorldSpace).GetLocation())); ++NF;
+				}
+			}
+			FTransform Flipped = InS;
+			const FVector Palm = FVector(InS.GetLocation().X, 0.f, InS.GetLocation().Z).GetSafeNormal();
+			if (NF > 0 && !Palm.IsNearlyZero() && CVarDuelFPGripFlip.GetValueOnGameThread() != 0)
+			{
+				const FVector C(0.f, Fist.Y / NF, 0.f);
+				Flipped = InS * FTransform(-C) * FTransform(FQuat(Palm, PI)) * FTransform(C);
+			}
+			float Best = TNumericLimits<float>::Max(), BestDeg = 0.f;
+			bool bBestFlip = false;
+			for (int32 Flip = 0; Flip < (Flipped.Equals(InS) ? 1 : 2); ++Flip)
+			for (float Deg = -RollMax; Deg <= RollMax + 0.1f; Deg += 7.5f)
+			{
+				const FTransform Cand = (Flip ? Flipped : InS) * FTransform(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(Deg))) * STarget;
+				// The elbow two-bone IK would give (toward the pole), and the forearm from it.
+				const FVector To = Cand.GetLocation() - U;
+				const float Dd = FMath::Clamp(To.Size(), 1.f, (L1 + L2) * 0.999f);
+				const FVector Dir = To.GetSafeNormal();
+				const float Along = (L1 * L1 - L2 * L2 + Dd * Dd) / (2.f * Dd);
+				const FVector Side3 = FVector::VectorPlaneProject(PoleAt - U, Dir).GetSafeNormal();
+				const FVector Elbow = U + Dir * Along + Side3 * FMath::Sqrt(FMath::Max(0.f, L1 * L1 - Along * Along));
+				const FVector Fore = Cand.GetRotation().UnrotateVector((Cand.GetLocation() - Elbow).GetSafeNormal());
+				const float Bend = FMath::Acos(FMath::Clamp(FVector::DotProduct(Fore, Natural), -1.f, 1.f)) + 0.002f * FMath::Abs(Deg);
+				if (Bend < Best) { Best = Bend; BestDeg = Deg; bBestFlip = Flip != 0; }
+			}
+			InS = (bBestFlip ? Flipped : InS) * FTransform(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(BestDeg)));
+			GripFlipLog[Side] = bBestFlip;
+			GripRollLog[Side] = BestDeg; GripBendLog[Side] = FMath::RadiansToDegrees(Best);
+		}
+	// No gap between the fists (the clip's 7-8 cm left the left forearm reaching across the view): the left fist comes down
+	// to duel.FPGripGap above the right one (finger joints along the hilt), after the hands' turns (a flip moves the fingers).
+	if (bSwap)
+	{
+		static const TCHAR* Fingers[] = {TEXT("index_01"), TEXT("index_03"), TEXT("middle_01"), TEXT("middle_03"), TEXT("ring_01"), TEXT("ring_03"), TEXT("pinky_01"), TEXT("pinky_03")};
+		float RHi = -TNumericLimits<float>::Max(), LLo = TNumericLimits<float>::Max();
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const FTransform HandT = Mesh.GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace);
+			for (const TCHAR* F : Fingers)
+			{
+				const FName Bone(*FString::Printf(TEXT("%s_%s"), F, Side == 0 ? TEXT("r") : TEXT("l")));
+				if (Mesh.GetBoneIndex(Bone) == INDEX_NONE) continue;
+				const float Y = (Side == 0 ? RinS : LinS).TransformPosition(HandT.InverseTransformPosition(Mesh.GetBoneTransformByName(Bone, EBoneSpaces::WorldSpace).GetLocation())).Y;
+				if (Side == 0) RHi = FMath::Max(RHi, Y); else LLo = FMath::Min(LLo, Y);
+			}
+		}
+		if (RHi > -TNumericLimits<float>::Max() && LLo < TNumericLimits<float>::Max())
+			LinS.AddToTranslation(FVector(0.f, RHi + CVarDuelFPGripGap.GetValueOnGameThread() - LLo, 0.f));
+	}
+	// Blending in / out (W < 1) the katana moves as one piece from where the clip has it, and each hand slides from its own
+	// place on it to the stance's grip: blended hand by hand, the grip came 40-50 cm apart around attacks.
+	{
+		FTransform R0 = RNow.GetRelativeTransform(SNow), L0 = LNow.GetRelativeTransform(SNow);
+		R0.Blend(R0, RinS, W); L0.Blend(L0, LinS, W);
+		RinS = R0; LinS = L0;
+	}
+	FTransform SWant;
+	SWant.Blend(SNow, STarget, W);
 	auto Solve = [&](int32 Side, const FTransform& Target)
 	{
 		FTransform Root = Mesh.GetBoneTransformByName(Upper[Side], EBoneSpaces::WorldSpace);
@@ -282,13 +379,52 @@ void FDuelFPArms::GripStance(UPoseableMeshComponent& Mesh, const FMinimalViewInf
 	const FTransform RGot = Mesh.GetBoneTransformByName(Hand[0], EBoneSpaces::WorldSpace);
 	const FTransform SGot = RinS.Inverse() * RGot;
 	Mesh.SetBoneTransformByName(WeaponBone, SwordRel.Inverse() * SGot, EBoneSpaces::WorldSpace);
-	const float ErrL = Solve(1, LinS * SGot);
+	FTransform LTarget = LinS * SGot;
+	if (bOneHand)
+	{
+		// The left hand off the hilt, down below the view; blended from its place on the hilt (the clip's) by W.
+		float Rest[3] = {5.f, -28.f, -80.f};
+		TArray<FString> Parts;
+		CVarDuelFPGripRestL.GetValueOnGameThread().ParseIntoArrayWS(Parts);
+		for (int32 i = 0; i < 3 && i < Parts.Num(); ++i) Rest[i] = FCString::Atof(*Parts[i]);
+		const FTransform RestT(LTarget.GetRotation(), View.Location + Forward * Rest[0] + Right * Rest[1] + Up * Rest[2]);
+		LTarget.Blend(LTarget, RestT, W);
+	}
+	float ErrL = Solve(1, LTarget);
+	// The left wrist turned toward its forearm (duel.FPGripWristL, share of the bend from the clip's own wrist angle), about
+	// the fist's middle so the fist stays on the hilt; the arm solved again. No turn about the hilt or flip end for end
+	// left it straight from where the shoulder is (bend 88 deg; a flip hid the hand behind the hilt).
+	const float WristFix = CVarDuelFPGripWristL.GetValueOnGameThread() * W;
+	if (!bOneHand && WristFix > 0.f && CVarDuelFPGripRoll.GetValueOnGameThread() > 0.f)
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			const FTransform HandT = Mesh.GetBoneTransformByName(Hand[1], EBoneSpaces::WorldSpace);
+			const FVector Fore = (HandT.GetLocation() - Mesh.GetBoneTransformByName(Lower[1], EBoneSpaces::WorldSpace).GetLocation()).GetSafeNormal();
+			const FVector Nat = HandT.GetRotation().RotateVector(NaturalFore[1]);
+			const FQuat Turn = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(Nat, Fore), WristFix);
+			FVector Pf = FVector::ZeroVector; int32 N = 0;
+			static const TCHAR* Fingers[] = {TEXT("index_01_l"), TEXT("middle_01_l"), TEXT("ring_01_l"), TEXT("pinky_01_l"), TEXT("index_03_l"), TEXT("middle_03_l"), TEXT("ring_03_l"), TEXT("pinky_03_l")};
+			for (const TCHAR* F : Fingers) if (Mesh.GetBoneIndex(F) != INDEX_NONE) { Pf += Mesh.GetBoneTransformByName(F, EBoneSpaces::WorldSpace).GetLocation(); ++N; }
+			if (N == 0) break;
+			Pf /= N;
+			FTransform To = HandT;
+			To.SetLocation(Pf + Turn.RotateVector(HandT.GetLocation() - Pf));
+			To.SetRotation((Turn * HandT.GetRotation()).GetNormalized());
+			ErrL = Solve(1, To);
+		}
 	static int32 Every = 0;
 	if (W > 0.5f && (++Every % 15) == 0)
 	{
 		const FVector T = SGot.GetLocation() - View.Location;
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric fpgripik errR=%.1f errL=%.1f hilt=%.0f,%.0f,%.0f stance=%d"), ErrR, ErrL,
-			FVector::DotProduct(T, Forward), FVector::DotProduct(T, Right), FVector::DotProduct(T, Up), StanceNow);
+		float Bent[2]; // the wrists as they ended up: the forearm against the clip's own, in the hand's frame
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const FTransform HandT = Mesh.GetBoneTransformByName(Hand[Side], EBoneSpaces::WorldSpace);
+			const FVector Fore = HandT.GetRotation().UnrotateVector((HandT.GetLocation() - Mesh.GetBoneTransformByName(Lower[Side], EBoneSpaces::WorldSpace).GetLocation()).GetSafeNormal());
+			Bent[Side] = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Fore, NaturalFore[Side]), -1.f, 1.f)));
+		}
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric fpgripik errR=%.1f errL=%.1f hilt=%.0f,%.0f,%.0f stance=%d roll=%.0f,%.0f flip=%d,%d wristbend=%.0f,%.0f bent=%.0f,%.0f"), ErrR, ErrL,
+			FVector::DotProduct(T, Forward), FVector::DotProduct(T, Right), FVector::DotProduct(T, Up), StanceNow, GripRollLog[0], GripRollLog[1], GripFlipLog[0] ? 1 : 0, GripFlipLog[1] ? 1 : 0, GripBendLog[0], GripBendLog[1], Bent[0], Bent[1]);
 	}
 }
 
