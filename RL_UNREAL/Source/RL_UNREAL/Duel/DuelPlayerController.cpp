@@ -114,7 +114,9 @@ void ADuelPlayerController::OnPossess(APawn* InPawn)
 		Fighter->GetCharacterMovement()->bUseControllerDesiredRotation = false;
 		SetControlRotation(FRotator(-12.0, 180.0, 0.0));
 		// Lenient parry and a slower guard raise / lower for the human player.
-		Fighter->SetParryWindow(PlayerParryWindow);
+		static IConsoleVariable* ParryWindow = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.PlayerParryWindow"), 0.16f,
+			TEXT("Seconds after pressing guard in which a blow is parried (was 0.30: too easy; the boss and training use 0.10). Read at spawn."));
+		Fighter->SetParryWindow(ParryWindow ? ParryWindow->GetFloat() : PlayerParryWindow);
 		Fighter->GuardBlendIn = 0.22f;
 		Fighter->GuardBlendOut = 0.30f;
 		// Raise / lower the sword with the bundle's transition clips instead of a plain crossfade.

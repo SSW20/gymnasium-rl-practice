@@ -44,7 +44,9 @@ static int32 GTransitionCount = 0;
 static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<int32> CVarDuelPreload(TEXT("duel.Preload"), 1, TEXT("1: stream all duel animations asynchronously when the level starts (no blocking loads mid-fight)."));
-static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 75.f, TEXT("Minimum distance kept between the two fighters (cm, 0 = off)."));
+static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 100.f, TEXT("Minimum distance kept between the two fighters (cm, capsule centres, 0 = off; was 75: the bodies overlapped)."));
+static TAutoConsoleVariable<FString> CVarDuelPostureLossScale(TEXT("duel.PostureLossScale"), TEXT("0.5,1"),
+	TEXT("Posture loss multiplier \"boss,player\": every posture loss (hit, guarded blow, parried attack) of that fighter is multiplied by it. Read when the boss spawns."));
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
 
@@ -176,6 +178,10 @@ void ADuelGameMode::SpawnBoss()
 	};
 	Apply(Boss, BossLog, CVarDuelBossStats.GetValueOnGameThread());
 	Apply(PlayerCharacter(), PlayerLog, CVarDuelPlayerStats.GetValueOnGameThread());
+	TArray<FString> Scales;
+	CVarDuelPostureLossScale.GetValueOnGameThread().ParseIntoArray(Scales, TEXT(","));
+	if (Boss) Boss->PostureLossScale = Scales.IsValidIndex(0) ? FMath::Max(0.f, FCString::Atof(*Scales[0])) : 1.f;
+	if (ACombatCharacter* P = PlayerCharacter()) P->PostureLossScale = Scales.IsValidIndex(1) ? FMath::Max(0.f, FCString::Atof(*Scales[1])) : 1.f;
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric stats boss=%s player=%s"), *CVarDuelBossStats.GetValueOnGameThread(), *CVarDuelPlayerStats.GetValueOnGameThread());
 }
 
@@ -812,7 +818,7 @@ int32 ADuelGameMode::HitSector(const ACombatCharacter& Defender, const AActor* A
 	return Sector;
 }
 
-static TAutoConsoleVariable<float> CVarDuelMinSpacing(TEXT("duel.MinSpacing"), 0.f,
+static TAutoConsoleVariable<float> CVarDuelMinSpacing(TEXT("duel.MinSpacing"), 120.f,
 	TEXT("The boss's attack travel (clip root motion, lunges) stops this close (cm, capsule centres) to its opponent: the clips' lunges carried the attacker into the defender (window min distance 75 cm), the blades crossed inside the bodies. 0 = off."));
 
 static TAutoConsoleVariable<float> CVarDuelPlayerMinSpacing(TEXT("duel.PlayerMinSpacing"), 0.f, TEXT("duel.MinSpacing for the player's attacks (0 = off)."));

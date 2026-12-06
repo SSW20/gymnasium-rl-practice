@@ -139,7 +139,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ClashWaitMax` | 0.15 | 패링/가드 접촉 후 칼이 실제로 교차할 때까지 팔 IK·히트스톱을 기다리는 최대 시간. 0 = 접촉 즉시 |
 | `duel.ParryHitStop` | 0.05 | 패링으로 칼이 맞닿는 순간 멈칫(실초) |
 | `duel.GuardHitStop` | 0.03 | 가드 막는 순간 멈칫(실초) |
-| `duel.MinSpacing` | 0 | 보스 공격의 전진(클립 루트모션)이 이 거리(cm)보다 가까이 못 들어오게 함. 지금은 공격 시 몸이 75cm까지 붙음. 100~125로 켜면 간격은 자연스러워지지만 학습된 보스가 공격을 덜 함(밸런스 변화) |
+| `duel.MinSpacing` | 120 | 보스 공격의 전진(클립 루트모션)이 이 거리(cm)보다 가까이 못 들어오게 함 (0이었을 때는 공격 중 몸이 75cm까지 붙어 겹쳐 보임) |
 | `duel.PlayerMinSpacing` | 0 | 같은 것, 플레이어 공격용 |
 | `duel.FirstPerson` | 0 | 1: 1인칭 (V로 전환). 시점만 바뀌고 판정·체간·보스 로직은 그대로. 목·머리는 숨기고 몸·팔·칼은 보임, 시야 회전은 락온/마우스만 따름(몸통 회전·스핀은 화면을 돌리지 않음), 모션 블러 끔, 디플렉트 카메라 연출 없음 |
 | `duel.FPHeadFollow` / `FPSmooth` | 1.0 / 14 | 눈 위치가 머리 본을 따라가는 비율(0이면 캡슐 위 고정점) / 따라가는 속도. 0.6은 회피 때 카메라가 몸 안에 들어감(29% 프레임) |
@@ -241,7 +241,12 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossWindupRate` / `SwingRate` / `RecoverRate` | 0.95 / 1.0 / 1.0 | 보스 공격 재생 속도: 준비 / 휘두름 / 회수 (예전 0.70 / 0.95 / 0.85는 너무 느렸음) |
 | `duel.BossMinReact` / `BossMinWindupRate` | 0.5 / 0.6 | 보스 공격 시작부터 첫 타격까지 최소 시간(초), 이를 위해 준비 동작을 늦출 때의 최저 속도 (예전 0.25는 슬로모션처럼 보였음) |
 | `duel.DeflectMotionLock` | 0.7 | 플레이어 deflect 동작은 이 시간(초) 동안 공격·회피·가드로 끊기지 않음 |
-| `duel.MinGap` | 75 | 두 캐릭터 사이 최소 거리 (cm) |
+| `duel.MinGap` | 100 | 두 캐릭터 사이 최소 거리 (cm, 몸 중심 기준. 75였을 때는 몸이 겹쳐 보임) |
+| `duel.PostureLossScale` | 0.5,1 | 체간 깎이는 양 배수 "보스,플레이어" (맞음·가드·패링당함 전부). 보스는 절반만 깎임. 보스가 생길 때 읽음 |
+| `duel.PlayerParryWindow` | 0.16 | 가드를 누른 뒤 패링이 되는 시간(초). 0.30이었을 때는 너무 쉬웠음 (보스·학습은 0.10). 스폰 때 읽음 |
+| `duel.SPAreaReach` / `duel.SPAreaRadius` | 320 / 90 | SP 공격은 칼날 판정에 더해, 몸에서 앞으로 320cm까지 반경 90cm 구를 쓸어서 판정 (베기 파동이 닿는 범위. 칼날만 볼 때는 자주 빗나감). 0: 칼날만 |
+| `duel.ContactFx` | 1 | 패링·가드·피격 이펙트 구분: 패링은 파란 폭발(NS_Slash_PowerUp_Burst_01) + 불꽃, 가드는 작은 불꽃(NS_Damage), 피격은 베기(NS_Slash_Hit_L). 스폰 때 읽음 |
+| `duel.FxParryScale` / `duel.FxGuardScale` / `duel.FxHitScale` | 0.6 / 0.6 / 0.8 | 위 이펙트 크기 |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |
 | `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |
