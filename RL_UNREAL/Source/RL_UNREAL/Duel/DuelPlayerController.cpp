@@ -32,6 +32,9 @@ static TAutoConsoleVariable<float> CVarDuelCamHeight(TEXT("duel.CamHeight"), 35.
 static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, TEXT("Camera socket shoulder offset."));
 static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -24.f, TEXT("Lock-on camera pitch (was -34, from higher up)."));
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
+static TAutoConsoleVariable<float> CVarDuelCamFrameWidth(TEXT("duel.CamFrameWidth"), 30.f,
+	TEXT("Lock-on framing: half-width (cm, with a margin) each fighter takes on screen. Close in, the camera looked along the line from the player to the boss, so the boss stood right behind the player's back; the view turns (up to duel.CamFrameMax deg, the boss to the right) until the two are this far apart. 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelCamFrameMax(TEXT("duel.CamFrameMax"), 30.f, TEXT("Most the lock-on framing turns the view off the line to the boss (deg)."));
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
 static TAutoConsoleVariable<int32> CVarDuelPlayerTurnInPlace(TEXT("duel.PlayerTurnInPlace"), 1,
@@ -851,7 +854,8 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 		// the facing (the guard walk used to play forward whatever the direction).
 		if (bLockOn || bDefending)
 		{
-			Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw - Fighter.GetActorRotation().Yaw);
+			// Locked on, input is relative to the line to the boss, not the framing turn of the view (duel.CamFrameWidth).
+			Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw + (bLockOn ? CamFrameYaw : 0.f) - Fighter.GetActorRotation().Yaw);
 			Dir = (FMath::RoundToInt(Relative / 45.f) + 8) % 8;
 		}
 		else
@@ -1008,6 +1012,25 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 				const FVector Aim = Gm->Boss->GetActorLocation() + FVector(0.f, 0.f, CVarDuelFPAimHeight.GetValueOnGameThread()) - PlayerCameraManager->GetCameraLocation();
 				Target.Pitch = FMath::Clamp(Aim.Rotation().Pitch, -40.f, 30.f);
 			}
+		// Framing: the shoulder camera put the boss almost straight behind the player (both left of centre, 3 deg apart at
+		// 1.4 m). Turn the view left until the boss stands clear to the right: on screen the player is atan(Side / Arm) left
+		// of centre whatever the turn; solve the turn Phi that puts the boss Sep further right (a few fixed-point steps).
+		float Phi = 0.f;
+		const float Width = CVarDuelCamFrameWidth.GetValueOnGameThread();
+		if (!bFirst && Width > 0.f)
+			if (const USpringArmComponent* Boom = Fighter->GetCameraBoom())
+			{
+				const float Arm = FMath::Max(50.f, Boom->TargetArmLength), Side = CVarDuelCamSide.GetValueOnGameThread();
+				const float D = FMath::Max(1.f, float(Delta.Size2D()));
+				const float Sep = FMath::Atan(Width / Arm) + FMath::Atan(Width / (D + Arm));
+				const float TanB = FMath::Tan(Sep - FMath::Atan2(Side, Arm));
+				const float Max = FMath::DegreesToRadians(CVarDuelCamFrameMax.GetValueOnGameThread());
+				for (int32 Step = 0; Step < 4; ++Step)
+					Phi = FMath::Asin(FMath::Clamp((TanB * (D * FMath::Cos(Phi) + Arm) + Side) / D, -1.f, FMath::Sin(Max)));
+				Phi = FMath::Clamp(FMath::RadiansToDegrees(Phi), 0.f, CVarDuelCamFrameMax.GetValueOnGameThread());
+			}
+		CamFrameYaw = FMath::FInterpTo(CamFrameYaw, Phi, DeltaSeconds, 3.f);
+		Target.Yaw -= CamFrameYaw;
 		// When the boss is right on top of the player (dash-through attacks pass through), the lock direction flips by up
 		// to 180 degrees in a few frames; follow slowly there so the camera does not whip around.
 		const float Follow = FMath::GetMappedRangeValueClamped(FVector2f(80.f, 160.f), FVector2f(CVarDuelCamCloseFollow.GetValueOnGameThread(), 7.f), float(Delta.Size2D()));

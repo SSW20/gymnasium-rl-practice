@@ -56,6 +56,8 @@ private:
 	/** Deflect camera: the yaw the camera held before the deflect took over. */
 	int32 SnapInterval = 0; // frames between the current burst's shots (0 = duel.SnapEvery)
 	bool bDeflectCam = false;
+	/** Lock-on framing (duel.CamFrameWidth): degrees the view is turned left of the line to the boss (eased). */
+	float CamFrameYaw = 0.f;
 	FRotator DeflectCamFrom = FRotator::ZeroRotator;
 	ADuelGameMode* Mode() const;
 	bool CanAct(ACombatCharacter& Fighter) const;
