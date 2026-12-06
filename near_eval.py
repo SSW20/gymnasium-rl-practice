@@ -61,6 +61,11 @@ for d in deltas:
     if mixes:
         print("    mix " + " ".join(f"{ARCH[k]}:" + "/".join(str(sum(1 for a, x in mixes if a == k and x == m)) for m in range(3))
                                    for k in range(len(ARCH))) + " (normal/delay/feint)", flush=True)
+    if mode == "scripted":  # wins per archetype (round -> archetype from the boss's action lines)
+        arch = {int(r): int(a) for r, a in re.findall(r"BossAction round=(\d+) archetype=(\d)", text)}
+        res = {int(r): int(x) for r, x in re.findall(r"Duel round=(\d+) result=(\d)", text)}
+        print("    wins " + " ".join(f"{ARCH[k]}:{sum(1 for r, x in res.items() if arch.get(r) == k and x == 1)}/"
+                                    f"{sum(1 for r in res if arch.get(r) == k)}" for k in range(len(ARCH))), flush=True)
     for k in range(len(ARCH)):
         per = collections.Counter(x for a, x in rows if a == k)
         if per:
