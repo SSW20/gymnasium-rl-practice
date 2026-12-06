@@ -93,6 +93,16 @@ private:
 	TWeakObjectPtr<const UAnimMontage> StanceReadMontage;
 	int32 StanceReadHit = -1;
 	void UpdateStance();
+	/** Timing mix-ups (duel.BossMix): 0 normal, 1 delayed strike, 2 feint, decided per attack (montage instance). */
+	int32 Mix = 0;
+	int32 MixInstance = -1;
+	int32 MixPhase = 0; // 0 winding up, 1 holding, 2 released (delay: snapping out / feint: pulling back), 3 done
+	int32 MixCycle = 0;
+	float MixHoldAt = 0.f;
+	float MixHold = 0.f;
+	double MixT0 = 0.0;
+	/** Shapes the attack's play rate for its mix-up; true while it does (the tempo code then leaves the rate alone). */
+	bool UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attack, int32 InstanceId, float Position, float Hit, int32 Ordinal, float Lead);
 
 	// Player attack seen by the boss.
 	bool bPlayerAttack = false;

@@ -26,6 +26,23 @@ static TAutoConsoleVariable<float> CVarDuelStanceWindupRate(TEXT("duel.StanceWin
 static TAutoConsoleVariable<float> CVarDuelStanceMinReact(TEXT("duel.StanceMinReact"), 1.0f, TEXT("duel.Stance: real seconds from the start of a boss attack to its first hit at least (instead of duel.BossMinReact when larger)."));
 static TAutoConsoleVariable<float> CVarDuelStanceMinWindupRate(TEXT("duel.StanceMinWindupRate"), 0.4f, TEXT("duel.Stance: slowest a quick opener's wind-up is stretched to reach duel.StanceMinReact (lower reads as slow motion)."));
 static TAutoConsoleVariable<float> CVarDuelBossStanceMiss(TEXT("duel.BossStanceMiss"), 0.f, TEXT("duel.Stance: chance (0-1) the boss turns its guard to the wrong side of a player blow."));
+// Timing mix-ups: on the first blow of an attack the boss may hold its cocked wind-up and strike late (delay), or hold, pull
+// the blade back and let the attack go (feint). Made from the attack clips by play rate alone (a reversed wind-up retracts).
+static TAutoConsoleVariable<int32> CVarDuelBossMix(TEXT("duel.BossMix"), 1, TEXT("1: the boss mixes delayed strikes and feints into its attacks (duel.BossDelayChance / BossFeintChance)."));
+static TAutoConsoleVariable<float> CVarDuelBossDelayChance(TEXT("duel.BossDelayChance"), 0.25f, TEXT("Chance a boss attack holds its wind-up and strikes late."));
+static TAutoConsoleVariable<float> CVarDuelBossFeintChance(TEXT("duel.BossFeintChance"), 0.15f, TEXT("Chance a boss attack is a feint (wind-up, pull back, no blow)."));
+static TAutoConsoleVariable<int32> CVarDuelBossMixForce(TEXT("duel.BossMixForce"), -1, TEXT("Tests: -1 by the chances; 0 normal, 1 delay, 2 feint every time; 3 cycle normal, delay, feint."));
+static TAutoConsoleVariable<float> CVarDuelMixHoldLead(TEXT("duel.MixHoldLead"), 0.08f, TEXT("The hold starts this many montage seconds before the swing (duel.BossSwingLead before the hit window)."));
+static TAutoConsoleVariable<float> CVarDuelMixMinWindup(TEXT("duel.MixMinWindup"), 0.2f, TEXT("Attacks whose hold point comes sooner than this (montage seconds; the quick starters) never delay or feint."));
+static TAutoConsoleVariable<float> CVarDuelMixHoldRate(TEXT("duel.MixHoldRate"), 0.06f, TEXT("Play rate while holding the cocked wind-up (0 = frozen)."));
+static TAutoConsoleVariable<float> CVarDuelDelayMin(TEXT("duel.DelayMin"), 0.35f, TEXT("Shortest hold of a delayed strike (s)."));
+static TAutoConsoleVariable<float> CVarDuelDelayMax(TEXT("duel.DelayMax"), 0.7f, TEXT("Longest hold of a delayed strike (s)."));
+static TAutoConsoleVariable<float> CVarDuelDelaySnapRate(TEXT("duel.DelaySnapRate"), 1.15f, TEXT("Play rate from the end of the hold to the hit window (the delayed blow snaps out)."));
+static TAutoConsoleVariable<float> CVarDuelFeintHold(TEXT("duel.FeintHold"), 0.15f, TEXT("Hold before a feint pulls back (s)."));
+static TAutoConsoleVariable<float> CVarDuelFeintBackRate(TEXT("duel.FeintBackRate"), 0.8f, TEXT("Play rate (backward) of the feint's pull-back."));
+static TAutoConsoleVariable<float> CVarDuelFeintBackSeconds(TEXT("duel.FeintBackSeconds"), 0.3f, TEXT("How long the feint pulls back before letting the attack go (s)."));
+static TAutoConsoleVariable<float> CVarDuelFeintBlendOut(TEXT("duel.FeintBlendOut"), 0.3f, TEXT("Blend from the pulled-back wind-up to standing (s)."));
+static TAutoConsoleVariable<int32> CVarDuelBossOnly(TEXT("duel.BossOnly"), 0, TEXT("Tests: 5..22 makes every boss attack this opening action (0 = the table decides)."));
 static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossTurnInPlace(TEXT("duel.BossTurnInPlace"), 1,
@@ -172,6 +189,71 @@ void ADuelBossController::Tick(float DeltaSeconds)
 		Refresh();
 		UpdateLocomotion();
 		UpdateStance();
+	}
+}
+
+bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attack, int32 InstanceId, float Position, float Hit, int32 Ordinal, float Lead)
+{
+	if (InstanceId != MixInstance)
+	{
+		// A feint pulling back blends out on its own (backward play reaches the montage's blend-out before its start).
+		if (Mix == 2 && MixPhase == 2) UE_LOG(LogTemp, Display, TEXT("DuelMetric mix feintend (blended out)"));
+		// A new attack: decide its mix-up once, on its first blow, if its wind-up is long enough to hold.
+		MixInstance = InstanceId;
+		MixPhase = 0;
+		Mix = 0;
+		MixHoldAt = Hit - Lead - CVarDuelMixHoldLead.GetValueOnGameThread();
+		if (CVarDuelBossMix.GetValueOnGameThread() != 0 && Hit > 0.f && Ordinal == 0 && MixHoldAt >= CVarDuelMixMinWindup.GetValueOnGameThread())
+		{
+			const int32 Force = CVarDuelBossMixForce.GetValueOnGameThread();
+			if (Force == 3) Mix = MixCycle++ % 3;
+			else if (Force >= 0) Mix = FMath::Clamp(Force, 0, 2);
+			else
+			{
+				const float Roll = FMath::FRand();
+				const float Feint = CVarDuelBossFeintChance.GetValueOnGameThread();
+				Mix = Roll < Feint ? 2 : Roll < Feint + CVarDuelBossDelayChance.GetValueOnGameThread() ? 1 : 0;
+			}
+		}
+		static const TCHAR* Kinds[3] = {TEXT("normal"), TEXT("delay"), TEXT("feint")};
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix attack=%s kind=%s holdat=%.2f hit=%.2f"), *Attack.GetName(), Kinds[Mix], MixHoldAt, Hit);
+	}
+	if (Mix == 0 || MixPhase >= 3) return false;
+	switch (MixPhase)
+	{
+	case 0: // normal tempo up to the cocked pose
+		if (Position < MixHoldAt) return false;
+		MixPhase = 1;
+		MixT0 = Now;
+		MixHold = Mix == 1 ? FMath::FRandRange(CVarDuelDelayMin.GetValueOnGameThread(), CVarDuelDelayMax.GetValueOnGameThread()) : CVarDuelFeintHold.GetValueOnGameThread();
+		BossAnim.Montage_SetPlayRate(&Attack, CVarDuelMixHoldRate.GetValueOnGameThread());
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix hold attack=%s at=%.2f for=%.2fs"), *Attack.GetName(), Position, MixHold);
+		return true;
+	case 1: // holding the wind-up
+		BossAnim.Montage_SetPlayRate(&Attack, CVarDuelMixHoldRate.GetValueOnGameThread());
+		if (Now - MixT0 < MixHold) return true;
+		MixPhase = 2;
+		MixT0 = Now;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix release attack=%s kind=%s at=%.2f"), *Attack.GetName(), Mix == 1 ? TEXT("delay") : TEXT("feint"), Position);
+		return true;
+	case 2:
+		if (Mix == 1)
+		{
+			// The delayed blow snaps out, then the normal tempo takes over at the hit window.
+			BossAnim.Montage_SetPlayRate(&Attack, CVarDuelDelaySnapRate.GetValueOnGameThread());
+			if (Position < Hit) return true;
+			MixPhase = 3;
+			return false;
+		}
+		// Feint: pull the blade back (the wind-up played backward), then let the attack go.
+		BossAnim.Montage_SetPlayRate(&Attack, -CVarDuelFeintBackRate.GetValueOnGameThread());
+		if (Now - MixT0 < CVarDuelFeintBackSeconds.GetValueOnGameThread() && Position > 0.05f) return true;
+		MixPhase = 3;
+		if (Boss.IsValid()) DuelMotion::Stop(*Boss.Get(), &Attack, CVarDuelFeintBlendOut.GetValueOnGameThread());
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix feintend attack=%s at=%.2f"), *Attack.GetName(), Position);
+		return true;
+	default:
+		return false;
 	}
 }
 
@@ -352,7 +434,8 @@ void ADuelBossController::Refresh()
 				bTempoLogged = true;
 				UE_LOG(LogTemp, Display, TEXT("DuelMetric tempo attack=%s firsthit=%.2fs tempo=%d"), *Attack->GetName(), float(Now - TempoStart), int32(bTempo));
 			}
-			if (CVarDuelBossReachAssist.GetValueOnGameThread() != 0 && Hit > 0.f && !B.bGroggy && !Toward.IsNearlyZero())
+			if (CVarDuelBossReachAssist.GetValueOnGameThread() != 0 && Hit > 0.f && !B.bGroggy && !Toward.IsNearlyZero()
+				&& !(Mix == 2 && MixInstance == InstanceId)) // a feint does not close in
 			{
 				// Track from AssistLead before the hit window until it closes (UpcomingHit keeps returning the open window).
 				if (Ordinal != AssistOrdinal || InstanceId != AssistInstance) { AssistOrdinal = Ordinal; AssistInstance = InstanceId; AssistUsed = 0.f; }
@@ -377,7 +460,8 @@ void ADuelBossController::Refresh()
 			const bool bStance = DuelRules::StanceOn();
 			const float Windup = CVarDuelBossWindupRate.GetValueOnGameThread() * (bStance ? CVarDuelStanceWindupRate.GetValueOnGameThread() : 1.f);
 			float Target = Hit <= 0.f ? CVarDuelBossRecoverRate.GetValueOnGameThread() : Position < Hit - Lead ? Windup : Swing;
-			if (!bTempo) {}
+			if (UpdateMix(*BossAnim, *Attack, InstanceId, Position, Hit, Ordinal, Lead)) {}
+			else if (!bTempo) {}
 			else if (Hit > 0.f && Ordinal == 0 && Position < Hit - Lead)
 			{
 				// Stretch the wind-up so the first hit never lands sooner than BossMinReact after the attack started.
@@ -600,6 +684,7 @@ void ADuelBossController::DoOpening()
 		static int32 CycleIndex = 0;
 		Action = Distance > 200.f ? 1 : 5 + (CycleIndex++ % 18);
 	}
+	if (const int32 Only = CVarDuelBossOnly.GetValueOnGameThread(); Only >= 5 && Only <= 22) Action = Distance > 200.f ? 1 : Only;
 	PlayerHpAtDecision = Player->GetHealthForShowcase();
 	Move = 0;
 	NextDecision = Now + DecisionInterval;

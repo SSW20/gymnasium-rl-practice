@@ -381,20 +381,26 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 		ACombatCharacter* Boss = Gm ? Gm->Boss.Get() : nullptr;
 		UAnimInstance* Instance = Boss ? Anim(*Boss) : nullptr;
 		UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
-		if (Active && Active == Gm->BossLog.Attack.Get() && Active != WatchedMontage.Get())
+		// Each new play of an attack counts, also the same montage again (duel.BossOnly).
+		const FAnimMontageInstance* Playing = Active ? Instance->GetActiveInstanceForMontage(Active) : nullptr;
+		const int32 PlayingId = Playing ? Playing->GetInstanceID() : -1;
+		if (Active && Active == Gm->BossLog.Attack.Get() && (Active != WatchedMontage.Get() || PlayingId != WatchedInstance))
 		{
 			const float Position = Instance->Montage_GetPosition(Active);
 			const float Rate = FMath::Max(0.05f, Instance->Montage_GetPlayRate(Active) * Active->RateScale);
 			const float Hit = UpcomingHit(Active, Position);
-			if (Hit > 0.f && (Hit - Position) / Rate <= CVarDuelScenarioLead.GetValueOnGameThread())
+			// A negative duel.ScenarioLead films each attack from its start without guarding (timing mix-up checks).
+			const bool bWatchOnly = CVarDuelScenarioLead.GetValueOnGameThread() < 0.f;
+			if (bWatchOnly || (Hit > 0.f && (Hit - Position) / Rate <= CVarDuelScenarioLead.GetValueOnGameThread()))
 			{
 				WatchedMontage = Active;
+				WatchedInstance = PlayingId;
 				++ScenarioStep;
 				StepT0 = Now;
 				SnapOrigin = Now;
 				FaceBoss(Fighter);
-				AutoPressed.Add(EKeys::RightMouseButton);
-				AutoDown.Add(EKeys::RightMouseButton);
+				if (!bWatchOnly) AutoPressed.Add(EKeys::RightMouseButton);
+				if (!bWatchOnly) AutoDown.Add(EKeys::RightMouseButton);
 				// duel.Stance tests: turn the guard to a fixed side (0 right, 1 left) or to the blow's side (2).
 				if (const int32 Stance = CVarDuelScenarioStance.GetValueOnGameThread(); Stance >= 0)
 				{
@@ -403,7 +409,7 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 				}
 			}
 		}
-		if (StepT0 > 0.0 && Now - StepT0 < FMath::Max(0.35f, CVarDuelScenarioLead.GetValueOnGameThread() + 0.4f)) AutoDown.Add(EKeys::RightMouseButton);
+		if (StepT0 > 0.0 && CVarDuelScenarioLead.GetValueOnGameThread() >= 0.f && Now - StepT0 < FMath::Max(0.35f, CVarDuelScenarioLead.GetValueOnGameThread() + 0.4f)) AutoDown.Add(EKeys::RightMouseButton);
 		if (StepT0 > 0.0 && Now - StepT0 < 2.4 && SnapQueue.Num() == 0 && WatchedMontage.IsValid())
 			Snap(FString::Printf(TEXT("parry_%02d_%s_{t}"), ScenarioStep, *WatchedMontage->GetName().RightChop(8)));
 		return;
