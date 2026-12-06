@@ -202,6 +202,9 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.StanceFlip` | 0 | 1: 타격마다 필요한 가드 방향을 뒤집음(방향이 반대로 느껴질 때) |
 | `duel.StanceBlend` | 0.2 | 가드를 든 채 방향을 바꿀 때 반대쪽 가드 자세로 넘어가는 시간(초) |
 | `duel.StanceFlick` | 12 | 락온 중 한 프레임 마우스 좌우 이동이 이만큼 이상이면 그쪽으로 가드 방향 전환 (0이면 Z/X만) |
+| `duel.StanceWindupRate` / `StanceMinReact` | 0.7 / 1.0 | 스탠스가 켜져 있으면 보스 준비 동작을 `BossWindupRate`의 이 배율로 느리게 재생하고, 공격 시작부터 첫 타격까지 최소 이 시간(초)을 둠(방향을 읽을 시간) |
+| `duel.StanceMinWindupRate` | 0.4 | 빠른 시작기(1 2 3)의 준비 동작을 `StanceMinReact`에 맞추려 늘릴 때 최저 재생 속도. 낮추면 첫 타격이 더 늦게 오지만 슬로모션처럼 보임 |
+| `duel.StanceShowLead` | 3 | 보스 다음 타격 방향 표시를 타격 이 시간(초) 전부터 띄움(3: 준비 동작 시작부터) |
 | `duel.BossStanceMiss` | 0 | 보스는 플레이어 타격마다 가드 방향을 맞춰 돌림(학습 표에 방향이 없어서). 이 확률(0~1)로 반대쪽을 고름 |
 | `duel.ScenarioStance` | -1 | 시나리오 5 점검용: 막기 전에 가드 방향을 0 오른쪽 / 1 왼쪽 / 2 타격 방향으로 맞춤 |
 | `duel.Stamina` / `BossStamina` | 1 / 1 | 스테미너 켜기 (플레이어 / 보스도) |

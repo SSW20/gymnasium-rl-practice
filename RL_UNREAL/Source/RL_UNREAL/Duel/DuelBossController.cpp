@@ -22,6 +22,9 @@
 #include "Misc/Parse.h"
 #include "HAL/IConsoleManager.h"
 
+static TAutoConsoleVariable<float> CVarDuelStanceWindupRate(TEXT("duel.StanceWindupRate"), 0.7f, TEXT("duel.Stance: the boss's wind-ups play at this times duel.BossWindupRate (time to read the blow's side)."));
+static TAutoConsoleVariable<float> CVarDuelStanceMinReact(TEXT("duel.StanceMinReact"), 1.0f, TEXT("duel.Stance: real seconds from the start of a boss attack to its first hit at least (instead of duel.BossMinReact when larger)."));
+static TAutoConsoleVariable<float> CVarDuelStanceMinWindupRate(TEXT("duel.StanceMinWindupRate"), 0.4f, TEXT("duel.Stance: slowest a quick opener's wind-up is stretched to reach duel.StanceMinReact (lower reads as slow motion)."));
 static TAutoConsoleVariable<float> CVarDuelBossStanceMiss(TEXT("duel.BossStanceMiss"), 0.f, TEXT("duel.Stance: chance (0-1) the boss turns its guard to the wrong side of a player blow."));
 static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
@@ -370,14 +373,19 @@ void ADuelBossController::Refresh()
 			}
 			const float Lead = CVarDuelBossSwingLead.GetValueOnGameThread();
 			const float Swing = FMath::Max(0.1f, CVarDuelBossSwingRate.GetValueOnGameThread());
-			float Target = Hit <= 0.f ? CVarDuelBossRecoverRate.GetValueOnGameThread() : Position < Hit - Lead ? CVarDuelBossWindupRate.GetValueOnGameThread() : Swing;
+			// duel.Stance: the player reads each blow's side from the wind-up, so the wind-ups play slower and the first hit comes later.
+			const bool bStance = DuelRules::StanceOn();
+			const float Windup = CVarDuelBossWindupRate.GetValueOnGameThread() * (bStance ? CVarDuelStanceWindupRate.GetValueOnGameThread() : 1.f);
+			float Target = Hit <= 0.f ? CVarDuelBossRecoverRate.GetValueOnGameThread() : Position < Hit - Lead ? Windup : Swing;
 			if (!bTempo) {}
 			else if (Hit > 0.f && Ordinal == 0 && Position < Hit - Lead)
 			{
 				// Stretch the wind-up so the first hit never lands sooner than BossMinReact after the attack started.
 				const float WindupLeft = Hit - Lead - Position;
-				const float TimeLeft = CVarDuelBossMinReact.GetValueOnGameThread() - Lead / Swing - float(Now - TempoStart);
-				if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, CVarDuelBossMinWindupRate.GetValueOnGameThread(), Target);
+				const float MinReact = FMath::Max(CVarDuelBossMinReact.GetValueOnGameThread(), bStance ? CVarDuelStanceMinReact.GetValueOnGameThread() : 0.f);
+				const float MinRate = bStance ? FMath::Min(CVarDuelBossMinWindupRate.GetValueOnGameThread(), CVarDuelStanceMinWindupRate.GetValueOnGameThread()) : CVarDuelBossMinWindupRate.GetValueOnGameThread();
+				const float TimeLeft = MinReact - Lead / Swing - float(Now - TempoStart);
+				if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, MinRate, Target);
 				BossAnim->Montage_SetPlayRate(Attack, Target); // exact while stretching
 			}
 			else

@@ -75,7 +75,9 @@ void ADuelHUD::DrawHUD()
 			W * 0.5f + BarWidth * 0.5f - 150.f, 114.f, nullptr, 1.0f);
 		float ToHit = 0.f;
 		const int32 Need = DuelRules::IncomingSide(*Boss, &ToHit);
-		if (Need > -2 && ToHit < 1.2f)
+		static IConsoleVariable* ShowLead = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.StanceShowLead"), 3.f,
+			TEXT("duel.Stance: seconds before the boss's next hit its side appears over its head (3: from the start of the wind-up)."));
+		if (Need > -2 && ToHit < ShowLead->GetFloat())
 		{
 			const bool bCovered = Need < 0 || Need == Player->StanceSide;
 			const FLinearColor Color = bCovered ? FLinearColor(0.3f, 1.f, 0.4f) : FLinearColor(1.f, 0.25f, 0.2f);
