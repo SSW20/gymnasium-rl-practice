@@ -80,7 +80,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossReach` / `BossAssistSpeed` / `BossAssistMax` / `BossAssistLead` / `BossTrackTurn` | 160 / 320 / 80 / 0.35 / 360 | 보정 목표 거리(cm), 속도(cm/s), 타격 구간당 최대 이동(cm), 시작 시점(타격 몇 초 전), 회전 속도(°/s) |
 | `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
 | `duel.PlayerSnapSmooth` | 0.18 | 공격·가드·회피 시작 때 판정은 즉시 보스를 향하고, 몸(메시)은 이 시간(초) 동안 따라 돎 (0이면 몸도 즉시) |
-| `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 480 / 35 / 60 / -34 | 3인칭 카메라 |
+| `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 340 / 35 / 60 / -24 | 3인칭 카메라 (예전 480 / -34: 더 멀고 높았음) |
 | `duel.CamCloseFollow` | 1.5 | 락온 카메라가 두 캐릭터 80 cm 이내일 때 따라가는 속도 (160 cm 이상은 7). 관통 베기 때 카메라가 휙 도는 것 완화 |
 | `duel.BossLocoAnim` / `duel.BossMoveSpeed` | 1 / 260 | 보스 접근·후퇴·옆걸음에 걷기 루프(루트모션, 학습 속도 260cm/s에 맞춘 1.47배) 사용 |
 | `duel.BossGuardClips` | 1 | 보스도 가드 올림/내림 전환 클립 사용 (보스 생성 때 읽음) |
@@ -197,7 +197,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FPSwingTiltLog` | 0 | 1: 기울이기 탐색 로그(DuelMetric fptilt) |
 | `duel.FPTorso` / `FPCollapse` | 1 / head,thigh_l,thigh_r | 1: 팔 복사본의 몸통·목·머리·다리를 축소하고 쇄골부터 팔만 남김 / 0일 때 축소할 본 목록 |
 | `duel.FPSlashFx` | 1 | 1: 공격 노티파이가 몸에 붙이는 슬래시 궤적·버스트(Niagara)를 팔 복사본의 같은 소켓으로 옮겨 보이는 칼을 따라가게 함(바닥 데칼은 몸 위치에 남김). 3인칭으로 돌아가면 다시 몸으로. 0이면 숨긴 몸의 칼에 남음 |
-| `duel.Stance` | 0 | 1: 가드 방향(2방향). 가드는 왼쪽(DefenseL)이나 오른쪽(DefenseR) 한쪽만 막고, 그쪽에서 오는 타격만 패리·막기가 됨. 반대쪽이면 그대로 맞음. 타격 방향은 공격 클립에서 잰 표(타격 구간 앞쪽 절반에서 칼 가운데가 공격자 몸 중심에서 좌우 몇 cm인지): 공격자 오른쪽을 지나는 칼 = 내 왼쪽으로 옴. 화면: 보스 머리 위에 다음 타격 방향(초록 = 내 가드가 이미 그쪽, 빨강 = 반대), 왼쪽 아래 내 가드 방향, 보스 바 아래 보스 가드 방향 |
+| `duel.Stance` | 0 | 1: 가드 방향(2방향). 가드는 왼쪽(DefenseL)이나 오른쪽(DefenseR) 한쪽만 막고, 그쪽에서 오는 타격만 패리·막기가 됨. 반대쪽이면 그대로 맞음. 타격 방향은 공격 클립에서 잰 표(타격 구간 앞쪽 절반에서 칼 가운데가 공격자 몸 중심에서 좌우 몇 cm인지): 공격자 오른쪽을 지나는 칼 = 내 왼쪽으로 옴. 화면: 보스 머리 위에 다음 타격 방향(왼쪽 파랑, 오른쪽 빨강, 가운데 흰색; 내 가드가 이미 그쪽이면 흐리게), 왼쪽 아래 내 가드 방향, 보스 바 아래 보스 가드 방향 |
 | `duel.StanceCenter` | 20 | 몸 중심에서 이 거리(cm) 안으로 지나는 타격(내려베기·찌르기)은 어느 쪽 가드로도 막힘. 0이면 모든 타격에 방향이 있음 |
 | `duel.StanceFlip` | 0 | 1: 타격마다 필요한 가드 방향을 뒤집음(방향이 반대로 느껴질 때) |
 | `duel.StanceBlend` | 0.2 | 가드를 든 채 방향을 바꿀 때 반대쪽 가드 자세로 넘어가는 시간(초) |
