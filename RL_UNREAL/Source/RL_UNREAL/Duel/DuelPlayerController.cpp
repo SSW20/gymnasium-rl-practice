@@ -740,7 +740,9 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	if (bMoving)
 	{
 		const float InputYaw = FMath::RadiansToDegrees(FMath::Atan2(Right, Forward));
-		if (bLockOn)
+		// Locked on, or guarding with a free camera (the body keeps facing its way): the clip follows the input relative to
+		// the facing (the guard walk used to play forward whatever the direction).
+		if (bLockOn || bDefending)
 		{
 			Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw - Fighter.GetActorRotation().Yaw);
 			Dir = (FMath::RoundToInt(Relative / 45.f) + 8) % 8;
@@ -749,7 +751,7 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 		{
 			// Free camera: turn toward the movement direction and run forward.
 			const FRotator Target(0.f, GetControlRotation().Yaw + InputYaw, 0.f);
-			if (!bDefending) Fighter.SetActorRotation(FMath::RInterpTo(Fighter.GetActorRotation(), Target, GetWorld()->GetDeltaSeconds(), 12.f));
+			Fighter.SetActorRotation(FMath::RInterpTo(Fighter.GetActorRotation(), Target, GetWorld()->GetDeltaSeconds(), 12.f));
 		}
 	}
 
@@ -775,17 +777,21 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 		// The guard pose montage itself changes between the held guard and the 8 guard-walk loops.
 		// While the raise clip plays and the fighter stands still, let it finish; it hands over to the loop by itself.
 		// Moving off while the raise clip plays: let the sword get up first (its first 0.25 s), then go to the guard walk.
-		const bool bRaising = Fighter.IsGuardEntering() && (Mode == 0 || Instance->Montage_GetPosition(Current) < 0.25f);
-		if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current) && !bRaising)
+		// The raise clip hands over to whatever GuardPose is when it ends: the held guard, or the guard walk when moving
+		// (it used to hand over to the held guard and switch to the walk a frame later).
+		const bool bRaising = Fighter.IsGuardEntering();
+		UAnimSequenceBase* Pose = Mode == 5 ? LoadMove(5, Dir, Fighter.StanceSide) : GuardLoop.Get();
+		if (bRaising)
 		{
-			UAnimSequenceBase* Pose = Mode == 5 ? LoadMove(5, Dir, Fighter.StanceSide) : GuardLoop.Get();
-			if (Pose)
-			{
-				Fighter.GuardPose = Pose;
-				Fighter.PlayGuardPose(0.25f, Current);
-			}
+			if (Pose) Fighter.GuardPose = Pose;
 		}
-		if (!bRaising || Mode == 0) LocoKey = Key;
+		else if (Key != LocoKey && Fighter.IsGuardPoseMontage(Current) && Pose)
+		{
+			// A new guard-walk direction picks up on the same step.
+			Fighter.GuardPose = Pose;
+			Fighter.PlayGuardPose(0.25f, Current, DuelRules::MatchedStart(*Instance, Current, Pose));
+		}
+		LocoKey = Key;
 		return Mode == 5;
 	}
 	if (Fighter.GuardPose != GuardLoop && GuardLoop) Fighter.GuardPose = GuardLoop;
@@ -800,7 +806,9 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 	{
 		if (UAnimSequenceBase* Sequence = LoadMove(Mode, Dir))
 		{
-			Fighter.LocomotionMontage = DuelMotion::Play(Fighter, ECombatMotion::Locomotion, Sequence, 0.2f, 0.22f, 1.f, 100000);
+			// A new direction picks up on the same step (MatchedStart), not on the loop's first frame.
+			const float Start = bStillPlaying ? DuelRules::MatchedStart(*Instance, Fighter.LocomotionMontage.Get(), Sequence) : 0.f;
+			Fighter.LocomotionMontage = DuelMotion::Play(Fighter, ECombatMotion::Locomotion, Sequence, 0.2f, 0.22f, 1.f, 100000, Start);
 			LocoKey = Key;
 		}
 	}

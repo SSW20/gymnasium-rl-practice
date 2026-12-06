@@ -72,6 +72,7 @@ static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMa
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
 static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 360.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
 static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
+static TAutoConsoleVariable<float> CVarDuelBossLocoGrace(TEXT("duel.BossLocoGrace"), 0.2f, TEXT("Seconds the boss's walk loop carries on after a move decision ends, so the next decision's move continues it instead of restarting it (0 = stop at once)."));
 static TAutoConsoleVariable<int32> CVarDuelBossLocoAnim(TEXT("duel.BossLocoAnim"), 1, TEXT("1: the boss's approach / retreat / strafe moves play the strafe-walk loops (root motion) instead of sliding."));
 static TAutoConsoleVariable<float> CVarDuelBossMoveSpeed(TEXT("duel.BossMoveSpeed"), 260.f, TEXT("Boss move speed in cm/s (training: 260)."));
 static TAutoConsoleVariable<float> CVarDuelParryStop(TEXT("duel.ParryStop"), 0.08f, TEXT("Real seconds the world nearly freezes on a parry (0 = off)."));
@@ -742,8 +743,13 @@ void ADuelBossController::UpdateLocomotion()
 	ACombatCharacter* B = Boss.Get();
 	UAnimInstance* Instance = B ? Anim(*B) : nullptr;
 	if (!Instance) return;
-	const bool bMoving = CVarDuelBossLocoAnim.GetValueOnGameThread() != 0 && bValid && Now < NextDecision && Move != 0
+	const bool bFree = CVarDuelBossLocoAnim.GetValueOnGameThread() != 0 && bValid && Move != 0
 		&& !B->bGroggy && !B->ActionMontage(Instance) && Now >= FrozenUntil && CVarDuelBossIdle.GetValueOnGameThread() == 0;
+	// Between two decisions (a few frames) the loop carries on, so a move that goes on keeps its stride: it used to stop and
+	// restart from the loop's first frame at every decision (about every 0.3 s).
+	bool bMoving = bFree && Now < NextDecision;
+	if (bMoving) LocoMovingAt = Now;
+	else if (bFree && LocoMovingAt >= 0.0 && Now - LocoMovingAt < CVarDuelBossLocoGrace.GetValueOnGameThread()) bMoving = true;
 	UAnimMontage* Loco = B->LocomotionMontage.Get();
 	if (UDuelAnimInstance* Duel = DuelRules::AnimLoco(*B))
 	{
@@ -768,7 +774,9 @@ void ADuelBossController::UpdateLocomotion()
 	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
 		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/Walk/%s.%s"), *Name, *Name));
 	const float Rate = CVarDuelBossMoveSpeed.GetValueOnGameThread() / 176.5f;
-	B->LocomotionMontage = Sequence ? DuelMotion::Play(*B, ECombatMotion::Locomotion, Sequence, 0.2f, 0.25f, Rate, 100000) : nullptr;
+	// A new direction picks up on the same step instead of the loop's first frame.
+	const float Start = Loco && Instance->Montage_IsActive(Loco) ? DuelRules::MatchedStart(*Instance, Loco, Sequence) : 0.f;
+	B->LocomotionMontage = Sequence ? DuelMotion::Play(*B, ECombatMotion::Locomotion, Sequence, 0.2f, 0.25f, Rate, 100000, Start) : nullptr;
 	LocoMove = Move;
 }
 

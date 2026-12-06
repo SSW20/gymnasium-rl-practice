@@ -187,6 +187,43 @@ int32 GroupOf(int32 Action)
 	return Action <= 7 ? 1 : Action <= 11 ? 2 : Action <= 17 ? 3 : Action <= 19 ? 4 : Action - 15;
 }
 
+static float StepPhase(const UAnimSequenceBase* Clip)
+{
+	// Left foot at its highest, as a share of the loop, scanned from the bundle's walk clips (all 1.13 s; they start on
+	// different steps). -1 for other clips.
+	struct FEntry { const TCHAR* Name; float Phase; };
+	static const FEntry Table[] = {
+		{TEXT("GhostSamurai_APose_Strafe_Walk_F_Loop_Root"), 0.94f}, {TEXT("GhostSamurai_APose_Strafe_Walk_FR_Root"), 0.94f},
+		{TEXT("GhostSamurai_APose_Strafe_Walk_R_Root"), 0.92f}, {TEXT("GhostSamurai_APose_Strafe_Walk_BR_Root"), 0.15f},
+		{TEXT("GhostSamurai_APose_Strafe_Walk_B_Root"), 0.06f}, {TEXT("GhostSamurai_APose_Strafe_Walk_BL_Root"), 0.08f},
+		{TEXT("GhostSamurai_APose_Strafe_Walk_L_Root"), 0.04f}, {TEXT("GhostSamurai_APose_Strafe_Walk_FL_Root"), 0.92f},
+		{TEXT("GhostSamurai_DefenseR_Walk_F_Root"), 0.44f}, {TEXT("GhostSamurai_DefenseR_Walk_FR_Root"), 0.46f},
+		{TEXT("GhostSamurai_DefenseR_Walk_R_Root"), 0.40f}, {TEXT("GhostSamurai_DefenseR_Walk_BR_Root"), 0.56f},
+		{TEXT("GhostSamurai_DefenseR_Walk_B_Root"), 0.56f}, {TEXT("GhostSamurai_DefenseR_Walk_BL_Root"), 0.62f},
+		{TEXT("GhostSamurai_DefenseR_Walk_L_Root"), 0.56f}, {TEXT("GhostSamurai_DefenseR_Walk_FL_Root"), 0.44f},
+		{TEXT("GhostSamurai_DefenseL_Walk_F_Root"), 0.94f}, {TEXT("GhostSamurai_DefenseL_Walk_FR_Root"), 0.96f},
+		{TEXT("GhostSamurai_DefenseL_Walk_R_Root"), 0.08f}, {TEXT("GhostSamurai_DefenseL_Walk_BR_Root"), 0.15f},
+		{TEXT("GhostSamurai_DefenseL_Walk_B_Root"), 0.06f}, {TEXT("GhostSamurai_DefenseL_Walk_BL_Root"), 0.06f},
+		{TEXT("GhostSamurai_DefenseL_Walk_L_Root"), 0.88f}, {TEXT("GhostSamurai_DefenseL_Walk_FL_Root"), 0.94f}};
+	if (!Clip) return -1.f;
+	const FName Name = Clip->GetFName();
+	for (const FEntry& Entry : Table)
+		if (Name == FName(Entry.Name)) return Entry.Phase;
+	return -1.f;
+}
+
+float MatchedStart(UAnimInstance& Instance, const UAnimMontage* From, const UAnimSequenceBase* To)
+{
+	if (!From || !To || !Instance.Montage_IsActive(From) || From->SlotAnimTracks.Num() == 0 || From->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() == 0)
+		return 0.f;
+	const UAnimSequenceBase* Old = From->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference();
+	const float OldPhase = StepPhase(Old), NewPhase = StepPhase(To);
+	if (OldPhase < 0.f || NewPhase < 0.f || Old->GetPlayLength() <= 0.f) return 0.f;
+	const float Length = Old->GetPlayLength();
+	const float Phase = FMath::Fmod(Instance.Montage_GetPosition(From), Length) / Length;
+	return FMath::Frac(Phase - OldPhase + NewPhase + 1.f) * To->GetPlayLength();
+}
+
 UDuelAnimInstance* AnimLoco(ACombatCharacter& Character)
 {
 	static IConsoleVariable* Loco = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimLoco"), 0,

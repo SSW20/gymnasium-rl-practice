@@ -729,7 +729,7 @@ void ACombatCharacter::PressGuardOnly()
 	bParryArmed = false;
 }
 
-void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* Outgoing)
+void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* Outgoing, float Start)
 {
 	if (auto* Anim = GetMesh()->GetAnimInstance(); Anim && GuardPose &&
 		(!ActionMontage(Anim) || ActionMontage(Anim) == Outgoing))
@@ -758,7 +758,7 @@ void ACombatCharacter::PlayGuardPose(float BlendInSeconds, const UAnimMontage* O
 			}
 		}
 		GuardEnterMontage.Reset();
-		GuardPoseMontage = PlayMotion(ECombatMotion::Guard, GuardPose, FMath::Max(BlendInSeconds, GuardBlendIn), GuardBlendOut, 1.f, 100);
+		GuardPoseMontage = PlayMotion(ECombatMotion::Guard, GuardPose, FMath::Max(BlendInSeconds, GuardBlendIn), GuardBlendOut, 1.f, 100, Start);
 		UE_LOG(LogCombatCharacter, Display, TEXT("Guard pose started: %s"), *GuardPose->GetName());
 	}
 }

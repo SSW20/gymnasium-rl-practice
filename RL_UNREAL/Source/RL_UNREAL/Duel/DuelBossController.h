@@ -138,5 +138,6 @@ private:
 	float AssistUsed = 0.f;
 	FTimerHandle BossRecoilTimer, PlayerRecoilTimer;
 	int32 LocoMove = 0; // move whose walk loop is playing
+	double LocoMovingAt = -1.0; // last time a decision asked for a move (the loop carries on briefly between decisions)
 	void UpdateLocomotion();
 };

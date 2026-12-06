@@ -69,6 +69,10 @@ namespace DuelRules
 	void MoveFighter(ACombatCharacter& Character, FVector Direction, float Distance);
 	int32 GroupOf(int32 Action);
 
+	/** Where a walk loop `To` should start when it takes over from the walk loop playing in `From` (a direction change):
+	 *  on the same step (left-foot lift aligned), instead of its first frame. 0 when either clip is not a known walk loop. */
+	float MatchedStart(UAnimInstance& Instance, const UAnimMontage* From, const UAnimSequenceBase* To);
+
 	/** The fighter's AnimBP locomotion (duel AnimBP copy + duel.AnimLoco), or null when it walks with montages. */
 	UDuelAnimInstance* AnimLoco(ACombatCharacter& Character);
 
