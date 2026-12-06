@@ -347,6 +347,7 @@ void ACombatCharacter::DoAttackTrace(FName DamageSourceBone)
 	const UAnimNotifyState* TraceWindow = ActiveAttackTraceWindow.Get();
 	// sweep for objects in front of the character to be hit by the attack
 	TArray<FHitResult> OutHits;
+	TArray<FHitResult> AreaHits;
 
 	// start at the provided socket location, sweep forward
 	const FVector TraceStart = GetMesh()->GetSocketLocation(DamageSourceBone);
@@ -365,7 +366,18 @@ void ACombatCharacter::DoAttackTrace(FName DamageSourceBone)
 	FCollisionQueryParams QueryParams;
 	QueryParams.AddIgnoredActor(this);
 
-	if (GetWorld()->SweepMultiByObjectType(OutHits, TraceStart, TraceEnd, FQuat::Identity, ObjectParams, CollisionShape, QueryParams))
+	GetWorld()->SweepMultiByObjectType(OutHits, TraceStart, TraceEnd, FQuat::Identity, ObjectParams, CollisionShape, QueryParams);
+	// Duel special attacks: the slash wave reaches past the blade (a sphere swept forward from the body).
+	const UAnimInstance* AreaAnim = GetMesh()->GetAnimInstance();
+	if (AreaReach > 0.f && AreaMontage.IsValid() && AreaAnim && AreaAnim->GetCurrentActiveMontage() == AreaMontage.Get())
+	{
+		const FVector From = GetActorLocation();
+		if (GetWorld()->SweepMultiByObjectType(AreaHits, From, From + GetActorForwardVector() * AreaReach, FQuat::Identity, ObjectParams,
+			FCollisionShape::MakeSphere(AreaRadius), QueryParams))
+			for (const FHitResult& Area : AreaHits)
+				if (!OutHits.ContainsByPredicate([&Area](const FHitResult& H) { return H.GetActor() == Area.GetActor(); })) OutHits.Add(Area);
+	}
+	if (OutHits.Num())
 	{
 		TSet<AActor*> ParriedInSweep;
 		// iterate over each object hit
@@ -519,6 +531,13 @@ void ACombatCharacter::ApplyDamage(float Damage, AActor* DamageCauser, const FVe
 			GetMesh()->AddImpulseAtLocation(DamageImpulse * GetMesh()->GetMass(), DamageLocation);
 		}
 
+		if (HitContactEffect)
+		{
+			// Duel: a landed blow is marked at the impact (a slash cut across the victim, facing the attacker).
+			const FVector At = DamageLocation.IsNearlyZero() ? GetActorLocation() : DamageLocation;
+			const FRotator Facing = DamageCauser ? (DamageCauser->GetActorLocation() - GetActorLocation()).Rotation() : GetActorRotation();
+			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitContactEffect, At, FRotator(0.f, Facing.Yaw, 0.f), FVector(HitEffectScale));
+		}
 		// pass control to BP to play effects, etc.
 		ReceivedDamage(ActualDamage, DamageLocation, DamageImpulse.GetSafeNormal());
 		PlayHitReaction(DamageCauser);
@@ -771,10 +790,12 @@ bool ACombatCharacter::TryDefendContact(AActor* Attacker, const FHitResult& Hit)
 	if (!bParry && !TryGuardContact(Attacker)) return false;
 	FVector EffectAt = Hit.ImpactPoint;
 	if (DefendContactHook) DefendContactHook(*this, Attacker, bParry, EffectAt);
+	if (bParry && ParryContactEffect)
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ParryContactEffect, EffectAt, GetActorRotation(), FVector(ParryEffectScale));
 	if (DefenseContactEffect)
 	{
 		const bool bSpawned = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-			this, DefenseContactEffect, EffectAt, Hit.ImpactNormal.Rotation()) != nullptr;
+			this, DefenseContactEffect, EffectAt, Hit.ImpactNormal.Rotation(), FVector(bParry ? 1.f : GuardEffectScale)) != nullptr;
 		UE_LOG(LogCombatCharacter, Verbose, TEXT("Defense contact effect: %s spawned=%d"),
 			*DefenseContactEffect->GetName(), bSpawned);
 	}
@@ -838,6 +859,7 @@ void ACombatCharacter::ReturnToGuardAfter(UAnimInstance& Anim, UAnimMontage* Mon
 
 void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, float BreakStart, float BreakRate)
 {
+	Amount *= PostureLossScale;
 	if (bGroggy || Amount <= 0 || CurrentHP <= 0) return;
 	DuelPostureTaken += FMath::Min(Amount, Posture);
 	Posture = FMath::Max(0.f, Posture - Amount);
@@ -911,7 +933,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	if (CombatSource)
 	{
 		// Duel: the parry that empties the attacker's posture is a deflect (its deflect-fail clip instead of the stagger).
-		if (bParryKeepsAttack && !CombatSource->bGroggy && CombatSource->Posture <= CombatSource->ParriedPostureLoss
+		if (bParryKeepsAttack && !CombatSource->bGroggy && CombatSource->Posture <= CombatSource->ParriedPostureLoss * CombatSource->PostureLossScale
 			&& CombatSource->BreakDeflectClips.Num() == 2)
 		{
 			const FVector Blade = CombatSource->GetActorTransform().InverseTransformPositionNoScale(

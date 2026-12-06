@@ -13,6 +13,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "NiagaraSystem.h"
 
 namespace DuelRules
 {
@@ -231,8 +232,25 @@ UDuelAnimInstance* AnimLoco(ACombatCharacter& Character)
 	return Loco->GetInt() != 0 ? Cast<UDuelAnimInstance>(Anim(Character)) : nullptr;
 }
 
+static TAutoConsoleVariable<float> CVarDuelSPAreaReach(TEXT("duel.SPAreaReach"), 320.f,
+	TEXT("Special attacks (SPAttack*): their hit window also sweeps a sphere this far forward from the body (cm), so the slash wave hits what it visibly reaches (the blade sweep alone missed); 0 = blade only."));
+static TAutoConsoleVariable<float> CVarDuelSPAreaRadius(TEXT("duel.SPAreaRadius"), 90.f, TEXT("Radius (cm) of the special attacks' area sweep (duel.SPAreaReach)."));
+static TAutoConsoleVariable<int32> CVarDuelContactFx(TEXT("duel.ContactFx"), 1,
+	TEXT("1: parry, guard and hit each have their own effect: a parry bursts (NS_Slash_PowerUp_Burst_01 + sparks), a guard sparks small (NS_Damage), a landed hit cuts (NS_Slash_Hit_L). Read at spawn."));
+static TAutoConsoleVariable<float> CVarDuelFxParryScale(TEXT("duel.FxParryScale"), 0.6f, TEXT("Size of the parry burst."));
+static TAutoConsoleVariable<float> CVarDuelFxGuardScale(TEXT("duel.FxGuardScale"), 0.6f, TEXT("Size of the guard sparks (a parry's sparks stay at 1)."));
+static TAutoConsoleVariable<float> CVarDuelFxHitScale(TEXT("duel.FxHitScale"), 0.8f, TEXT("Size of the hit slash."));
+
 void Prepare(ACombatCharacter& Character)
 {
+	if (CVarDuelContactFx.GetValueOnGameThread() != 0)
+	{
+		Character.ParryContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_PowerUp_Burst_01.NS_Slash_PowerUp_Burst_01"));
+		Character.HitContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_Hit_L.NS_Slash_Hit_L"));
+		Character.ParryEffectScale = CVarDuelFxParryScale.GetValueOnGameThread();
+		Character.GuardEffectScale = CVarDuelFxGuardScale.GetValueOnGameThread();
+		Character.HitEffectScale = CVarDuelFxHitScale.GetValueOnGameThread();
+	}
 	Character.GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	// The duel's AnimBP copy (duel.BuildAnimBP): Inertialization before the output and locomotion in the base pose.
 	static IConsoleVariable* AnimBP = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimBP"), 1,
@@ -497,6 +515,9 @@ UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog&
 	for (int32 i = 0; i < Hits; ++i) Sum += Hits >= 2 ? 0.6f + 0.1f * FMath::Min(i, 4) : 1.f;
 	if (Sum > ComboTotalCap) Character.ComboCapScale = ComboTotalCap / Sum;
 	Character.GuardBreakScale = bSpecial ? GuardBreak : 1.f;
+	Character.AreaMontage = bSpecial ? Montage : nullptr;
+	Character.AreaReach = bSpecial ? CVarDuelSPAreaReach.GetValueOnGameThread() : 0.f;
+	Character.AreaRadius = CVarDuelSPAreaRadius.GetValueOnGameThread();
 	const int32 Group = GroupOf(Action);
 	if (Group != 0)
 	{

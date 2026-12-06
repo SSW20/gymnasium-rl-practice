@@ -330,6 +330,16 @@ public:
 	// -GuardBreak: posture lost by a defender per guarded hit of this attacker is multiplied by this.
 	float GuardBreakScale = 1.0f;
 	void ExtraPostureLoss(float Amount);
+	/** Duel (duel.PostureLossScale): every posture loss of this fighter is multiplied by this. */
+	float PostureLossScale = 1.0f;
+	/** Duel (duel.SPAreaReach): while AreaMontage plays, its hit windows also sweep a sphere of AreaRadius from the body
+	 *  AreaReach forward (the slash wave of special attacks reaches past the blade). */
+	TWeakObjectPtr<UAnimMontage> AreaMontage;
+	float AreaReach = 0.f, AreaRadius = 0.f;
+	/** Duel (duel.ContactFx): extra effects for a parry (on top of DefenseContactEffect) and a landed hit. */
+	UPROPERTY() TObjectPtr<UNiagaraSystem> ParryContactEffect;
+	UPROPERTY() TObjectPtr<UNiagaraSystem> HitContactEffect;
+	float ParryEffectScale = 1.f, GuardEffectScale = 1.f, HitEffectScale = 1.f;
 
 	/** Duel experiments (-ComboRamp): hits of a multi-hit montage deal 0.6, 0.7, 0.8, 0.9, 1.0 x damage and posture loss. */
 	bool bComboRamp = false;
