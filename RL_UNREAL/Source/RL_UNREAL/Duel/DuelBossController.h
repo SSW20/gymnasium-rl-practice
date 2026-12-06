@@ -97,6 +97,7 @@ private:
 	 *  draws back), 4 combo pause (holds before blow MixOrdinal, then strikes), decided per attack (montage instance). */
 	int32 Mix = 0;
 	int32 MixOrdinal = 0; // the blow the mix-up acts on
+	TArray<float> MixTable; // trained mix-up table (<model>_mix.bin), empty when the model has none
 	float MixFloor = 0.f; // a pull-back stops here (past the previous blow's window, so no blow replays backward)
 	bool MixFeintLike() const { return Mix == 2 || Mix == 3; }
 	int32 MixInstance = -1;

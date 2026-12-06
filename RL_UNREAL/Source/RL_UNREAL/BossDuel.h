@@ -183,4 +183,20 @@ private:
 	int32 DefenseHitStep = 0;
 	int32 DefenseTimeBucket = 0;
 	TWeakObjectPtr<UAnimMontage> ThreatMontage;
+	// -MixDecisions: right after an opening attack starts, the boss asks a third table how to play its first blow:
+	// 0 normal, 1 delay (hold the cocked wind-up 0.35-0.7 s, then snap out), 2 feint (hold, pull back, let the attack go).
+	// Row {distance band, opponent's last reaction (cue 0..3), opponent habit 0..2, attack group 0..7}. Only attacks whose
+	// first blow comes 0.4 s or later (a wind-up to hold) ask; same mechanics as the playable duel (DuelBossController).
+	bool bMixDecisions = false;
+	bool bMixRequest = false;
+	int32 Mix = 0;
+	int32 MixPhase = 3; // 0 winding up, 1 holding, 2 released, 3 done
+	float MixHoldAt = -1.f;
+	float MixHit = 0.f;
+	float MixHold = 0.f;
+	double MixT0 = 0.0;
+	int32 BossGroup = 0;
+	FRandomStream MixRandom;
+	void RequestMixDecision();
+	void UpdateMix(double Now);
 };

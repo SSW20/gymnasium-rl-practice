@@ -129,6 +129,7 @@ void ABossDuel::BeginPlay()
 	bOpponentFirst = FParse::Param(FCommandLine::Get(), TEXT("OpponentFirst"));
 	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
 	bOpponentHabit = FParse::Param(FCommandLine::Get(), TEXT("OpponentHabit"));
+	bMixDecisions = FParse::Param(FCommandLine::Get(), TEXT("MixDecisions"));
 	bRepeatRead = FParse::Param(FCommandLine::Get(), TEXT("RepeatRead"));
 	FParse::Value(FCommandLine::Get(), TEXT("RepeatScale="), RepeatScale);
 	FParse::Value(FCommandLine::Get(), TEXT("ComboTotalCap="), ComboTotalCap);
@@ -304,6 +305,10 @@ void ABossDuel::ResetRound()
 	OpponentRandom.Initialize(Seed + 17);
 	RuleRandom.Initialize(Seed + 31);
 	OppTieRandom.Initialize(Seed + 47);
+	MixRandom.Initialize(Seed + 61);
+	Mix = 0;
+	MixPhase = 3;
+	bMixRequest = false;
 	FParse::Value(FCommandLine::Get(), TEXT("OppScriptedShare="), OppScriptedShare);
 	bTableRound = bTableOpponent && !(bTrainingRound && OppScriptedShare > 0.f && OppTieRandom.FRand() < OppScriptedShare);
 	FParse::Value(FCommandLine::Get(), TEXT("OppEpsilon="), OppEpsilon);
@@ -420,6 +425,15 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 		for (int32 i = 5; i < 23; ++i)
 			if (OpeningAttacks[i] && Montage->GetName() == FString::Printf(TEXT("AM_Boss_%s"), OpeningAttacks[i]))
 				Group = i <= 7 ? 1 : i <= 11 ? 2 : i <= 17 ? 3 : i <= 19 ? 4 : i - 15;
+		if (&Character == Boss.Get())
+		{
+			// -MixDecisions: the first blow's hold point (0.2 s before the hit window) and the attack group of the row.
+			BossGroup = Group;
+			Mix = 0;
+			MixPhase = 3;
+			MixHit = UpcomingHit(Montage, 0.f);
+			MixHoldAt = MixHit > 0.f ? MixHit - 0.2f : -1.f;
+		}
 		if (bRepeatRead && Group != 0)
 		{
 			const int32 Side = &Character == Boss.Get() ? 0 : 1;
@@ -818,6 +832,7 @@ void ABossDuel::Tick(float DeltaSeconds)
 			&& BossAnim->Montage_GetPosition(ActiveAttack) >= OpeningRecoveryStart)
 			OpeningRecoverySeconds += DeltaSeconds;
 	}
+	UpdateMix(Now);
 	StepOpponent(DeltaSeconds, Distance, Now);
 	if (bChainDecisions && !Boss->bGroggy && ChainEnds.Num() > 1 && ChainNext < ChainEnds.Num() - 1)
 	{
@@ -978,6 +993,8 @@ void ABossDuel::PunishDodge(ACombatCharacter& Attacker)
 {
 	// The attacker overextended into a dodge: it loses posture, more for a multi-hit attack.
 	if (DodgePunish <= 0.f) return;
+	// Dodging a feint is the defender's mistake, not the attacker's.
+	if (&Attacker == Boss.Get() && Mix == 2 && MixPhase < 3) return;
 	const UAnimMontage* Active = Animation(Attacker)->GetCurrentActiveMontage();
 	if (!Active) return;
 	Attacker.ExtraPostureLoss(DodgePunish * (AttackClass(Active) >= 1 ? 1.f : 0.5f));
@@ -1060,7 +1077,15 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	// One line per boss decision so that behavior can be tallied per opponent archetype afterwards.
 	// kind: 0 opening, 1 defense, 2 chain.
 	UE_LOG(LogTemp, Display, TEXT("BossAction round=%d archetype=%d kind=%d action=%d"),
-		Round + 1, OpponentArchetype, bChainRequest ? 2 : bDefenseRequest ? 1 : 0, Action);
+		Round + 1, OpponentArchetype, bChainRequest ? 2 : bDefenseRequest ? 1 : bMixRequest ? 3 : 0, Action);
+	if (bMixRequest)
+	{
+		bMixRequest = false;
+		Mix = FMath::Clamp(Action, 0, 2);
+		MixPhase = Mix != 0 ? 0 : 3;
+		MixHold = Mix == 1 ? MixRandom.FRandRange(0.35f, 0.7f) : 0.15f;
+		return;
+	}
 	if (bChainRequest)
 	{
 		bChainRequest = false;
@@ -1097,7 +1122,72 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 		}
 	}
 	else if (Action < 5) Move = Action;
-	else if (OpeningAttacks[Action]) PlayAttack(*Boss, OpeningAttacks[Action]);
+	else if (OpeningAttacks[Action])
+	{
+		PlayAttack(*Boss, OpeningAttacks[Action]);
+		if (bMixDecisions && !bRuleBoss && !bTableBoss && BossAttack.IsValid() && MixHoldAt >= 0.2f) RequestMixDecision();
+	}
+}
+
+void ABossDuel::RequestMixDecision()
+{
+	bWaiting = true;
+	bMixRequest = true;
+	bChainRequest = false;
+	bDefenseRequest = false;
+	const float Distance = (Opponent->GetActorLocation() - Boss->GetActorLocation()).Size2D();
+	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+	const FString Result = TerminalTransition.IsEmpty() ? Outcome(-1) : TerminalTransition;
+	TerminalTransition.Reset();
+	BossHpAtDecision = Boss->GetHealthForShowcase();
+	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
+	BossPostureAtDecision = Boss->Posture;
+	DecisionStarted = GetWorld()->GetTimeSeconds();
+	ParryCount = 0;
+	TArray<bool> Mask;
+	Mask.Init(true, 3);
+	if (!Link->RequestDuelAction({Band, FMath::Clamp(OpponentCue, 0, 3), OpponentHabit(), FMath::Clamp(BossGroup, 0, 7)}, Mask, Result)) Stop(0);
+}
+
+void ABossDuel::UpdateMix(double Now)
+{
+	if (Mix == 0 || MixPhase >= 3) return;
+	UAnimInstance* BossAnim = Animation(*Boss);
+	UAnimMontage* Playing = BossAttack.Get();
+	if (!Playing || Boss->bGroggy || !BossAnim->Montage_IsActive(Playing)) { MixPhase = 3; return; }
+	const float Position = BossAnim->Montage_GetPosition(Playing);
+	switch (MixPhase)
+	{
+	case 0: // normal tempo up to the cocked pose
+		if (Position < MixHoldAt) return;
+		MixPhase = 1;
+		MixT0 = Now;
+		BossAnim->Montage_SetPlayRate(Playing, 0.06f);
+		return;
+	case 1: // holding the wind-up
+		if (Now - MixT0 < MixHold) return;
+		MixPhase = 2;
+		MixT0 = Now;
+		BossAnim->Montage_SetPlayRate(Playing, Mix == 1 ? 1.15f : -0.8f);
+		return;
+	default:
+		if (Mix == 1)
+		{
+			// Delay: the blow snaps out, normal tempo from the hit window on.
+			if (Position < MixHit) return;
+			BossAnim->Montage_SetPlayRate(Playing, 1.f);
+		}
+		else
+		{
+			// Feint: pull back for 0.3 s (or to the clip's start), then let the attack go.
+			if (Now - MixT0 < 0.3 && Position > 0.05f) return;
+			BossAnim->Montage_Stop(0.3f, Playing);
+			ChainEnds.Reset();
+		}
+		UE_LOG(LogTemp, Display, TEXT("BossMix round=%d kind=%d at=%.2f"), Round + 1, Mix, Position);
+		MixPhase = 3;
+		return;
+	}
 }
 
 void ABossDuel::FinishRound()

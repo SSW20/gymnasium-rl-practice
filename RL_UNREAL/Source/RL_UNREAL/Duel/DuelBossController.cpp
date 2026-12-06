@@ -36,6 +36,7 @@ static TAutoConsoleVariable<float> CVarDuelMixFeintWeight(TEXT("duel.MixFeintWei
 static TAutoConsoleVariable<float> CVarDuelMixCutWeight(TEXT("duel.MixCutWeight"), 1.2f, TEXT("Weight of a combo cut: stop before a later blow and draw back (combos)."));
 static TAutoConsoleVariable<float> CVarDuelMixPauseWeight(TEXT("duel.MixPauseWeight"), 0.8f, TEXT("Weight of a combo pause: hold before a later blow, then strike (combos)."));
 static TAutoConsoleVariable<int32> CVarDuelBossMixForce(TEXT("duel.BossMixForce"), -1, TEXT("Tests: -1 by the chance; 0 normal, 1 delay, 2 feint, 3 combo cut, 4 combo pause every time (normal where the attack can't); 5 cycle 0..4."));
+static TAutoConsoleVariable<int32> CVarDuelBossMixTable(TEXT("duel.BossMixTable"), 1, TEXT("1: when the boss model has a trained mix table (<model>_mix.bin, the mk chain), it picks normal / delay / feint for attacks with a wind-up to hold from that table (greedy) instead of by chance; combo cut / pause stay by chance."));
 static TAutoConsoleVariable<float> CVarDuelComboCutBack(TEXT("duel.ComboCutBack"), 0.35f, TEXT("Blend from a cut combo to standing (s)."));
 static TAutoConsoleVariable<float> CVarDuelMixHoldLead(TEXT("duel.MixHoldLead"), 0.08f, TEXT("The hold starts this many montage seconds before the swing (duel.BossSwingLead before the hit window)."));
 static TAutoConsoleVariable<float> CVarDuelMixMinWindup(TEXT("duel.MixMinWindup"), 0.2f, TEXT("Attacks whose hold point comes sooner than this (montage seconds; the quick starters) never delay or feint."));
@@ -121,7 +122,15 @@ bool ADuelBossController::LoadTables()
 	FMemory::Memcpy(Opening.GetData(), OpeningBytes.GetData(), OpeningBytes.Num());
 	Defense.SetNumUninitialized(DefenseBytes.Num() / 4);
 	FMemory::Memcpy(Defense.GetData(), DefenseBytes.GetData(), DefenseBytes.Num());
-	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f)"), *Prefix, TableDelta);
+	// Optional mix-up table (mk chain): 4 bands x 4 cues x 3 habits x 8 attack groups x 3 (normal, delay, feint).
+	TArray<uint8> MixBytes;
+	MixTable.Reset();
+	if (FFileHelper::LoadFileToArray(MixBytes, *(Prefix + TEXT("_mix.bin")), FILEREAD_Silent) && MixBytes.Num() == 4 * 4 * 3 * 8 * 3 * 4)
+	{
+		MixTable.SetNumUninitialized(MixBytes.Num() / 4);
+		FMemory::Memcpy(MixTable.GetData(), MixBytes.GetData(), MixBytes.Num());
+	}
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f, mix table %s)"), *Prefix, TableDelta, MixTable.Num() ? TEXT("yes") : TEXT("no"));
 	return true;
 }
 
@@ -223,10 +232,24 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		}
 		const bool bOpener = Hits.Num() > 0 && Hits[0].X - HoldLead >= CVarDuelMixMinWindup.GetValueOnGameThread();
 		const bool bCombo = Hits.Num() >= 2;
-		if (CVarDuelBossMix.GetValueOnGameThread() != 0 && Hit > 0.f && Ordinal == 0 && (bOpener || bCombo))
+		const int32 Force = CVarDuelBossMixForce.GetValueOnGameThread();
+		// A trained mix table (the mk chain) decides the first blow of attacks with a wind-up to hold, like in training:
+		// row {distance band, player's last reaction, player habit, attack group}, greedy (ties: normal).
+		const bool bTable = bOpener && Force < 0 && MixTable.Num() == 4 * 4 * 3 * 8 * 3 && CVarDuelBossMixTable.GetValueOnGameThread() != 0;
+		if (bTable && CVarDuelBossMix.GetValueOnGameThread() != 0 && Hit > 0.f && Ordinal == 0)
 		{
-			const bool Allowed[5] = {true, bOpener, bOpener, bCombo, bCombo};
-			const int32 Force = CVarDuelBossMixForce.GetValueOnGameThread();
+			const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
+			const ADuelGameMode* Gm = Mode();
+			const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 3 + OpponentHabit()) * 8 + FMath::Clamp(Gm ? Gm->BossLog.LastGroup : 0, 0, 7)) * 3;
+			for (int32 K = 1; K < 3; ++K)
+				if (MixTable[Row + K] > MixTable[Row + Mix]) Mix = K;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixtable row=%d values=%.3f/%.3f/%.3f"), Row / 3, MixTable[Row], MixTable[Row + 1], MixTable[Row + 2]);
+		}
+		else if (CVarDuelBossMix.GetValueOnGameThread() != 0 && Hit > 0.f && Ordinal == 0 && (bOpener || bCombo))
+		{
+			// With a trained mix table, delay and feint come from the table only (the branch above).
+			const bool bTableKinds = MixTable.Num() > 0 && CVarDuelBossMixTable.GetValueOnGameThread() != 0 && Force < 0;
+			const bool Allowed[5] = {true, bOpener && !bTableKinds, bOpener && !bTableKinds, bCombo, bCombo};
 			if (Force == 5) Mix = MixCycle++ % 5;
 			else if (Force >= 0) Mix = FMath::Clamp(Force, 0, 4);
 			else if (FMath::FRand() < CVarDuelBossMixChance.GetValueOnGameThread())

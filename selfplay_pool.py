@@ -47,6 +47,8 @@ DEFENSE_ROUNDS = 3000
 MID_EVERY = 500
 EVAL_ROUNDS = 144
 WORKERS = 4  # parallel Unreal instances per training run (must divide the round counts)
+MIX = False  # -MixDecisions: the boss learns a mix-up table (normal / delay / feint of the first blow) with the opening table
+LAST_MIX = None  # mix table trained by the last train_step (MIX only)
 
 sys.path.insert(0, str(ROOT))
 from export_tables import main as export_tables, expand_defense, expand_opening  # noqa: E402
@@ -75,7 +77,7 @@ def next_port(count=1):
             return base
 
 
-def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=0, workers=1):
+def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=0, workers=1, mix=False):
     # With several workers each instance plays 1/workers of every round block, on interleaved scenario seeds.
     log_name = name if workers == 1 else f"{name}-w{worker}"
     mid_every, mid_rounds = mid_every // workers, mid_rounds // workers
@@ -84,7 +86,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=
             f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
             f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), *(["-RepeatRead", f"-RepeatScale={REPEAT_SCALE}"] if REPEAT_SCALE else []), *([f"-ComboTotalCap={COMBO_CAP}"] if COMBO_CAP else []), *([f"-OppScriptedShare={SCRIPTED_SHARE}"] if SCRIPTED_SHARE and split_train > 1 else []), *(["-HardOpponents"] if HARD else []), *([f"-OppPower={OPP_POWER}"] if OPP_POWER else []), *(["-TypedCounter"] if TYPED else []),*([f"-GuardBreak={GUARD_BREAK}"] if GUARD_BREAK else []), *([f"-DodgePunish={DODGE_PUNISH}"] if DODGE_PUNISH else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
-            "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
+            *(["-MixDecisions"] if mix else []), "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
     if mid_every:
@@ -138,6 +140,13 @@ def train_step(version, opponent):
     cur_open = MODELS / f"{PREFIX}{version}_opening_q.npy"
     cur_def = MODELS / f"{PREFIX}{version}_defense_q.npy"
     seed = 100 + version + SEED_OFFSET
+    global LAST_MIX
+    cur_mix = MODELS / f"{PREFIX}{version}_mix_q.npy"
+    if MIX and not cur_mix.exists():
+        # versions trained without mix-ups start from an empty mix table (every choice unvisited)
+        cur_mix = TRAINING / "mix_zero.npy"
+        np.save(cur_mix, np.zeros((4, 4, 3, 8, 3), dtype=np.float32))
+    mix_args = ["--mix", cur_mix] if MIX else []
     # 1. opening table
     name = f"pp-{PREFIX}{version + 1}-open"
     port = next_port(WORKERS)
@@ -145,10 +154,12 @@ def train_step(version, opponent):
     learner = [run, cur_def, "--opening", cur_open, "--rounds", OPENING_ROUNDS, "--eval-rounds", EVAL_ROUNDS,
                "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS, "--collapse-share", 1.01,
                "--alpha-start", ALPHA_START, "--alpha-final", ALPHA_FINAL, "--epsilon-start", 0.25, "--optimistic", 0.15, "--seed", seed, "--port", port, "--workers", WORKERS,
-               "--diversity-bonus", DIVERSITY]
-    finish([run_multi(name, learner, [unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
+               "--diversity-bonus", DIVERSITY, *mix_args]
+    finish([run_multi(name, learner, [unreal_args(name, port, OPENING_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS, MIX)
                                       for i in range(WORKERS)])])
     new_open = run / "opening_q.npy"
+    LAST_MIX = run / "mix_q.npy" if MIX else None
+    mix_args = ["--mix", LAST_MIX] if MIX else []
     # 2. defense table, against the same opponent, with the new opening table fixed
     name = f"pp-{PREFIX}{version + 1}-def"
     port = next_port(WORKERS)
@@ -156,14 +167,18 @@ def train_step(version, opponent):
     learner = [run2, cur_def, "--opening", new_open, "--train-defense", "--rounds", DEFENSE_ROUNDS,
                "--eval-rounds", EVAL_ROUNDS, "--mid-every", MID_EVERY, "--mid-rounds", EVAL_ROUNDS,
                "--collapse-share", 1.01, "--alpha-start", ALPHA_START, "--alpha-final", ALPHA_FINAL, "--epsilon-start", 0.25, "--optimistic", 0.15,
-               "--seed", seed + 50, "--port", port, "--workers", WORKERS]
-    finish([run_multi(name, learner, [unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS)
+               "--seed", seed + 50, "--port", port, "--workers", WORKERS, *mix_args]
+    finish([run_multi(name, learner, [unreal_args(name, port, DEFENSE_ROUNDS, opponent, MID_EVERY, EVAL_ROUNDS, i, WORKERS, MIX)
                                       for i in range(WORKERS)])])
     new_def = run2 / "defense_q.npy"
     return new_open, new_def
 
 
-def install(version, opening, defense):
+def install(version, opening, defense, mix=None):
+    if mix is not None:
+        q_mix = np.load(mix).astype(np.float32)
+        np.save(MODELS / f"{PREFIX}{version}_mix_q.npy", q_mix)
+        q_mix.tofile(MODELS / f"{PREFIX}{version}_mix.bin")
     np.save(MODELS / f"{PREFIX}{version}_opening_q.npy", expand_opening(np.load(opening)))
     np.save(MODELS / f"{PREFIX}{version}_defense_q.npy", expand_defense(np.load(defense)))
     export_tables(str(MODELS / f"{PREFIX}{version}_opening_q.npy"), str(MODELS / f"{PREFIX}{version}_defense_q.npy"),
@@ -177,9 +192,11 @@ def match(boss, opp, tag):
     port = next_port()
     (TRAINING / f"Unreal-{name}.log").unlink(missing_ok=True)
     run = TRAINING / "runs" / f"duel-{name}-{stamp}"
+    mix = MODELS / f"{PREFIX}{boss}_mix_q.npy"
+    mix = MIX and mix.exists()  # versions without a trained mix table play every first blow normally
     learner = [run, MODELS / f"{PREFIX}{boss}_defense_q.npy", "--play", MODELS / f"{PREFIX}{boss}_opening_q.npy",
-               "--eval-rounds", EVAL_ROUNDS, "--port", port]
-    return name, run_pair(name, learner, unreal_args(name, port, 1, f"{PREFIX}{opp}"), port)
+               "--eval-rounds", EVAL_ROUNDS, "--port", port, *(["--mix", MODELS / f"{PREFIX}{boss}_mix_q.npy"] if mix else [])]
+    return name, run_pair(name, learner, unreal_args(name, port, 1, f"{PREFIX}{opp}", mix=mix), port)
 
 
 def read_match(name):

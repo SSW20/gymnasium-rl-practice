@@ -1,0 +1,62 @@
+"""Chain mk: xk28 plus timing mix-ups (4 Unreal workers).
+
+Same environment as the xk chain (power 1.8, typed counters, scripted 0.6, GB3 DP4). New: -MixDecisions. Right after
+an opening attack starts, the boss picks how to play its first blow from a mix table (normal / delay: hold the cocked
+wind-up 0.35-0.7 s and snap out / feint: hold, pull back, let the attack go), learned together with the opening table.
+Only attacks with a wind-up to hold (first blow 0.4 s or later) ask. mk0..mk28 are copies of xk0..xk28 (no mix table:
+they play every first blow normally). A new version that loses clearly to its predecessor is retrained with another
+seed (up to 3 attempts), otherwise the chain stops.
+Usage: python run_mk.py [count=5]
+"""
+import json
+import subprocess
+import sys
+import time
+import traceback
+
+import selfplay_pool as s
+
+COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 5
+s.PREFIX, s.SOURCE, s.BASE, s.SP_SCALE, s.RAMP, s.HABIT = "mk", "xk", 28, 1.3, True, True
+s.REPEAT_SCALE, s.COMBO_CAP, s.SCRIPTED_SHARE = 0.5, 2.0, 0.6
+s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
+s.OPENING_ROUNDS = s.DEFENSE_ROUNDS = 3600
+s.WORKERS, s.MID_EVERY = 4, 600
+s.MIX = True
+s.LOG = s.TRAINING / "selfplay_mk_log.md"
+s.prepare_base()
+s.log(f"\n## mk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from xk28 + mix-ups, 4 workers, 3600 rounds, power 1.8, "
+      "typed counters, scripted 0.6, GB3 DP4)")
+current = max(28, max(int(p.name.split("_")[0][2:]) for p in s.MODELS.glob("mk*_opening_q.npy")))
+for _ in range(COUNT):
+    new = current + 1
+    ok = False
+    for attempt in range(3):
+        try:
+            s.SEED_OFFSET = 1000 * attempt
+            pool = ",".join(f"mk{i}" for i in range(current + 1))
+            s.log(f"- training mk{new} from mk{current} (attempt {attempt + 1}) against pool {pool}")
+            opening, defense = s.train_step(current, pool)
+            s.install(new, opening, defense, s.LAST_MIX)
+            mix = json.loads((s.LAST_MIX.parent / "results.json").read_text()).get("mix_choices", {})
+            s.log(f"  - mk{new} mix choices (normal/delay/feint): {json.dumps(mix)}")
+            result = s.head_to_head(new, current, f"mkeval{new}a{attempt}")
+            s.log(f"  - mk{new} vs mk{current} (attempt {attempt + 1}): {json.dumps(result)}")
+            if result["new_wins"] >= result["old_wins"] - 15:
+                ok = True
+                break
+            s.log(f"  - mk{new} clearly worse than mk{current}: discarded")
+            for p in s.MODELS.glob(f"mk{new}_*"):
+                p.unlink()
+        except Exception:
+            s.log(f"!! mk{new} attempt {attempt + 1} failed: {traceback.format_exc()[-500:]}")
+    if not ok:
+        s.log(f"!! mk{new}: all attempts were worse or failed; stopping")
+        break
+    s.log(f"  - mk{new} vs mk28 (= xk28): {json.dumps(s.head_to_head(new, 28, f'mkeval{new}x'))}")
+    for mode in (str(new), "scripted"):
+        out = subprocess.run([sys.executable, "-B", "near_eval.py", "mk", str(new), mode, "0"],
+                             cwd=s.ROOT, capture_output=True, text=True).stdout
+        s.log(f"  - mk{new} distribution vs {'pool' if mode != 'scripted' else 'scripted'}: " + out.replace("\n", " | "))
+    current = new
+s.log(f"## mk chain finished {time.strftime('%Y-%m-%d %H:%M:%S')}")

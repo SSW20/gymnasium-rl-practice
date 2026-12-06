@@ -51,6 +51,12 @@ def run_duels(options):
     np.save(directory / "defense_q.npy", q_defense)
     if opening:
         np.save(directory / "opening_q.npy", q_open)
+    # --mix: the mix-up table (Unreal -MixDecisions; 3 actions: normal, delay, feint). It learns together with the
+    # opening table (one decision sequence: opening -> mix -> next opening ...) and stays fixed otherwise.
+    q_mix = np.load(options.mix) if options.mix else None
+    if q_mix is not None:
+        np.save(directory / "mix_q.npy", q_mix)
+    tables = {"open": q_open, "def": q_defense, "mix": q_mix}
     count = options.workers
     # Every worker is its own Unreal instance on port, port + 1, ... and runs the same round schedule at 1/count
     # of the length (scenario seeds are interleaved by Unreal with -ScenarioStride/-ScenarioOffset).
@@ -65,24 +71,30 @@ def run_duels(options):
     mid_blocks = []
     action_results = {mode: np.zeros((5, 4)) for mode in ("baseline", "train", "mid", "evaluation", "play")}
     alpha, gamma = options.alpha_start, 0.97
-    learned_table = q_defense if options.train_defense else q_open
-    output_name = "defense_q.npy" if options.train_defense else "opening_q.npy"
+    main_kind = "def" if options.train_defense else "open"
+    learned = {main_kind: tables[main_kind]}
+    if q_mix is not None and not options.train_defense and not options.play:
+        learned["mix"] = q_mix
+    output_names = {"def": "defense_q.npy", "open": "opening_q.npy", "mix": "mix_q.npy"}
+    learned_table = learned[main_kind]
     # Q표 칸(상태×행동)마다 학습 중 몇 번 골라졌는지 센다. 0인 칸은 한 번도 학습되지 않은 칸이다.
-    visits = np.zeros(learned_table.shape, dtype=np.int64)
+    all_visits = {kind: np.zeros(table.shape, dtype=np.int64) for kind, table in learned.items()}
+    visits = all_visits[main_kind]
     # --optimistic: 칸이 정확히 0(=한 번도 학습 안 됨)이면 학습 중에만 높은 값을 줘서 안 가본 행동을 시도하게 한다.
     # 저장·탐색 없는 평가에서는 방문 없는 칸을 다시 0으로 본다.
-    never_learned = (learned_table == 0) if options.optimistic else None
-    if options.optimistic:
-        learned_table[never_learned] = options.optimistic
+    never = {kind: (table == 0) for kind, table in learned.items()} if options.optimistic else {}
+    for kind, mask_zero in never.items():
+        learned[kind][mask_zero] = options.optimistic
+    never_learned = never.get(main_kind)
+    mix_choices = {mode: np.zeros(3, dtype=np.int64) for mode in ("baseline", "train", "mid", "evaluation", "play")}
 
-    def clean_table():
-        if never_learned is None:
-            return learned_table
-        saved = learned_table.copy()
-        saved[never_learned & (visits == 0)] = 0.0
+    def clean_table(kind=main_kind):
+        table = learned[kind]
+        if kind not in never:
+            return table
+        saved = table.copy()
+        saved[never[kind] & (all_visits[kind] == 0)] = 0.0
         return saved
-
-    visit_name = output_name.replace("_q.npy", "_visits.npy")
     collapse_share = options.collapse_share or (0.75 if options.train_defense else 0.5)
     # --diversity-bonus b: while training the opening table, choosing attack a adds b * -ln(p_a) to its reward, where
     # p_a is its recent share (exponentially decayed counts, Laplace smoothed). Frequent attacks pay less, rare ones more.
@@ -111,6 +123,9 @@ def run_duels(options):
                     for index, name in enumerate(STYLE_NAMES) if data[index::3]
                 }
         summary["mid_evals"] = mid_blocks
+        if q_mix is not None:
+            summary["mix_choices"] = {mode: dict(zip(("normal", "delay", "feint"), counts.tolist()))
+                                      for mode, counts in mix_choices.items() if counts.sum()}
         summary["workers"] = count
         summary["visits"] = {
             "visited_states": int((visits.sum(axis=-1) > 0).sum()),
@@ -122,8 +137,9 @@ def run_duels(options):
         (directory / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     def save_all():
-        np.save(directory / output_name, clean_table())
-        np.save(directory / visit_name, visits)
+        for kind in learned:
+            np.save(directory / output_names[kind], clean_table(kind))
+            np.save(directory / output_names[kind].replace("_q.npy", "_visits.npy"), all_visits[kind])
 
     def handle(w, fields, writer):
         """Process one request of worker w under the lock; returns the reply line, or None to stop the worker."""
@@ -141,12 +157,15 @@ def run_duels(options):
             raise RuntimeError("Opening recovery cost requires Unreal -OpeningTiming")
         recovery = float(fields[13]) if len(fields) > 13 else 0.0
         terminal = result >= 0
-        is_opening = len(mask) == 23
-        is_learning_turn = not is_opening if options.train_defense else is_opening
+        kind = {23: "open", 5: "def", 3: "mix"}[len(mask)]
+        if kind == "mix" and q_mix is None:
+            raise RuntimeError("Mix-up request without --mix table")
+        is_opening = kind == "open"
+        is_learning_turn = kind in learned
         w.totals += (dealt, received, posture, parries)
         if w.defense_action is not None:
             w.defense_credit += (dealt, received, parries)
-            if terminal or not is_opening:
+            if terminal or kind == "def":
                 action_results[w.phase][w.defense_action] += (1, *w.defense_credit)
                 w.defense_action = None
         # Damage dealt or received between decisions of the trained table is attributed
@@ -161,13 +180,13 @@ def run_duels(options):
             w.discount *= (gamma ** (elapsed / 0.30)
                            if options.train_defense or options.opening_time_discount else gamma)
             if terminal or is_learning_turn:
-                future = 0.0 if terminal else float(learned_table[row][mask].max())
+                future = 0.0 if terminal else float(tables[kind][row][mask].max())
                 step = alpha
                 if options.alpha_final:
                     # 학습률을 학습 진행에 따라 alpha -> alpha_final 로 줄여 후반의 흔들림을 막는다.
                     step = alpha + (options.alpha_final - alpha) * min(1.0, train_total[0] / options.rounds)
-                learned_table[w.learning_key] += step * (w.accumulated + w.discount * future
-                                                          - learned_table[w.learning_key])
+                key_kind, key = w.learning_key
+                learned[key_kind][key] += step * (w.accumulated + w.discount * future - learned[key_kind][key])
                 w.learning_key = None
 
         if terminal:
@@ -260,15 +279,16 @@ def run_duels(options):
             if stop_flag[0]:
                 return None
             if w.phase == "train" and train_total[0] and train_total[0] % 24 == 0:
-                np.save(directory / output_name, clean_table())
+                for name in learned:
+                    np.save(directory / output_names[name], clean_table(name))
 
-        table = q_open if is_opening else q_defense
+        table = tables[kind]
         epsilon = (max(min(0.1, options.epsilon_start), options.epsilon_start * (1 - train_total[0] / options.rounds))
                    if w.phase == "train" and is_learning_turn else 0.0)
         values = table[row]
-        if never_learned is not None and w.phase != "train" and table is learned_table:
+        if kind in never and w.phase != "train":
             values = values.copy()
-            values[(never_learned & (visits == 0))[row]] = 0.0
+            values[(never[kind] & (all_visits[kind] == 0))[row]] = 0.0
         if options.near_delta and w.phase in ("play", "evaluation", "mid") and is_opening:
             # uniform choice among the allowed actions whose value is within delta of the best
             allowed = np.flatnonzero(mask)
@@ -285,7 +305,9 @@ def run_duels(options):
         if action is None:
             raise RuntimeError("No allowed action")
         # 이동(번호 0~4)은 공격 사이에 여러 번 반복되므로 쏠림 판정에서 빼고 공격 선택만 센다.
-        if w.phase == "mid" and is_learning_turn and (options.train_defense or action >= 5):
+        if kind == "mix":
+            mix_choices[w.phase][action] += 1
+        if w.phase == "mid" and is_learning_turn and kind != "mix" and (options.train_defense or action >= 5):
             w.mid_counts[action] += 1
         if w.phase == "train" and is_learning_turn:
             bonus = 0.0
@@ -294,9 +316,9 @@ def run_duels(options):
                 recent[action] += 1.0
                 share = (recent[action] + 1.0) / (recent[attack_ids].sum() + len(attack_ids))
                 bonus = options.diversity_bonus * -math.log(share)
-            w.learning_key, w.accumulated, w.discount = (*row, action), bonus, 1.0
-            visits[w.learning_key] += 1
-        if not is_opening:
+            w.learning_key, w.accumulated, w.discount = (kind, (*row, action)), bonus, 1.0
+            all_visits[kind][(*row, action)] += 1
+        if kind == "def":
             w.defense_action = action
             w.defense_credit.fill(0)
         w.previous = decision
@@ -347,6 +369,7 @@ if __name__ == "__main__":
     parser.add_argument("--eval-rounds", type=int, default=24)
     parser.add_argument("--play", type=Path, help="Load a trained opening table for a playback run")
     parser.add_argument("--opening", type=Path, help="Saved opening table for a defense study")
+    parser.add_argument("--mix", type=Path, help="Mix-up table (Unreal -MixDecisions); learned with the opening table")
     parser.add_argument("--train-defense", action="store_true")
     parser.add_argument("--opening-time-discount", action="store_true",
                         help="Discount future opening value by actual Unreal seconds")

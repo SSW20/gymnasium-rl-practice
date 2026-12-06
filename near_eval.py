@@ -16,8 +16,8 @@ prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
 s._port[0] = 9800  # keep clear of the training run ports
-s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0), "wk": (0.5, 2.0), "xk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
-if prefix == "xk":
+s.REPEAT_SCALE, s.COMBO_CAP = {"rk": (0.7, 3.0), "sk": (0.5, 2.0), "tk": (0.5, 2.0), "uk": (0.5, 2.0), "vk": (0.5, 2.0), "wk": (0.5, 2.0), "xk": (0.5, 2.0), "mk": (0.5, 2.0)}.get(prefix, (0.0, 0.0))
+if prefix in ("xk", "mk"):
     s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
 if prefix == "uk":
     s.GUARD_BREAK, s.DODGE_PUNISH = 3.0, 4.0
@@ -34,9 +34,12 @@ for d in deltas:
     run = s.TRAINING / "runs" / f"duel-{name}-{time.strftime('%Y%m%d-%H%M%S')}"
     learner = [run, s.MODELS / f"{prefix}{version}_defense_q.npy", "--play", s.MODELS / f"{prefix}{version}_opening_q.npy",
                "--eval-rounds", s.EVAL_ROUNDS, "--port", port, "--near-delta", d]
+    mix = s.MODELS / f"{prefix}{version}_mix_q.npy"
+    if mix.exists():  # chains with mix-ups (mk): the boss plays its trained mix table
+        learner += ["--mix", mix]
     (s.TRAINING / f"Unreal-{name}.log").unlink(missing_ok=True)
     pool = ",".join(f"{prefix}{i}" for i in range(int(mode))) if mode != "scripted" else prefix + "0"
-    args = s.unreal_args(name, port, 1, pool)
+    args = s.unreal_args(name, port, 1, pool, mix=mix.exists())
     if mode == "scripted":
         args = [a for a in args if not a.startswith(("-OppOpeningTable", "-OppDefenseTable", "-OppPool", "-OppEpsilon"))]
     s.finish([s.run_pair(name, learner, args, port)])
@@ -52,6 +55,10 @@ for d in deltas:
     top = ", ".join(f"{a}:{c / n:.0%}" for a, c in tot.most_common(5)) if n else "-"
     print(f"delta={d:<5} {mode} win {wins}/{len(results)} loss {losses} draw {len(results) - wins - losses} entropy {ent(tot):.2f} "
           f"diff {sum(pairs) / len(pairs):.2f} top {top}", flush=True)
+    mixes = [(int(a), int(x)) for a, x in re.findall(r"BossAction round=\d+ archetype=(\d) kind=3 action=(\d+)", text)]
+    if mixes:
+        print("    mix " + " ".join(f"{ARCH[k]}:" + "/".join(str(sum(1 for a, x in mixes if a == k and x == m)) for m in range(3))
+                                   for k in range(4)) + " (normal/delay/feint)", flush=True)
     for k in range(4):
         per = collections.Counter(x for a, x in rows if a == k)
         if per:
