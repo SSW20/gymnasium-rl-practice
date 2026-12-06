@@ -86,7 +86,7 @@ static TAutoConsoleVariable<FString> CVarDuelFPGripAimR(TEXT("duel.FPGripAimR"),
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimL(TEXT("duel.FPGripAimL"), TEXT("44 -8 -22 60 -14 0"), TEXT("First-person grip stance, stance 1 (left guard): as duel.FPGripAimR (the hilt low left of the middle, the blade upright)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimTop(TEXT("duel.FPGripAimTop"), TEXT("44 22 -6 28 -62 0"), TEXT("First-person grip stance, stance 2 (top): as duel.FPGripAimR (the hilt at the right at chest height, the blade across the upper left; hands raised above the eye brought the forearms across the view)."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripAimBroken(TEXT("duel.FPGripAimBroken"), TEXT("42 12 -28 -20 -15 0"), TEXT("First-person grip stance, stance 3 (posture broken): as duel.FPGripAimR (the hands low, the blade let down ahead)."));
-static TAutoConsoleVariable<int32> CVarDuelFPGripSwap(TEXT("duel.FPGripSwap"), 1, TEXT("First-person grip stance: 1 the left hand by the guard and the right hand below it toward the pommel; 0 the clip's grip (the right hand by the guard)."));
+static TAutoConsoleVariable<int32> CVarDuelFPGripSwap(TEXT("duel.FPGripSwap"), 0, TEXT("First-person grip stance: 0 the guard clip's grip (the right hand by the guard, the left below toward the pommel: the order every attack / guard clip has, so the hands do not slide past each other when a montage starts); 1 the left hand by the guard and the right below."));
 static TAutoConsoleVariable<FString> CVarDuelFPGripPole(TEXT("duel.FPGripPole"), TEXT("35 45 0"), TEXT("First-person grip stance: each elbow is bent toward this point from its shoulder (view-relative cm out to its side, down, ahead)."));
 static TAutoConsoleVariable<int32> CVarDuelFPIdlePose(TEXT("duel.FPIdlePose"), 3,
 	TEXT("First-person arms: standing / moving (no montage) the arms hold the katana in a ready stance in front of the view (first-person games' idle weapon pose; the clip holds it low at the back hip, out of view). 3: the katana put in the view's frame (duel.FPGripAim*: the hilt low right, the blade rising toward the upper left), both hands on the hilt (the left by the guard, duel.FPGripSwap), the arms by two-bone IK with the elbows down and out; 2 (looked broken in play: the hands jammed into the corner, the blade level to the right): the arms, wrists, fingers and grip of a guard clip (duel.FPStance), the whole copy moved rigidly to put the right hand where duel.FPStanceAim* says and the blade near its wanted direction (the wrist keeps its authored angle to the forearm); 1: hands placed by IK and the hand turned to aim the blade (computed wrists); 0: the clip's pose pulled into the view."));
@@ -440,9 +440,12 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 	// duel.FPStanceHold: a dodge, a hit reaction or the posture break keeps the ready stance (mode 2) and counts as idle
 	// for the arms; blending to those clips' poses and back pulled the grip 30-70 cm apart.
 	const UAnimMontage* HeldM = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
-	const bool bHoldStance = !bIdleRaw && HeldM && CVarDuelFPStanceHold.GetValueOnGameThread() != 0 && CVarDuelFPIdlePose.GetValueOnGameThread() >= 2
-		&& Fighter.ActiveMotionMontage.Get() == HeldM
-		&& (Fighter.ActiveMotion == ECombatMotion::Dodge || Fighter.ActiveMotion == ECombatMotion::Hit || Fighter.ActiveMotion == ECombatMotion::Groggy);
+	// Walking / running counts too: the player's locomotion plays as a looping montage (DuelMotion, Locomotion), and the arms
+	// fell back to the run clip's pose (hands apart at the bottom corners) whenever the player moved. So does a frame with
+	// only blending-out montages (none active): the stance came back only after the blend-out.
+	const bool bHoldStance = !bIdleRaw && CVarDuelFPStanceHold.GetValueOnGameThread() != 0 && CVarDuelFPIdlePose.GetValueOnGameThread() >= 2
+		&& (!HeldM || (Fighter.ActiveMotionMontage.Get() == HeldM
+		&& (Fighter.ActiveMotion == ECombatMotion::Locomotion || Fighter.ActiveMotion == ECombatMotion::Dodge || Fighter.ActiveMotion == ECombatMotion::Hit || Fighter.ActiveMotion == ECombatMotion::Groggy)));
 	const bool bIdle = bIdleRaw || bHoldStance;
 	// Snap weight (duel.FPSnap): 1 inside a montage's AttackTrace window (ramped in before it, out after), and at contacts
 	// (guard held, the start of parry / deflect montages). Montage time, so the ramps scale with the play rate.
@@ -772,7 +775,7 @@ void FDuelFPArms::Update(ACombatCharacter& Fighter, const FMinimalViewInfo& View
 				Sway = FQuat::MakeFromRotationVector(CarryRot * W);
 				static int32 CarryEvery = 0;
 				if (bHoldStance && (++CarryEvery % 6) == 0)
-					UE_LOG(LogTemp, Display, TEXT("DuelMetric fpcarry pos=%.1f deg=%.1f want=%.1f motion=%d montage=%s"), CarryPos.Size(), FMath::RadiansToDegrees(CarryRot.Size()), PosWant.Size(), int32(Fighter.ActiveMotion), *HeldM->GetName());
+					UE_LOG(LogTemp, Display, TEXT("DuelMetric fpcarry pos=%.1f deg=%.1f want=%.1f motion=%d montage=%s"), CarryPos.Size(), FMath::RadiansToDegrees(CarryRot.Size()), PosWant.Size(), int32(Fighter.ActiveMotion), *GetNameSafe(HeldM));
 			}
 			if (bGrip)
 				GripStance(*Mesh, View, A, Sway, Pivot, CarryPos * W, FullR, FullL, PreR, PreL, bPreSword ? PreSword.GetRelativeTransform(PreR) : FTransform::Identity, W);
