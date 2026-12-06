@@ -3,8 +3,10 @@
 Same environment as the xk chain (power 1.8, typed counters, scripted 0.6, GB3 DP4). New: -MixDecisions. Right after
 an opening attack starts, the boss picks how to play its first blow from a mix table (normal / delay: hold the cocked
 wind-up 0.35-0.7 s and snap out / feint: hold, pull back, let the attack go), learned together with the opening table.
-Only attacks with a wind-up to hold (first blow 0.4 s or later) ask. A fifth scripted archetype (-ParryReader)
-commits to a parry timed to each blow's normal tempo and is left open for 0.4 s when it catches nothing. mk0..mk28 are copies of xk0..xk28 (no mix table:
+Attacks with a wind-up to hold (first blow 0.4 s or later) ask for their first blow; combos with a quick first blow ask
+for their second (delay = pause before it, feint = cut the combo before it). A fifth scripted archetype (-ParryReader)
+commits to a parry timed to each blow's normal tempo and is left open for 0.4 s when it catches nothing; it waits for the
+boss (attacks only to counter a parry, or after 1.5 s without a boss attack). mk0..mk28 are copies of xk0..xk28 (no mix table:
 they play every first blow normally). A new version that loses clearly to its predecessor is retrained with another
 seed (up to 3 attempts), otherwise the chain stops. "Clearly worse" looks at the boss side only (the duel boss is
 what the player meets): the new boss's wins against the old opponent may trail the old boss's wins against the new
@@ -32,7 +34,7 @@ s.READER = True  # fifth scripted archetype: parries every blow at its normal te
 s.LOG = s.TRAINING / "selfplay_mk_log.md"
 s.prepare_base()
 s.log(f"\n## mk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from xk28 + mix-ups, 4 workers, 3600 rounds, power 1.8, "
-      "typed counters, scripted 0.6, GB3 DP4, parry reader, boss-side gate)")
+      "typed counters, scripted 0.6, GB3 DP4, patient parry reader, combo mix-ups, boss-side gate)")
 scripted_cache = {}
 
 

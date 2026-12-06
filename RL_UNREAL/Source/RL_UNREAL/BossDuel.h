@@ -193,6 +193,10 @@ private:
 	int32 MixPhase = 3; // 0 winding up, 1 holding, 2 released, 3 done
 	float MixHoldAt = -1.f;
 	float MixHit = 0.f;
+	/** Combo attacks with no wind-up to hold on the first blow: the mix-up acts on the second blow (delay = pause before it,
+	 *  feint = cut the combo before it), and a pull-back stops at MixFloor (past the first blow's window). */
+	bool bMixCombo = false;
+	float MixFloor = 0.05f;
 	float MixHold = 0.f;
 	double MixT0 = 0.0;
 	int32 BossGroup = 0;
@@ -206,5 +210,8 @@ private:
 	double ReaderRecoverUntil = 0.0;
 	int32 ReaderHitsAtPress = 0;
 	int32 ReaderWhiffs = 0;
+	/** The reader waits for the boss: it only attacks to counter a parry or once the boss has not attacked for 1.5 s. */
+	bool bReaderCounter = false;
+	double ReaderBossSeenAt = 0.0;
 	void UpdateMix(double Now);
 };

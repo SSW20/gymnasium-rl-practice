@@ -262,6 +262,8 @@ void ABossDuel::ResetRound()
 	OpponentCue = 0;
 	ReaderCheckAt = -1.0;
 	ReaderRecoverUntil = 0.0;
+	bReaderCounter = false;
+	ReaderBossSeenAt = 0.0;
 	ReaderWhiffs = 0;
 	FMemory::Memzero(OppReaction, sizeof(OppReaction));
 	LastDefense = 0;
@@ -435,8 +437,20 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			BossGroup = Group;
 			Mix = 0;
 			MixPhase = 3;
-			MixHit = UpcomingHit(Montage, 0.f);
+			float FirstEnd = 0.f;
+			MixHit = UpcomingHit(Montage, 0.f, nullptr, &FirstEnd);
 			MixHoldAt = MixHit > 0.f ? MixHit - 0.2f : -1.f;
+			bMixCombo = false;
+			MixFloor = 0.05f;
+			const float SecondHit = MixHit > 0.f ? UpcomingHit(Montage, FirstEnd + 0.001f) : 0.f;
+			if (MixHoldAt < 0.2f && SecondHit > FirstEnd)
+			{
+				// Quick first blow of a combo: the mix-up acts on the second blow.
+				bMixCombo = true;
+				MixHit = SecondHit;
+				MixFloor = FirstEnd + 0.05f;
+				MixHoldAt = FMath::Max(SecondHit - 0.2f, FirstEnd);
+			}
 		}
 		if (bRepeatRead && Group != 0)
 		{
@@ -629,6 +643,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		GuardUntil = -1;
 	}
 	const bool bReader = bParryReader && OpponentArchetype == 4;
+	if (bBossAttackingNow) ReaderBossSeenAt = Now;
 	if (bReader && ReaderCheckAt >= 0.0 && Now >= ReaderCheckAt)
 	{
 		ReaderCheckAt = -1.0;
@@ -642,7 +657,11 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			++ReaderWhiffs;
 			UE_LOG(LogTemp, Display, TEXT("ParryReader round=%d whiff=%d"), Round + 1, ReaderWhiffs);
 		}
-		else NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + 0.05); // parried: counter at once
+		else
+		{
+			NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + 0.05); // parried: counter at once
+			bReaderCounter = true;
+		}
 	}
 	if (Opponent->bGroggy || Animation(*Opponent)->GetCurrentActiveMontage()) return;
 	const FVector Toward = (Boss->GetActorLocation() - Opponent->GetActorLocation()).GetSafeNormal2D();
@@ -816,8 +835,9 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	{
 		MoveFighter(*Opponent, Toward, (bDefenseStudy || bSplitScenarios ? StudyChaseSpeed : 220.f) * DeltaSeconds);
 	}
-	else if (Now >= NextOpponentAttack)
+	else if (Now >= NextOpponentAttack && (!bReader || bReaderCounter || Now - ReaderBossSeenAt > 1.5))
 	{
+		bReaderCounter = false;
 		static const TCHAR* RuleMoves[] = {TEXT("Attack04"), TEXT("Attack05"), TEXT("Attack06")};
 		if (bDefenseStudy)
 		{
@@ -1231,11 +1251,11 @@ void ABossDuel::UpdateMix(double Now)
 		else
 		{
 			// Feint: pull back for 0.3 s (or to the clip's start), then let the attack go.
-			if (Now - MixT0 < 0.3 && Position > 0.05f) return;
+			if (Now - MixT0 < 0.3 && Position > MixFloor) return;
 			BossAnim->Montage_Stop(0.3f, Playing);
 			ChainEnds.Reset();
 		}
-		UE_LOG(LogTemp, Display, TEXT("BossMix round=%d kind=%d at=%.2f"), Round + 1, Mix, Position);
+		UE_LOG(LogTemp, Display, TEXT("BossMix round=%d kind=%d combo=%d at=%.2f"), Round + 1, Mix, bMixCombo ? 1 : 0, Position);
 		MixPhase = 3;
 		return;
 	}

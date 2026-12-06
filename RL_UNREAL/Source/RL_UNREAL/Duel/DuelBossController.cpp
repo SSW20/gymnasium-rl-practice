@@ -235,7 +235,8 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		const int32 Force = CVarDuelBossMixForce.GetValueOnGameThread();
 		// A trained mix table (the mk chain) decides the first blow of attacks with a wind-up to hold, like in training:
 		// row {distance band, player's last reaction, player habit, attack group}, greedy (ties: normal).
-		const bool bTable = bOpener && Force < 0 && MixTable.Num() == 4 * 4 * 3 * 8 * 3 && CVarDuelBossMixTable.GetValueOnGameThread() != 0;
+		// Combos with a quick first blow: the table decides their second blow (delay -> combo pause, feint -> combo cut).
+		const bool bTable = (bOpener || bCombo) && Force < 0 && MixTable.Num() == 4 * 4 * 3 * 8 * 3 && CVarDuelBossMixTable.GetValueOnGameThread() != 0;
 		if (bTable && CVarDuelBossMix.GetValueOnGameThread() != 0 && Hit > 0.f && Ordinal == 0)
 		{
 			const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
@@ -244,6 +245,7 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 			for (int32 K = 1; K < 3; ++K)
 				if (MixTable[Row + K] > MixTable[Row + Mix]) Mix = K;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixtable row=%d values=%.3f/%.3f/%.3f"), Row / 3, MixTable[Row], MixTable[Row + 1], MixTable[Row + 2]);
+			if (!bOpener && Mix != 0) Mix = Mix == 1 ? 4 : 3;
 		}
 		else if (CVarDuelBossMix.GetValueOnGameThread() != 0 && Hit > 0.f && Ordinal == 0 && (bOpener || bCombo))
 		{
@@ -270,7 +272,7 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		}
 		if (Mix >= 3)
 		{
-			MixOrdinal = FMath::RandRange(1, Hits.Num() - 1);
+			MixOrdinal = bTable ? 1 : FMath::RandRange(1, Hits.Num() - 1);
 			MixFloor = Hits[MixOrdinal - 1].Y + 0.05f;
 		}
 		// Hold at the cocked pose before the blow, or right where the previous blow's window closes when they follow tightly.
