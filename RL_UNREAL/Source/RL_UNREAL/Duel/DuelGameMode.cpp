@@ -33,6 +33,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 
+static TAutoConsoleVariable<FString> CVarDuelBossStats(TEXT("duel.BossStats"), TEXT("7.5,15,150"), TEXT("Boss health, posture and stamina at spawn (\"HP,posture,stamina\"; the trained tables saw 5,10,100)."));
+static TAutoConsoleVariable<FString> CVarDuelPlayerStats(TEXT("duel.PlayerStats"), TEXT("4,8,80"), TEXT("Player health, posture and stamina at spawn (\"HP,posture,stamina\")."));
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelGodPosture(TEXT("duel.GodPosture"), 1, TEXT("With duel.God: 1 refill posture too; 0 health only (posture breaks and deflects still happen)."));
 static TAutoConsoleVariable<float> CVarDuelFixedStep(TEXT("duel.FixedStep"), 0.f,
@@ -158,6 +160,23 @@ void ADuelGameMode::SpawnBoss()
 	BossBrain = GetWorld()->SpawnActor<ADuelBossController>(Parameters);
 	if (BossBrain) BossBrain->Possess(Boss);
 	if (ACombatCharacter* Player = PlayerCharacter()) DuelRules::Prepare(*Player);
+	// Per-side health, posture and stamina (duel.BossStats / duel.PlayerStats: "HP,posture,stamina").
+	const auto Apply = [](ACombatCharacter* Fighter, DuelRules::FFighterLog& Log, const FString& Stats)
+	{
+		TArray<FString> Parts;
+		Stats.ParseIntoArray(Parts, TEXT(","));
+		const auto Value = [&Parts](int32 I, float Default) { return Parts.IsValidIndex(I) ? FMath::Max(0.5f, FCString::Atof(*Parts[I])) : Default; };
+		if (Fighter)
+		{
+			Fighter->SetDuelHP(Value(0, 5.f));
+			Fighter->MaxPosture = Value(1, 10.f);
+			Fighter->Posture = Fighter->MaxPosture;
+		}
+		Log.StaminaMax = Log.Stamina = Value(2, 100.f);
+	};
+	Apply(Boss, BossLog, CVarDuelBossStats.GetValueOnGameThread());
+	Apply(PlayerCharacter(), PlayerLog, CVarDuelPlayerStats.GetValueOnGameThread());
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric stats boss=%s player=%s"), *CVarDuelBossStats.GetValueOnGameThread(), *CVarDuelPlayerStats.GetValueOnGameThread());
 }
 
 void ADuelGameMode::Tick(float DeltaSeconds)
@@ -268,7 +287,7 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	if (CVarDuelGod.GetValueOnGameThread() != 0)
 		for (ACombatCharacter* Fighter : {Player, Boss.Get()})
 		{
-			if (Fighter->GetHealthForShowcase() < 5.f) Fighter->SetDuelHP(5.f);
+			if (Fighter->GetHealthForShowcase() < Fighter->GetDuelMaxHP()) Fighter->SetDuelHP(Fighter->GetDuelMaxHP());
 			if (!Fighter->bGroggy && CVarDuelGodPosture.GetValueOnGameThread() != 0) Fighter->Posture = Fighter->MaxPosture;
 		}
 	// Stamina: regeneration, and the guard break of a block that emptied it (applied here, after the guard contact is done).

@@ -20,6 +20,7 @@
 #include "Misc/Paths.h"
 #include "GameFramework/WorldSettings.h"
 #include "Animation/AnimMontage.h"
+#include "AnimNotifyState_AttackTrace.h"
 
 using namespace DuelRules;
 
@@ -35,6 +36,9 @@ static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFol
 static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
 static TAutoConsoleVariable<float> CVarDuelPlayerRecoveryCancel(TEXT("duel.PlayerRecoveryCancel"), 0.35f,
 	TEXT("Montage seconds after an attack's last hit window from which the player can cut the rest (attack, dodge, guard, move); -1 = never (training)."));
+static TAutoConsoleVariable<float> CVarDuelClickComboGrace(TEXT("duel.ClickComboGrace"), 0.1f,
+	TEXT("Left-click combo: montage seconds after a blow's hit window during which a click still carries on to the next blow; then the combo stops."));
+static TAutoConsoleVariable<float> CVarDuelClickComboBlend(TEXT("duel.ClickComboBlend"), 0.35f, TEXT("Left-click combo: blend out when it stops after a blow (s)."));
 static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"), 0.35f,
 	TEXT("An attack or dodge pressed while the player is still busy is played as soon as the player is free, if that is within this many seconds (0 = presses while busy are dropped)."));
 static TAutoConsoleVariable<float> CVarDuelParryMotionLock(TEXT("duel.ParryMotionLock"), 0.35f,
@@ -536,6 +540,8 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 	}
 	else if (TimeToHit >= 0.5f) AutoReactAt = -1.0;
 
+	// Left-click combo: usually click on to the next blow (about 70% of blows).
+	if (ClickCombo.IsValid() && !bClickComboNext && AutoRandom.FRand() < 0.05f) AutoPressed.Add(EKeys::LeftMouseButton);
 	if (Now < AutoGuardUntil)
 	{
 		AutoDown.Add(EKeys::RightMouseButton);
@@ -594,6 +600,7 @@ void ADuelPlayerController::NoteBusyPress(ACombatCharacter& Fighter, int32 Actio
 	if (CVarDuelInputBuffer.GetValueOnGameThread() <= 0.f) return;
 	BufferedAction = Action;
 	BufferedDirection = Direction;
+	bBufferedClick = false;
 	BufferedAt = GetWorld()->GetTimeSeconds();
 }
 
@@ -613,7 +620,66 @@ void ADuelPlayerController::FlushBufferedPress(ACombatCharacter& Fighter)
 	const int32 Action = BufferedAction, Direction = BufferedDirection;
 	BufferedAt = -1.0;
 	const bool bDone = Action >= 0 ? Attack(Fighter, Action) : Dodge(Fighter, Direction);
+	if (bDone && bBufferedClick)
+		if (ADuelGameMode* Gm = Mode())
+		{
+			ClickCombo = Gm->PlayerLog.Attack.Get();
+			ClickComboBlow = 0;
+			bClickComboNext = false;
+		}
+	bBufferedClick = false;
 	if (bDone) UE_LOG(LogTemp, Display, TEXT("DuelMetric bufferplayed kind=%s wait=%.2f"), Action >= 0 ? TEXT("attack") : TEXT("dodge"), Age);
+}
+
+void ADuelPlayerController::StartClickCombo(ACombatCharacter& Fighter)
+{
+	ADuelGameMode* Gm = Mode();
+	UAnimInstance* Instance = Anim(Fighter);
+	if (!Gm) return;
+	if (ClickCombo.IsValid() && Instance && Instance->Montage_IsActive(ClickCombo.Get()) && Gm->PlayerLog.Attack.Get() == ClickCombo.Get())
+	{
+		bClickComboNext = true; // carry on to the next blow
+		return;
+	}
+	const double PressedAt = GetWorld()->GetTimeSeconds();
+	if (Attack(Fighter, 20 + FMath::RandRange(0, 2)))
+	{
+		ClickCombo = Gm->PlayerLog.Attack.Get();
+		ClickComboBlow = 0;
+		bClickComboNext = false;
+	}
+	else if (BufferedAt >= PressedAt) bBufferedClick = true; // buffered: adopted when it plays (FlushBufferedPress)
+}
+
+void ADuelPlayerController::UpdateClickCombo(ACombatCharacter& Fighter)
+{
+	UAnimMontage* Combo = ClickCombo.Get();
+	if (!Combo) return;
+	ADuelGameMode* Gm = Mode();
+	UAnimInstance* Instance = Anim(Fighter);
+	if (!Gm || !Instance || !Instance->Montage_IsActive(Combo) || Gm->PlayerLog.Attack.Get() != Combo) { ClickCombo.Reset(); return; }
+	// End of the current blow's hit window, and whether another blow follows.
+	float End = -1.f;
+	int32 Ordinal = 0;
+	bool bNext = false;
+	for (const FAnimNotifyEvent& Event : Combo->Notifies)
+	{
+		if (!Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass)) continue;
+		if (Ordinal == ClickComboBlow) End = Event.GetTriggerTime() + Event.GetDuration();
+		else if (Ordinal > ClickComboBlow) bNext = true;
+		++Ordinal;
+	}
+	if (End < 0.f || !bNext) return; // the last blow plays out
+	if (Instance->Montage_GetPosition(Combo) < End + CVarDuelClickComboGrace.GetValueOnGameThread()) return;
+	if (bClickComboNext)
+	{
+		bClickComboNext = false;
+		++ClickComboBlow;
+		return;
+	}
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric clickcombo stop attack=%s after=%d"), *Combo->GetName(), ClickComboBlow + 1);
+	DuelMotion::Stop(Fighter, Combo, CVarDuelClickComboBlend.GetValueOnGameThread());
+	ClickCombo.Reset();
 }
 
 bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
@@ -973,6 +1039,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	}
 
 	UpdateAttackHoming(*Fighter, DeltaSeconds);
+	UpdateClickCombo(*Fighter);
 
 	// Guard: hold the right mouse button; pressing it again after a hit or an attack re-enters the guard.
 	if (KeyPressed(EKeys::RightMouseButton)) { bGuardHeld = true; Guard(*Fighter); }
@@ -986,8 +1053,9 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	FlushBufferedPress(*Fighter);
 	if (KeyPressed(EKeys::SpaceBar)) Dodge(*Fighter, KeyDown(EKeys::A) ? 1 : KeyDown(EKeys::D) ? 2 : 0);
 
-	// Attacks: the same 18 openers the boss picks from.
-	if (KeyPressed(EKeys::LeftMouseButton)) { Attack(*Fighter, 8 + (LightIndex++ % 4)); }
+	// Attacks: the same 18 openers the boss picks from. Left click: a combo, one blow per click (UpdateClickCombo).
+	if (KeyPressed(EKeys::LeftMouseButton)) StartClickCombo(*Fighter);
+	if (KeyPressed(EKeys::G)) { Attack(*Fighter, 8 + (LightIndex++ % 4)); }
 	if (KeyPressed(EKeys::E))
 	{
 		// Heavy: the next special attack in the cycle that is not cooling down (duel.SPCooldown).

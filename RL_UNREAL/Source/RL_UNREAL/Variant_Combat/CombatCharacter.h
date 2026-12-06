@@ -442,6 +442,10 @@ public:
 	bool PressAttackParry();
 	float GetHealthForShowcase() const { return CurrentHP; }
 	void SetDuelHP(float Value) { MaxHP = Value; CurrentHP = Value; }
+	float GetDuelMaxHP() const { return MaxHP; }
+	/** Running totals of health / posture this fighter lost (the duel boss's live learning reads what each of its moves did). */
+	float DuelDamageTaken = 0.f;
+	float DuelPostureTaken = 0.f;
 	bool bInterruptOnHitInDuel = false;
 	// Set by the current move when its attacker and defender reactions have been paired.
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectedAttackerReaction;

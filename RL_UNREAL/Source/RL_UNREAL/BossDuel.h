@@ -196,6 +196,8 @@ private:
 	/** Combo attacks with no wind-up to hold on the first blow: the mix-up acts on the second blow (delay = pause before it,
 	 *  feint = cut the combo before it), and a pull-back stops at MixFloor (past the first blow's window). */
 	bool bMixCombo = false;
+	bool bMixSP = false;    // special attack: the mix-up is a longer charge (play: duel.SPCharge*)
+	bool bMixDodge = false; // dodge attack: never mixes
 	float MixFloor = 0.05f;
 	float MixHold = 0.f;
 	double MixT0 = 0.0;

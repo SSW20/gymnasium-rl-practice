@@ -9,9 +9,21 @@ class ACombatCharacter;
 class ADuelGameMode;
 class ADuelPlayerController;
 
+/** Live learning (duel.Adapt): what the boss learned about the player during play, on top of its trained tables. Kept
+ *  across restarts until the editor closes (duel.AdaptKeep), cleared by duel.AdaptReset. */
+struct FDuelAdaptMemory
+{
+	float Opening[23] = {};  // added to the opening table's value of each action (attacks 5..22)
+	int32 Worked[23] = {}, Failed[23] = {};
+	float Mix[3] = {};       // normal / delay / feint: how well each has worked (moves duel.MixTarget / MixFeintShare)
+	float Defense[5] = {};   // added to the defense table's value of take it / guard / dodge B L R
+	int32 Lessons = 0;
+	FString Model;
+};
+
 /**
  * AI controller of the duel boss. A Behavior Tree (built in code, see BuildTree) decides which branch runs, and each
- * branch asks this controller to look up the trained Q table (duel.BossModel, mk30 by default):
+ * branch asks this controller to look up the trained Q table (duel.BossModel, mk31 by default):
  *
  *   Selector "Boss"
  *     [Chain point]  -> Chain decision   (keep combo / cut / cut and back off / cut and strafe, after each hit window)
@@ -34,7 +46,7 @@ public:
 	/** Refreshes every frame (facing, attack tempo) even while the tree waits on a montage. */
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Tables to play: DuelAI/<duel.BossModel>_*.bin in the project folder (mk30), -BossTable=<path prefix> overrides. */
+	/** Tables to play: DuelAI/<duel.BossModel>_*.bin in the project folder (mk31), -BossTable=<path prefix> overrides. */
 	bool LoadTables();
 	void BuildTree();
 
@@ -62,9 +74,40 @@ public:
 	UFUNCTION() void OnBossParried(AActor* Attacker);
 	UFUNCTION() void OnPlayerParried(AActor* Attacker);
 
+	/** The boss's mind panel (duel.ShowMind): the last opening decision's best actions with their trained and learned values. */
+	struct FMindRow { int32 Action = 0; float Table = 0.f, Learned = 0.f; };
+	TArray<FMindRow> MindTop;
+	int32 MindChosen = -1;
+	FString MindState;
+	struct FLesson { FString Text; double At = 0.0; float Delta = 0.f; };
+	TArray<FLesson> Lessons; // newest last
+	static const FDuelAdaptMemory& Adapt();
+	static bool AdaptOn();
+	int32 Reactions(int32 Kind) const { return OppReaction[Kind]; }
+	int32 Habit() const { return OpponentHabit(); }
+	int32 MixShown() const { return MixPlayed; }
+	int32 MixCounted() const { return MixAttacks; }
+	/** duel.MixTarget / MixFeintShare moved by what the live learning saw of delays and feints. */
+	float EffectiveMixTarget() const;
+	float EffectiveFeintShare() const;
+
 private:
 	void Refresh();
-	int32 Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta);
+	int32 Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta, const float* Bias = nullptr);
+	/** Live learning: the outcome of the boss's last attack / defense, judged once it is over. */
+	void UpdateAdapt();
+	void ResolveAttack();
+	void ResolveDefense();
+	void AddLesson(const FString& Text, float Delta);
+	int32 PendAttack = -1, PendMix = 0;
+	TWeakObjectPtr<UAnimMontage> PendMontage;
+	double PendAt = 0.0;
+	float PendPlayerDamage = 0.f, PendPlayerPosture = 0.f, PendBossDamage = 0.f;
+	bool bPendParried = false;
+	int32 PendDefense = -1;
+	double PendDefenseAt = 0.0;
+	float PendDefenseDamage = 0.f, PendDefensePosture = 0.f;
+	bool bPendDefenseParried = false;
 	int32 OpponentHabit() const;
 	int32 BossLow() const;
 	void SampleReaction();

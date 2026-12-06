@@ -20,7 +20,75 @@ void ADuelHUD::StaminaBar(float X, float Y, float Width, const DuelRules::FFight
 	const bool bFlash = Now - Log.StaminaDeniedAt < 0.5 && FMath::Frac(Now * 6.0) < 0.5;
 	const bool bResting = Now < Log.StaminaRestUntil;
 	const FLinearColor Fill = bFlash ? FLinearColor(0.95f, 0.15f, 0.1f) : bResting ? FLinearColor(0.2f, 0.5f, 0.45f) : FLinearColor(0.3f, 0.85f, 0.7f);
-	Bar(X, Y, Width * 0.75f, Log.Stamina / DuelRules::MaxStamina(), Fill, 7.f);
+	Bar(X, Y, Width * 0.75f, Log.Stamina / DuelRules::MaxStamina(Log), Fill, 7.f);
+}
+
+void ADuelHUD::MindPanel(const ADuelBossController& Brain, float W)
+{
+	// What the boss weighs (trained table value + what it learned from this player), how it reads the player, and the
+	// lessons of its latest moves (green: worked, red: answered).
+	const float X = W - 470.f;
+	float Y = 140.f;
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X - 10.f, Y - 8.f, 460.f, 300.f);
+	const FLinearColor Title(1.f, 0.85f, 0.4f), Dim(0.75f, 0.75f, 0.75f), Text(0.95f, 0.95f, 0.95f);
+	const FLinearColor Good(0.4f, 1.f, 0.45f), Bad(1.f, 0.4f, 0.35f);
+	const auto Name = [](int32 Action)
+	{
+		static const TCHAR* Moves[] = {TEXT("wait"), TEXT("approach"), TEXT("retreat"), TEXT("strafe left"), TEXT("strafe right")};
+		FString N = Action < 5 ? Moves[Action] : DuelRules::OpeningAttacks[Action];
+		N.ReplaceInline(TEXT("_ALL"), TEXT(""));
+		return N;
+	};
+	DrawText(TEXT("BOSS MIND"), Title, X, Y, nullptr, 1.1f);
+	Y += 24.f;
+	DrawText(Brain.MindState, Dim, X, Y, nullptr, 0.85f);
+	Y += 20.f;
+	DrawText(TEXT("weighing            trained  learned   total"), Dim, X, Y, nullptr, 0.85f);
+	Y += 18.f;
+	const float Best = Brain.MindTop.Num() ? Brain.MindTop[0].Table + Brain.MindTop[0].Learned : 0.f;
+	for (const ADuelBossController::FMindRow& Row : Brain.MindTop)
+	{
+		const bool bChosen = Row.Action == Brain.MindChosen;
+		const float Total = Row.Table + Row.Learned;
+		DrawText(FString::Printf(TEXT("%s %s"), bChosen ? TEXT(">") : TEXT(" "), *Name(Row.Action)), bChosen ? Title : Text, X, Y, nullptr, 0.95f);
+		DrawText(FString::Printf(TEXT("%+.2f"), Row.Table), Text, X + 175.f, Y, nullptr, 0.95f);
+		DrawText(FString::Printf(TEXT("%+.2f"), Row.Learned), Row.Learned > 0.02f ? Good : Row.Learned < -0.02f ? Bad : Dim, X + 245.f, Y, nullptr, 0.95f);
+		DrawText(FString::Printf(TEXT("%+.2f"), Total), Text, X + 315.f, Y, nullptr, 0.95f);
+		// Bar: this action's total against the best one's.
+		const float Share = Best > 0.f ? FMath::Clamp(Total / Best, 0.f, 1.f) : Total >= Best ? 1.f : 0.3f;
+		DrawRect(bChosen ? FLinearColor(1.f, 0.8f, 0.3f, 0.8f) : FLinearColor(0.6f, 0.6f, 0.6f, 0.6f), X + 375.f, Y + 4.f, 60.f * Share, 8.f);
+		Y += 19.f;
+	}
+	Y += 6.f;
+	static const TCHAR* Habits[] = {TEXT("still reading you"), TEXT("you lean on guard / parry"), TEXT("you lean on dodging")};
+	DrawText(FString::Printf(TEXT("reads you: guard %d  dodge %d  nothing %d  -> %s"), Brain.Reactions(1), Brain.Reactions(2), Brain.Reactions(3),
+		Habits[FMath::Clamp(Brain.Habit(), 0, 2)]), Text, X, Y, nullptr, 0.85f);
+	Y += 18.f;
+	static IConsoleVariable* Target = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.MixTarget"));
+	static IConsoleVariable* Feint = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.MixFeintShare"));
+	DrawText(FString::Printf(TEXT("mix-ups %d/%d   aim %.0f%% (base %.0f%%)   feints %.0f%% (base %.0f%%)"), Brain.MixShown(), Brain.MixCounted(),
+		100.f * Brain.EffectiveMixTarget(), Target ? 100.f * Target->GetFloat() : 0.f, 100.f * Brain.EffectiveFeintShare(), Feint ? 100.f * Feint->GetFloat() : 0.f),
+		Text, X, Y, nullptr, 0.85f);
+	Y += 20.f;
+	// What it has learned most about its attacks.
+	const FDuelAdaptMemory& Memory = ADuelBossController::Adapt();
+	TArray<int32> Moves;
+	for (int32 A = 5; A < 23; ++A) if (FMath::Abs(Memory.Opening[A]) > 0.05f) Moves.Add(A);
+	Moves.Sort([&Memory](int32 L, int32 R) { return FMath::Abs(Memory.Opening[L]) > FMath::Abs(Memory.Opening[R]); });
+	FString Learned;
+	for (int32 I = 0; I < FMath::Min(3, Moves.Num()); ++I)
+		Learned += FString::Printf(TEXT("%s %+.2f (%d/%d)   "), *Name(Moves[I]), Memory.Opening[Moves[I]], Memory.Worked[Moves[I]], Memory.Worked[Moves[I]] + Memory.Failed[Moves[I]]);
+	DrawText(FString::Printf(TEXT("learned (%d lessons): %s"), Memory.Lessons, Learned.IsEmpty() ? TEXT("nothing yet") : *Learned), Dim, X, Y, nullptr, 0.8f);
+	Y += 20.f;
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (int32 I = Brain.Lessons.Num() - 1; I >= 0 && Y < 425.f; --I, Y += 17.f)
+	{
+		const ADuelBossController::FLesson& Lesson = Brain.Lessons[I];
+		FLinearColor Color = Lesson.Delta > 0.f ? Good : Bad;
+		Color.A = FMath::Clamp(1.f - float(Now - Lesson.At) / 12.f, 0.35f, 1.f);
+		const float Scale = Now - Lesson.At < 1.5 ? 1.0f : 0.85f; // the newest lesson pops briefly
+		DrawText(Lesson.Text, Color, X, Y, nullptr, Scale);
+	}
 }
 
 void ADuelHUD::DrawHUD()
@@ -40,13 +108,18 @@ void ADuelHUD::DrawHUD()
 	if (Boss && Player) const_cast<ADuelGameMode*>(Gm)->NoteDrawnGap(FVector::Dist2D(Boss->GetActorLocation(), Player->GetActorLocation()));
 	if (Boss)
 	{
-		DrawText(TEXT("BOSS  (tk23 Q-table, Behavior Tree)"), FLinearColor::White, W * 0.5f - BarWidth * 0.5f, 18.f, nullptr, 1.1f);
-		Bar(W * 0.5f - BarWidth * 0.5f, 44.f, BarWidth, Boss->GetHealthForShowcase() / FMath::Max(1.f, 5.f), FLinearColor(0.8f, 0.1f, 0.1f));
+		static IConsoleVariable* Model = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.BossModel"));
+		DrawText(FString::Printf(TEXT("BOSS  (%s Q-table%s, Behavior Tree)"), Model ? *Model->GetString() : TEXT("?"),
+			ADuelBossController::AdaptOn() ? TEXT(" + live learning") : TEXT("")), FLinearColor::White, W * 0.5f - BarWidth * 0.5f, 18.f, nullptr, 1.1f);
+		Bar(W * 0.5f - BarWidth * 0.5f, 44.f, BarWidth, Boss->GetHealthForShowcase() / FMath::Max(1.f, Boss->GetDuelMaxHP()), FLinearColor(0.8f, 0.1f, 0.1f));
 		Bar(W * 0.5f - BarWidth * 0.5f, 62.f, BarWidth, Boss->Posture / FMath::Max(1.f, Boss->MaxPosture), FLinearColor(0.95f, 0.7f, 0.1f));
 		if (DuelRules::StaminaOn(true)) StaminaBar(W * 0.5f - BarWidth * 0.5f, 80.f, BarWidth, Gm->BossLog);
 		if (Gm->BossBrain)
 			DrawText(Gm->BossBrain->LastDecision, FLinearColor(1.f, 0.9f, 0.4f), W * 0.5f - BarWidth * 0.5f, 94.f, nullptr, 1.0f);
 	}
+	static IConsoleVariable* ShowMind = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.ShowMind"), 1,
+		TEXT("1: the boss's mind panel (top right): what it weighs for its next move (trained value + what it learned from you), how it reads you, and its latest lessons."));
+	if (Boss && Gm->BossBrain && ShowMind->GetInt() != 0) MindPanel(*Gm->BossBrain, W);
 	if (Controller_ && Boss)
 	{
 		// Lock-on indicator: a label under the boss bars, and a diamond over the boss while the lock is on.
@@ -92,7 +165,7 @@ void ADuelHUD::DrawHUD()
 	if (Player)
 	{
 		DrawText(TEXT("PLAYER"), FLinearColor::White, 30.f, H - 104.f, nullptr, 1.1f);
-		Bar(30.f, H - 76.f, BarWidth, Player->GetHealthForShowcase() / 5.f, FLinearColor(0.15f, 0.75f, 0.2f));
+		Bar(30.f, H - 76.f, BarWidth, Player->GetHealthForShowcase() / FMath::Max(1.f, Player->GetDuelMaxHP()), FLinearColor(0.15f, 0.75f, 0.2f));
 		Bar(30.f, H - 58.f, BarWidth, Player->Posture / FMath::Max(1.f, Player->MaxPosture), FLinearColor(0.95f, 0.7f, 0.1f));
 		if (DuelRules::StaminaOn(false)) StaminaBar(30.f, H - 40.f, BarWidth, Gm->PlayerLog);
 		// Special attacks (E cycles them): slots with a cooldown show a draining dark bar and the seconds left.
@@ -109,7 +182,7 @@ void ADuelHUD::DrawHUD()
 			DrawText(Label, Left > 0.f ? FLinearColor(1.f, 0.6f, 0.6f) : FLinearColor(0.9f, 0.95f, 1.f), X + 4.f, H - 102.f, nullptr, 0.85f);
 		}
 	}
-	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB light | E heavy | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | Enter restart"),
+	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB combo (click on to continue) | G light | E special (SP) | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | Enter restart"),
 		FLinearColor(1.f, 1.f, 1.f, 0.75f), 30.f, H - 20.f, nullptr, 0.85f);
 	if (Controller && !Controller->LastActionText.IsEmpty())
 		DrawText(FString(TEXT("You: ")) + Controller->LastActionText, FLinearColor(0.6f, 1.f, 0.6f), 30.f, H - 126.f, nullptr, 1.0f);

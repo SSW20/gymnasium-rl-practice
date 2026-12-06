@@ -839,6 +839,7 @@ void ACombatCharacter::ReturnToGuardAfter(UAnimInstance& Anim, UAnimMontage* Mon
 void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, float BreakStart, float BreakRate)
 {
 	if (bGroggy || Amount <= 0 || CurrentHP <= 0) return;
+	DuelPostureTaken += FMath::Min(Amount, Posture);
 	Posture = FMath::Max(0.f, Posture - Amount);
 	if (Posture > 0) return;
 	bGroggy = true;
@@ -1008,6 +1009,7 @@ float ACombatCharacter::TakeDamage(float Damage, struct FDamageEvent const& Dama
 	// reduce the current HP
 	Damage = FMath::Clamp(Damage, 0.f, CurrentHP);
 	CurrentHP -= Damage;
+	DuelDamageTaken += Damage;
 
 	// have we run out of HP?
 	if (CurrentHP <= 0.0f)
