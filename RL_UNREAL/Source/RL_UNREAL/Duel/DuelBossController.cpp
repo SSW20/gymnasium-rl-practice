@@ -87,6 +87,25 @@ static TAutoConsoleVariable<float> CVarDuelParryRecoil(TEXT("duel.ParryRecoil"),
 static TAutoConsoleVariable<float> CVarDuelBossMinWindupRate(TEXT("duel.BossMinWindupRate"), 0.6f, TEXT("Slowest the BossMinReact stretch plays a wind-up (was 0.25: quick openers read as slow motion)."));
 static TAutoConsoleVariable<float> CVarDuelBossMinReact(TEXT("duel.BossMinReact"), 0.5f, TEXT("Real seconds from the start of a boss attack to its first hit at least (the wind-up of quick openers is stretched)."));
 
+// Live learning: during play the boss judges every attack and defense it made (hit you, guarded, parried, punished, missed)
+// and adds what it learned to its trained table values, so a move the player keeps answering loses its pull and one that
+// keeps landing gains it. Delays and feints are judged too: those that work raise duel.MixTarget / MixFeintShare.
+static TAutoConsoleVariable<int32> CVarDuelAdapt(TEXT("duel.Adapt"), 1, TEXT("1: the boss learns from the player during play (its table values plus what each of its moves did)."));
+static TAutoConsoleVariable<float> CVarDuelAdaptRate(TEXT("duel.AdaptRate"), 0.3f, TEXT("Live learning: value change per judged move (outcome -1..+1 times this; the trained tables' best and second best differ by about 0.15-0.7)."));
+static TAutoConsoleVariable<float> CVarDuelAdaptMax(TEXT("duel.AdaptMax"), 1.5f, TEXT("Live learning: largest learned value up or down."));
+static TAutoConsoleVariable<float> CVarDuelAdaptDecay(TEXT("duel.AdaptDecay"), 0.97f, TEXT("Live learning: every judged move, all learned values shrink by this factor (old lessons fade, so a changed habit is relearned)."));
+static TAutoConsoleVariable<float> CVarDuelAdaptMixGain(TEXT("duel.AdaptMixGain"), 0.15f, TEXT("Live learning: how far delays / feints that work (vs normal attacks) move duel.MixTarget and MixFeintShare."));
+static TAutoConsoleVariable<int32> CVarDuelAdaptKeep(TEXT("duel.AdaptKeep"), 1, TEXT("1: what the boss learned carries over restarts (until the editor closes); 0: every bout starts fresh."));
+static FAutoConsoleCommand CmdDuelAdaptReset(TEXT("duel.AdaptReset"), TEXT("Forget what the boss learned about the player."), FConsoleCommandDelegate::CreateLambda([]()
+{
+	const_cast<FDuelAdaptMemory&>(ADuelBossController::Adapt()) = FDuelAdaptMemory();
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt reset"));
+}));
+
+namespace { FDuelAdaptMemory GAdapt; }
+const FDuelAdaptMemory& ADuelBossController::Adapt() { return GAdapt; }
+bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0; }
+
 using namespace DuelRules;
 
 namespace
@@ -196,6 +215,8 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	FParse::Value(FCommandLine::Get(), TEXT("BossRate="), AttackRate);
 	bTablesLoaded = LoadTables();
 	if (!bTablesLoaded) return;
+	const FString Model = CVarDuelBossModel.GetValueOnGameThread();
+	if (CVarDuelAdaptKeep.GetValueOnGameThread() == 0 || GAdapt.Model != Model) { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; }
 	FrozenUntil = GetWorld()->GetTimeSeconds() + StartFreezeSeconds;
 	NextDecision = FrozenUntil + 0.6;
 	BuildTree();
@@ -208,6 +229,7 @@ void ADuelBossController::Tick(float DeltaSeconds)
 	if (bTablesLoaded && Boss.IsValid())
 	{
 		Refresh();
+		UpdateAdapt();
 		UpdateLocomotion();
 		UpdateStance();
 	}
@@ -258,8 +280,8 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 			// a combo cut short before its second blow shows none) is below the target.
 			const int32 Picked = Mix;
 			if (Mix != 0)
-				Mix = MixPlayed >= CVarDuelMixTarget.GetValueOnGameThread() * MixAttacks ? 0
-					: FMath::FRand() < CVarDuelMixFeintShare.GetValueOnGameThread() ? 2 : 1;
+				Mix = MixPlayed >= EffectiveMixTarget() * MixAttacks ? 0
+					: FMath::FRand() < EffectiveFeintShare() ? 2 : 1;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixpick picked=%d played=%d share=%d/%d"), Picked, Mix, MixPlayed, MixAttacks);
 			if (!bOpener && Mix != 0) Mix = Mix == 1 ? 4 : 3;
 		}
@@ -316,6 +338,7 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		MixPhase = 1;
 		MixT0 = Now;
 		++MixPlayed;
+		if (PendAttack >= 0) PendMix = MixFeintLike() ? 2 : 1;
 		MixHold = bMixCharge ? FMath::FRandRange(CVarDuelSPChargeMin.GetValueOnGameThread(), CVarDuelSPChargeMax.GetValueOnGameThread())
 			: !MixFeintLike() ? FMath::FRandRange(CVarDuelDelayMin.GetValueOnGameThread(), CVarDuelDelayMax.GetValueOnGameThread()) : CVarDuelFeintHold.GetValueOnGameThread();
 		BossAnim.Montage_SetPlayRate(&Attack, CVarDuelMixHoldRate.GetValueOnGameThread());
@@ -434,7 +457,10 @@ void ADuelBossController::OnBossParried(AActor* Attacker)
 	// The boss parried the player.
 	ADuelGameMode* Gm = Mode();
 	if (Gm && Player.IsValid() && Boss.IsValid())
+	{
 		ResolveParry(*GetWorld(), Gm, *Boss.Get(), *Player.Get(), Gm->PlayerLog.Attack.Get(), PlayerRecoilTimer, TEXT("boss"));
+		bPendDefenseParried = true;
+	}
 }
 
 void ADuelBossController::OnPlayerParried(AActor* Attacker)
@@ -443,6 +469,7 @@ void ADuelBossController::OnPlayerParried(AActor* Attacker)
 	ADuelGameMode* Gm = Mode();
 	if (!Gm || !Boss.IsValid() || !Player.IsValid()) return;
 	ResolveParry(*GetWorld(), Gm, *Player.Get(), *Boss.Get(), Gm->BossLog.Attack.Get(), BossRecoilTimer, TEXT("player"));
+	bPendParried = true;
 	if (!Player->bParryKeepsAttack) NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
 }
 
@@ -679,15 +706,17 @@ bool ADuelBossController::IsThreat()
 	return true;
 }
 
-int32 ADuelBossController::Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta)
+int32 ADuelBossController::Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta, const float* Bias)
 {
-	// Same lookup as the Python learner's greedy choice, random among ties (unvisited rows are all zero).
+	// Same lookup as the Python learner's greedy choice, random among ties (unvisited rows are all zero); Bias: what the live
+	// learning added to each action.
+	const auto Value = [&](int32 A) { return Table[Base + A] + (Bias ? Bias[A] : 0.f); };
 	float Best = -FLT_MAX;
 	for (int32 A = 0; A < Count; ++A)
-		if (Mask[A]) Best = FMath::Max(Best, Table[Base + A]);
+		if (Mask[A]) Best = FMath::Max(Best, Value(A));
 	TArray<int32, TInlineAllocator<23>> Ties;
 	for (int32 A = 0; A < Count; ++A)
-		if (Mask[A] && Table[Base + A] >= Best - Delta) Ties.Add(A);
+		if (Mask[A] && Value(A) >= Best - Delta) Ties.Add(A);
 	return Ties.Num() ? Ties[Random.RandRange(0, Ties.Num() - 1)] : 0;
 }
 
@@ -734,7 +763,16 @@ void ADuelBossController::DoDefend()
 	ADuelGameMode* StaminaGm = Mode();
 	const bool bWinded = StaminaGm && !HasStamina(StaminaGm->BossLog, true);
 	if (bWinded) Mask[2] = Mask[3] = Mask[4] = false;
-	const int32 Action = Choose(Defense, Row, 5, Mask, 0.f);
+	const int32 Action = Choose(Defense, Row, 5, Mask, 0.f, AdaptOn() ? GAdapt.Defense : nullptr);
+	if (AdaptOn() && PendDefense < 0)
+	{
+		// Judged 0.9 s later (ResolveDefense): parried the player, took the blow, or came out clean.
+		PendDefense = Action;
+		PendDefenseAt = Now;
+		PendDefenseDamage = Boss->DuelDamageTaken;
+		PendDefensePosture = Boss->DuelPostureTaken;
+		bPendDefenseParried = false;
+	}
 	PlayerHpAtDecision = Player->GetHealthForShowcase();
 	Move = 0;
 	NextDecision = Now + DecisionInterval;
@@ -772,7 +810,23 @@ void ADuelBossController::DoOpening()
 		DenyStamina(GetWorld(), Gm->BossLog, TEXT("boss"), TEXT("attack"));
 	}
 	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
-	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	const float* Learned = AdaptOn() ? GAdapt.Opening : nullptr;
+	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta, Learned);
+	{
+		// Mind panel: the three best legal actions of this row, trained value + learned value.
+		TArray<FMindRow> Rows;
+		for (int32 A = 0; A < 23; ++A)
+			if (Mask[A]) Rows.Add({A, Opening[Row + A], Learned ? Learned[A] : 0.f});
+		Rows.Sort([](const FMindRow& X, const FMindRow& Y) { return X.Table + X.Learned > Y.Table + Y.Learned; });
+		Rows.SetNum(FMath::Min(3, Rows.Num()));
+		MindTop = Rows;
+		static const TCHAR* Bands[] = {TEXT("close"), TEXT("mid"), TEXT("far"), TEXT("very far")};
+		static const TCHAR* Cues[] = {TEXT("-"), TEXT("guarded"), TEXT("dodged"), TEXT("took it")};
+		static const TCHAR* Phases[] = {TEXT("idle"), TEXT("idle, far"), TEXT("-"), TEXT("-"), TEXT("guarding"), TEXT("winding up"),
+			TEXT("swinging"), TEXT("recovering"), TEXT("-"), TEXT("groggy")};
+		MindState = FString::Printf(TEXT("you: %s, %s | last answer: %s%s"), Bands[Band], Phases[FMath::Clamp(Phase, 0, 9)],
+			Cues[FMath::Clamp(OpponentCue, 0, 3)], BossLow() % 2 ? TEXT(" | my posture low") : TEXT(""));
+	}
 	if (!Cooling.IsEmpty())
 	{
 		int32 Wanted = 0;
@@ -792,9 +846,114 @@ void ADuelBossController::DoOpening()
 	static const TCHAR* Moves[] = {TEXT("wait"), TEXT("approach"), TEXT("retreat"), TEXT("strafe left"), TEXT("strafe right")};
 	LastDecision = FString::Printf(TEXT("opening: %s%s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action], bWinded ? TEXT("  (catching breath)") : TEXT(""));
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=0 action=%d (%s) band=%d cue=%d phase=%d low=%d"), Action, *LastDecision, Band, OpponentCue, Phase, BossLow());
+	MindChosen = Action;
 	if (Action < 5) Move = Action;
-	else if (PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate) && StaminaOn(true))
-		{ SpendStamina(GetWorld(), Gm->BossLog, AttackStaminaCost(Action, 1)); Gm->BossLog.StaminaCharged = 0; }
+	else if (PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate))
+	{
+		if (StaminaOn(true)) { SpendStamina(GetWorld(), Gm->BossLog, AttackStaminaCost(Action, 1)); Gm->BossLog.StaminaCharged = 0; }
+		if (AdaptOn())
+		{
+			// Judged when the attack is over (ResolveAttack).
+			if (PendAttack >= 0) ResolveAttack();
+			PendAttack = Action;
+			PendMix = 0;
+			PendMontage = Gm->BossLog.Attack;
+			PendAt = Now;
+			PendPlayerDamage = Player->DuelDamageTaken;
+			PendPlayerPosture = Player->DuelPostureTaken;
+			PendBossDamage = Boss->DuelDamageTaken;
+			bPendParried = false;
+		}
+	}
+}
+
+float ADuelBossController::EffectiveMixTarget() const
+{
+	const float Base = CVarDuelMixTarget.GetValueOnGameThread();
+	if (!AdaptOn()) return Base;
+	const float Lift = 0.5f * (GAdapt.Mix[1] + GAdapt.Mix[2]) - GAdapt.Mix[0];
+	return FMath::Clamp(Base + CVarDuelAdaptMixGain.GetValueOnGameThread() * Lift, 0.15f, 0.55f);
+}
+
+float ADuelBossController::EffectiveFeintShare() const
+{
+	const float Base = CVarDuelMixFeintShare.GetValueOnGameThread();
+	if (!AdaptOn()) return Base;
+	return FMath::Clamp(Base + 1.5f * CVarDuelAdaptMixGain.GetValueOnGameThread() * (GAdapt.Mix[2] - GAdapt.Mix[1]), 0.1f, 0.9f);
+}
+
+void ADuelBossController::AddLesson(const FString& Text, float Delta)
+{
+	Lessons.Add({Text, GetWorld()->GetTimeSeconds(), Delta});
+	if (Lessons.Num() > 5) Lessons.RemoveAt(0);
+	++GAdapt.Lessons;
+}
+
+void ADuelBossController::UpdateAdapt()
+{
+	if (!Boss.IsValid() || !Player.IsValid()) return;
+	const double T = GetWorld()->GetTimeSeconds();
+	const bool bOver = Boss->GetHealthForShowcase() <= 0.f || Player->GetHealthForShowcase() <= 0.f;
+	if (PendAttack >= 0)
+	{
+		UAnimInstance* Instance = Anim(*Boss.Get());
+		const bool bPlaying = Instance && PendMontage.IsValid() && Instance->Montage_IsPlaying(PendMontage.Get());
+		if (bOver || !bPlaying || T - PendAt > 6.0) ResolveAttack();
+	}
+	if (PendDefense >= 0 && (bOver || T - PendDefenseAt > 0.9)) ResolveDefense();
+}
+
+void ADuelBossController::ResolveAttack()
+{
+	// Outcome of the attack from its start to its end (recovery included): +1 it hit the player, +0.3 it was guarded (posture),
+	// -1 the player parried it, -1 the player hit the boss meanwhile (punished), else -0.4 dodged / -0.2 missed.
+	const int32 Action = PendAttack;
+	PendAttack = -1;
+	if (Action < 5 || !Boss.IsValid() || !Player.IsValid()) return;
+	const ADuelPlayerController* PlayerController = Cast<ADuelPlayerController>(Player->GetController());
+	const bool bHit = Player->DuelDamageTaken - PendPlayerDamage > 0.01f;
+	const bool bGuarded = Player->DuelPostureTaken - PendPlayerPosture > 0.01f;
+	const bool bPunished = Boss->DuelDamageTaken - PendBossDamage > 0.01f;
+	const bool bDodged = PlayerController && PlayerController->LastDodgeAt >= PendAt;
+	float Outcome = bHit ? 1.f : bGuarded ? 0.3f : 0.f;
+	if (bPendParried) Outcome -= 1.f;
+	if (bPunished) Outcome -= 1.f;
+	FString Why = bPendParried ? TEXT("parried") : bPunished ? TEXT("punished") : bHit ? TEXT("hit you") : bGuarded ? TEXT("guarded") : TEXT("");
+	if (Outcome == 0.f && Why.IsEmpty()) { Outcome = bDodged ? -0.4f : -0.2f; Why = bDodged ? TEXT("dodged") : TEXT("missed"); }
+	Outcome = FMath::Clamp(Outcome, -1.5f, 1.f);
+	const float Rate = CVarDuelAdaptRate.GetValueOnGameThread(), Max = CVarDuelAdaptMax.GetValueOnGameThread();
+	const float Decay = CVarDuelAdaptDecay.GetValueOnGameThread();
+	for (float& V : GAdapt.Opening) V *= Decay;
+	for (float& V : GAdapt.Mix) V *= Decay;
+	const float Before = GAdapt.Opening[Action];
+	GAdapt.Opening[Action] = FMath::Clamp(Before + Rate * Outcome, -Max, Max);
+	GAdapt.Mix[PendMix] = FMath::Clamp(GAdapt.Mix[PendMix] + Rate * Outcome, -Max, Max);
+	++(Outcome > 0.f ? GAdapt.Worked : GAdapt.Failed)[Action];
+	static const TCHAR* Kinds[] = {TEXT(""), TEXT(" (delay)"), TEXT(" (feint)")};
+	FString Name = OpeningAttacks[Action];
+	Name.ReplaceInline(TEXT("_ALL"), TEXT(""));
+	const float Delta = GAdapt.Opening[Action] - Before * Decay;
+	AddLesson(FString::Printf(TEXT("%s%s %s  %+.2f"), *Name, Kinds[PendMix], *Why, Delta), Delta);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=attack action=%d mix=%d why=%s outcome=%.2f value=%.2f target=%.2f feint=%.2f"),
+		Action, PendMix, *Why, Outcome, GAdapt.Opening[Action], EffectiveMixTarget(), EffectiveFeintShare());
+}
+
+void ADuelBossController::ResolveDefense()
+{
+	// +1 the boss parried the player, -1 it was hit, -0.5 its guard took posture, +0.2 it came out clean.
+	const int32 Action = PendDefense;
+	PendDefense = -1;
+	if (!Boss.IsValid()) return;
+	const bool bHit = Boss->DuelDamageTaken - PendDefenseDamage > 0.01f;
+	const bool bWorn = Boss->DuelPostureTaken - PendDefensePosture > 0.01f;
+	const float Outcome = bPendDefenseParried ? 1.f : bHit ? -1.f : bWorn ? -0.3f : 0.2f;
+	const float Rate = CVarDuelAdaptRate.GetValueOnGameThread(), Max = CVarDuelAdaptMax.GetValueOnGameThread();
+	for (float& V : GAdapt.Defense) V *= CVarDuelAdaptDecay.GetValueOnGameThread();
+	GAdapt.Defense[Action] = FMath::Clamp(GAdapt.Defense[Action] + Rate * Outcome, -Max, Max);
+	static const TCHAR* Names[] = {TEXT("take it"), TEXT("guard"), TEXT("dodge back"), TEXT("dodge left"), TEXT("dodge right")};
+	const TCHAR* Why = bPendDefenseParried ? TEXT("parried you") : bHit ? TEXT("got hit") : bWorn ? TEXT("guard worn") : TEXT("safe");
+	if (Outcome != 0.2f) AddLesson(FString::Printf(TEXT("defense %s: %s  %+.2f"), Names[Action], Why, Rate * Outcome), Rate * Outcome);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=defense action=%d why=%s outcome=%.2f value=%.2f"), Action, Why, Outcome, GAdapt.Defense[Action]);
 }
 
 void ADuelBossController::UpdateLocomotion()
