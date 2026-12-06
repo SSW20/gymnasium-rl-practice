@@ -3,7 +3,8 @@
 Same environment as the xk chain (power 1.8, typed counters, scripted 0.6, GB3 DP4). New: -MixDecisions. Right after
 an opening attack starts, the boss picks how to play its first blow from a mix table (normal / delay: hold the cocked
 wind-up 0.35-0.7 s and snap out / feint: hold, pull back, let the attack go), learned together with the opening table.
-Only attacks with a wind-up to hold (first blow 0.4 s or later) ask. mk0..mk28 are copies of xk0..xk28 (no mix table:
+Only attacks with a wind-up to hold (first blow 0.4 s or later) ask. A fifth scripted archetype (-ParryReader)
+commits to a parry timed to each blow's normal tempo and is left open for 0.4 s when it catches nothing. mk0..mk28 are copies of xk0..xk28 (no mix table:
 they play every first blow normally). A new version that loses clearly to its predecessor is retrained with another
 seed (up to 3 attempts), otherwise the chain stops.
 Usage: python run_mk.py [count=5]
@@ -23,10 +24,11 @@ s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
 s.OPENING_ROUNDS = s.DEFENSE_ROUNDS = 3600
 s.WORKERS, s.MID_EVERY = 4, 600
 s.MIX = True
+s.READER = True  # fifth scripted archetype: parries every blow at its normal tempo, whiffs on delays and feints
 s.LOG = s.TRAINING / "selfplay_mk_log.md"
 s.prepare_base()
 s.log(f"\n## mk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from xk28 + mix-ups, 4 workers, 3600 rounds, power 1.8, "
-      "typed counters, scripted 0.6, GB3 DP4)")
+      "typed counters, scripted 0.6, GB3 DP4, parry reader)")
 current = max(28, max(int(p.name.split("_")[0][2:]) for p in s.MODELS.glob("mk*_opening_q.npy")))
 for _ in range(COUNT):
     new = current + 1

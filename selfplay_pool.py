@@ -49,6 +49,7 @@ EVAL_ROUNDS = 144
 WORKERS = 4  # parallel Unreal instances per training run (must divide the round counts)
 MIX = False  # -MixDecisions: the boss learns a mix-up table (normal / delay / feint of the first blow) with the opening table
 LAST_MIX = None  # mix table trained by the last train_step (MIX only)
+READER = False  # -ParryReader: fifth scripted archetype that parries every blow at its normal tempo (whiffs on delays / feints)
 
 sys.path.insert(0, str(ROOT))
 from export_tables import main as export_tables, expand_defense, expand_opening  # noqa: E402
@@ -86,7 +87,7 @@ def unreal_args(name, port, split_train, opp, mid_every=0, mid_rounds=0, worker=
             f"-ScenarioStride={workers}", f"-ScenarioOffset={worker}",
             f"-OppPoolDir={MODELS}", f"-OppPool={opp}",
             f"-SingleDamageScale={SP_SCALE}", f"-ComboDamageScale={COMBO_SCALE}", *(["-ComboRamp"] if RAMP else []), *([f"-DuelHP={DUEL_HP}"] if DUEL_HP else []), *(["-OpponentHabit"] if HABIT else []), *(["-RepeatRead", f"-RepeatScale={REPEAT_SCALE}"] if REPEAT_SCALE else []), *([f"-ComboTotalCap={COMBO_CAP}"] if COMBO_CAP else []), *([f"-OppScriptedShare={SCRIPTED_SHARE}"] if SCRIPTED_SHARE and split_train > 1 else []), *(["-HardOpponents"] if HARD else []), *([f"-OppPower={OPP_POWER}"] if OPP_POWER else []), *(["-TypedCounter"] if TYPED else []),*([f"-GuardBreak={GUARD_BREAK}"] if GUARD_BREAK else []), *([f"-DodgePunish={DODGE_PUNISH}"] if DODGE_PUNISH else []), "-OpponentArchetypes", "-ParryCut", "-ChainDecisions", "-OpponentCue", "-OppEpsilon=0.15",
-            *(["-MixDecisions"] if mix else []), "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
+            *(["-MixDecisions"] if mix else []), *(["-ParryReader"] if READER else []), "-DefenseStateV2", "-DefenseReaction=0.15", "-nullrhi", "-UseFixedTimeStep", "-FPS=60", "-nosound",
             "-unattended", "-NoCrashDialog", "-ddc=InstalledNoZenLocalFallback",
             f"-UserDir={PROJECT.parent}", f"-abslog={TRAINING / ('Unreal-' + log_name + '.log')}"]
     if mid_every:

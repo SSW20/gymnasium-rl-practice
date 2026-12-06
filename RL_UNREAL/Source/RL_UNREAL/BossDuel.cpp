@@ -130,6 +130,7 @@ void ABossDuel::BeginPlay()
 	bOpponentCue = FParse::Param(FCommandLine::Get(), TEXT("OpponentCue"));
 	bOpponentHabit = FParse::Param(FCommandLine::Get(), TEXT("OpponentHabit"));
 	bMixDecisions = FParse::Param(FCommandLine::Get(), TEXT("MixDecisions"));
+	bParryReader = FParse::Param(FCommandLine::Get(), TEXT("ParryReader"));
 	bRepeatRead = FParse::Param(FCommandLine::Get(), TEXT("RepeatRead"));
 	FParse::Value(FCommandLine::Get(), TEXT("RepeatScale="), RepeatScale);
 	FParse::Value(FCommandLine::Get(), TEXT("ComboTotalCap="), ComboTotalCap);
@@ -259,6 +260,9 @@ void ABossDuel::ResetRound()
 	OpponentParryHits = 0;
 	OpponentDodges = 0;
 	OpponentCue = 0;
+	ReaderCheckAt = -1.0;
+	ReaderRecoverUntil = 0.0;
+	ReaderWhiffs = 0;
 	FMemory::Memzero(OppReaction, sizeof(OppReaction));
 	LastDefense = 0;
 	OppLastDefense = 0;
@@ -300,7 +304,7 @@ void ABossDuel::ResetRound()
 		bTrainingRound = bTraining;
 		Seed = (bTraining ? 90000 : 40000) + Index;
 		if (bDefenseStudy) StudyStyle = Index % 3;
-		if (bOpponentArchetypes) OpponentArchetype = (Index / 3) % 4;
+		if (bOpponentArchetypes) OpponentArchetype = (Index / 3) % (bParryReader ? 5 : 4);
 	}
 	OpponentRandom.Initialize(Seed + 17);
 	RuleRandom.Initialize(Seed + 31);
@@ -624,6 +628,22 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		Opponent->ReleaseDefense();
 		GuardUntil = -1;
 	}
+	const bool bReader = bParryReader && OpponentArchetype == 4;
+	if (bReader && ReaderCheckAt >= 0.0 && Now >= ReaderCheckAt)
+	{
+		ReaderCheckAt = -1.0;
+		if (OpponentParryHits == ReaderHitsAtPress)
+		{
+			// The parry caught nothing (a delayed or feinted blow): the guard drops and it cannot defend for a moment.
+			Opponent->ReleaseDefense();
+			GuardUntil = -1;
+			ReaderRecoverUntil = Now + 0.4;
+			NextOpponentAttack = FMath::Max(NextOpponentAttack, ReaderRecoverUntil);
+			++ReaderWhiffs;
+			UE_LOG(LogTemp, Display, TEXT("ParryReader round=%d whiff=%d"), Round + 1, ReaderWhiffs);
+		}
+		else NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + 0.05); // parried: counter at once
+	}
 	if (Opponent->bGroggy || Animation(*Opponent)->GetCurrentActiveMontage()) return;
 	const FVector Toward = (Boss->GetActorLocation() - Opponent->GetActorLocation()).GetSafeNormal2D();
 	if (!Toward.IsNearlyZero()) Opponent->SetActorRotation(Toward.Rotation());
@@ -641,7 +661,38 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		return;
 	}
 	auto* Attack = Animation(*Boss)->GetCurrentActiveMontage();
-	if (bOpponentParry)
+	if (bReader)
+	{
+		if (OpponentParryPressAt >= 0.f && Now >= OpponentParryPressAt)
+		{
+			OpponentParryPressAt = -1.f;
+			Opponent->ReleaseDefense();
+			if (Now >= ReaderRecoverUntil && Opponent->PressDefense())
+			{
+				++OpponentParryAttempts;
+				OpponentCue = 1;
+				++OppReaction[1];
+				GuardUntil = Now + 0.45;
+				ReaderCheckAt = Now + 0.15;
+				ReaderHitsAtPress = OpponentParryHits;
+			}
+			return;
+		}
+		if (bBossAttackingNow && Distance < 260.f && OpponentParryPressAt < 0.f && Now >= ReaderRecoverUntil)
+		{
+			// Commit once per blow from the wind-up: the press is timed to the clip's normal tempo.
+			const float Position = Animation(*Boss)->Montage_GetPosition(Attack);
+			int32 Ordinal = 0;
+			const float Hit = UpcomingHit(Attack, Position, &Ordinal);
+			const float Remaining = Hit - Position;
+			if (Hit > 0.f && Remaining > 0.f && Remaining < 0.30f && Ordinal != OpponentDecidedOrdinal)
+			{
+				OpponentDecidedOrdinal = Ordinal;
+				OpponentParryPressAt = Now + FMath::Max(0.f, Remaining - 0.05f + OpponentRandom.FRandRange(-0.03f, 0.03f));
+			}
+		}
+	}
+	else if (bOpponentParry)
 	{
 		// Real parry: decide once per boss hit, a short time before it lands, then press defense so that the
 		// 0.1s parry window is centred on the hit. Skill (timing error) and the guard/parry/dodge mix depend
@@ -728,7 +779,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			}
 		}
 	}
-	if (!bOpponentParry && Attack && Attack == BossAttack.Get() && Attack != LastGuarded.Get() && Distance < 210.f)
+	if (!bOpponentParry && !bReader && Attack && Attack == BossAttack.Get() && Attack != LastGuarded.Get() && Distance < 210.f)
 	{
 		LastGuarded = Attack;
 		// Per-archetype answer to an incoming boss attack. Archetype 0 without the option keeps the

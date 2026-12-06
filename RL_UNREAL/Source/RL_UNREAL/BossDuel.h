@@ -198,5 +198,13 @@ private:
 	int32 BossGroup = 0;
 	FRandomStream MixRandom;
 	void RequestMixDecision();
+	// -ParryReader: a fifth scripted archetype (4) that reads the boss's wind-up: once per blow, 0.3 s before the hit at
+	// the clip's normal tempo, it commits to a parry timed to that tempo (error +-0.03 s) and counters after a parry.
+	// A parry that catches nothing (a delayed or feinted blow) drops its guard and it cannot defend for 0.4 s.
+	bool bParryReader = false;
+	double ReaderCheckAt = -1.0;
+	double ReaderRecoverUntil = 0.0;
+	int32 ReaderHitsAtPress = 0;
+	int32 ReaderWhiffs = 0;
 	void UpdateMix(double Now);
 };
