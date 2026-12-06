@@ -54,6 +54,14 @@ static TAutoConsoleVariable<float> CVarDuelFeintHold(TEXT("duel.FeintHold"), 0.1
 static TAutoConsoleVariable<float> CVarDuelFeintBackRate(TEXT("duel.FeintBackRate"), 0.8f, TEXT("Play rate (backward) of the feint's pull-back."));
 static TAutoConsoleVariable<float> CVarDuelFeintBackSeconds(TEXT("duel.FeintBackSeconds"), 0.3f, TEXT("How long the feint pulls back before letting the attack go (s)."));
 static TAutoConsoleVariable<float> CVarDuelFeintBlendOut(TEXT("duel.FeintBlendOut"), 0.3f, TEXT("Blend from the pulled-back wind-up to standing (s)."));
+static TAutoConsoleVariable<float> CVarDuelBossRepeatPenalty(TEXT("duel.BossRepeatPenalty"), 0.6f,
+	TEXT("Variety: an attack's value drops by this much per recent use (opening choice), so the boss does not open with the same attack again and again. 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelBossRepeatDecay(TEXT("duel.BossRepeatDecay"), 0.6f,
+	TEXT("How much of an attack's recent use is kept after each boss attack (0.6: the last one counts 1, the one before 0.6, ...; an attack used every time weighs up to penalty / (1 - decay) less)."));
+static TAutoConsoleVariable<int32> CVarDuelBossMaxRepeat(TEXT("duel.BossMaxRepeat"), 2,
+	TEXT("Variety: the boss opens with the same attack at most this many times in a row (then the table's next best is taken; 0 = no limit). The learned value could outgrow duel.BossRepeatPenalty: Attack02_6 52 of 100 attacks."));
+static TAutoConsoleVariable<int32> CVarDuelBossHitEscape(TEXT("duel.BossHitEscape"), 1,
+	TEXT("1: the boss may cut its hit reaction past duel.HitEscape to guard or dodge the player's next blow, as the player can (0: every blow of a player combo lands)."));
 static TAutoConsoleVariable<int32> CVarDuelBossOnly(TEXT("duel.BossOnly"), 0, TEXT("Tests: 5..22 makes every boss attack this opening action (0 = the table decides)."));
 static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
@@ -536,6 +544,16 @@ void ADuelBossController::Refresh()
 	PlayerHit = bPlayerAttack ? UpcomingHit(Active, PlayerPosition, &PlayerOrdinal) : 0.f;
 	bThreat = bPlayerAttack && PlayerHit > 0.f && Distance < 225.f && PlayerPosition < PlayerHit + 0.04f
 		&& PlayerHit - PlayerPosition <= 0.45f && SectorOf(P, B) == 0;
+	// When each blow first became a threat (the reaction time counts from here, not from when the tree got to look at it:
+	// after a decision's 0.28 s cooldown plus the 0.15 s reaction the blow had already landed), and whether it was answered.
+	if (!bThreat) { ThreatMontage.Reset(); ThreatOrdinal = -1; }
+	else if (ThreatMontage.Get() != Active || ThreatOrdinal != PlayerOrdinal)
+	{
+		ThreatMontage = const_cast<UAnimMontage*>(Active);
+		ThreatOrdinal = PlayerOrdinal;
+		ThreatSeenAt = Now;
+		bThreatAnswered = false;
+	}
 	const ADuelPlayerController* PlayerController = Cast<ADuelPlayerController>(P.GetController());
 	const bool bPlayerGuard = PlayerController && (PlayerController->bGuardHeld || P.IsDefending());
 	Phase = bThreat ? int32(PlayerPosition >= PlayerHit - 0.09f)
@@ -665,7 +683,20 @@ bool ADuelBossController::IsBlocked()
 	if (Now < FrozenUntil || CVarDuelBossIdle.GetValueOnGameThread() != 0) return true; // the boss stands still for the first seconds of the fight
 	// The guard-lower clip and the turn-in-place clip never block a decision.
 	const UAnimMontage* Action = Instance ? Boss->ActionMontage(Instance) : nullptr;
-	return Boss->bGroggy || (Action && Action != TurnMontage.Get());
+	if (Boss->bGroggy) return true;
+	if (!Action || Action == TurnMontage.Get()) return false;
+	// Like the player (duel.HitEscape): past the escape point of a hit reaction the boss may answer the next blow of a combo
+	// (guard or dodge, DoDefend) instead of taking every one of them.
+	return !(bThreat && CanEscapeHit());
+}
+
+bool ADuelBossController::CanEscapeHit() const
+{
+	static IConsoleVariable* Escape = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.HitEscape"));
+	if (CVarDuelBossHitEscape.GetValueOnGameThread() == 0 || !Escape || Escape->GetFloat() < 0.f || !Boss.IsValid() || Boss->bGroggy) return false;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	const UAnimMontage* Active = Instance ? Boss->ActionMontage(Instance) : nullptr;
+	return Active && Boss->IsHitReaction(Active) && Instance->Montage_GetPosition(Active) >= Escape->GetFloat();
 }
 
 bool ADuelBossController::InCooldown()
@@ -689,16 +720,10 @@ bool ADuelBossController::IsChainPoint()
 bool ADuelBossController::IsThreat()
 {
 	Refresh();
-	if (!bValid || !bThreat) { ThreatMontage.Reset(); ThreatOrdinal = -1; return false; }
+	if (!bValid || !bThreat || bThreatAnswered) return false;
 	ADuelGameMode* Gm = Mode();
 	UAnimInstance* PlayerAnim = Anim(*Player.Get());
 	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
-	if (ThreatMontage.Get() != Active || ThreatOrdinal != PlayerOrdinal)
-	{
-		ThreatMontage = const_cast<UAnimMontage*>(Active);
-		ThreatOrdinal = PlayerOrdinal;
-		ThreatSeenAt = Now;
-	}
 	const float Remaining = PlayerHit - PlayerPosition;
 	DefenseHitStep = FMath::Clamp(PlayerOrdinal, 0, 2) + 3 * AttackClass(Active);
 	DefenseTimeBucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
@@ -753,6 +778,7 @@ void ADuelBossController::DoDefend()
 	if (!bValid || !bTablesLoaded) return;
 	Boss->ReleaseDefense();
 	if (Now - ThreatSeenAt < DefenseReaction) return; // human-like reaction time
+	bThreatAnswered = true; // one answer per blow
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
 	const float Share = Boss->Posture / FMath::Max(1.f, Boss->MaxPosture); // the tables were trained with 10 posture
 	const int32 Level = Share <= 0.2f ? 0 : Share <= 0.6f ? 1 : 2;
@@ -780,6 +806,14 @@ void ADuelBossController::DoDefend()
 	static const TCHAR* Names[] = {TEXT("take it"), TEXT("guard / parry"), TEXT("back dodge"), TEXT("left dodge"), TEXT("right dodge")};
 	LastDecision = FString::Printf(TEXT("defense: %s"), Names[Action]);
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=1 action=%d (%s)"), Action, *LastDecision);
+	if (Action >= 1 && CanEscapeHit())
+	{
+		// Cut the hit reaction (as the player's EscapeHit) so the guard / dodge can play.
+		UAnimInstance* Instance = Anim(*Boss.Get());
+		UAnimMontage* Reaction = Instance ? const_cast<UAnimMontage*>(Boss->ActionMontage(Instance)) : nullptr;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric hitescape who=boss at=%.2f answer=%d"), Reaction ? Instance->Montage_GetPosition(Reaction) : -1.f, Action);
+		DuelMotion::Stop(*Boss.Get(), Reaction, 0.12f);
+	}
 	if (Action == 1) Boss->PressDefense();
 	else if (Action >= 2 && PlayDodge(*Boss.Get(), Action - 2))
 		if (ADuelGameMode* Gm = Mode())
@@ -809,15 +843,30 @@ void ADuelBossController::DoOpening()
 		for (int32 A = 5; A < 23; ++A) Mask[A] = false;
 		DenyStamina(GetWorld(), Gm->BossLog, TEXT("boss"), TEXT("attack"));
 	}
+	// Variety: not the same attack more than duel.BossMaxRepeat times in a row (when another attack is open).
+	if (const int32 MaxRepeat = CVarDuelBossMaxRepeat.GetValueOnGameThread(); MaxRepeat > 0 && LastAttack >= 5 && LastAttackRun >= MaxRepeat && Mask[LastAttack])
+	{
+		bool bOther = false;
+		for (int32 A = 5; A < 23; ++A) bOther |= A != LastAttack && Mask[A];
+		if (bOther) Mask[LastAttack] = false;
+	}
 	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
 	const float* Learned = AdaptOn() ? GAdapt.Opening : nullptr;
-	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta, Learned);
+	// Variety: recently used attacks weigh less (duel.BossRepeatPenalty), on top of what the live learning added.
+	const float RepeatPenalty = FMath::Max(0.f, CVarDuelBossRepeatPenalty.GetValueOnGameThread());
+	float Again[23] = {}, Bias[23] = {};
+	for (int32 A = 0; A < 23; ++A)
+	{
+		Again[A] = A >= 5 ? -RepeatPenalty * RecentUse[A] : 0.f;
+		Bias[A] = (Learned ? Learned[A] : 0.f) + Again[A];
+	}
+	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta, Bias);
 	{
 		// Mind panel: the three best legal actions of this row, trained value + learned value.
 		TArray<FMindRow> Rows;
 		for (int32 A = 0; A < 23; ++A)
-			if (Mask[A]) Rows.Add({A, Opening[Row + A], Learned ? Learned[A] : 0.f});
-		Rows.Sort([](const FMindRow& X, const FMindRow& Y) { return X.Table + X.Learned > Y.Table + Y.Learned; });
+			if (Mask[A]) Rows.Add({A, Opening[Row + A], Learned ? Learned[A] : 0.f, Again[A]});
+		Rows.Sort([](const FMindRow& X, const FMindRow& Y) { return X.Table + X.Learned + X.Again > Y.Table + Y.Learned + Y.Again; });
 		Rows.SetNum(FMath::Min(3, Rows.Num()));
 		MindTop = Rows;
 		static const TCHAR* Bands[] = {TEXT("close"), TEXT("mid"), TEXT("far"), TEXT("very far")};
@@ -850,6 +899,11 @@ void ADuelBossController::DoOpening()
 	if (Action < 5) Move = Action;
 	else if (PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate))
 	{
+		const float Decay = FMath::Clamp(CVarDuelBossRepeatDecay.GetValueOnGameThread(), 0.f, 0.95f);
+		for (float& Use : RecentUse) Use *= Decay;
+		RecentUse[Action] += 1.f;
+		LastAttackRun = Action == LastAttack ? LastAttackRun + 1 : 1;
+		LastAttack = Action;
 		if (StaminaOn(true)) { SpendStamina(GetWorld(), Gm->BossLog, AttackStaminaCost(Action, 1)); Gm->BossLog.StaminaCharged = 0; }
 		if (AdaptOn())
 		{
@@ -918,7 +972,7 @@ void ADuelBossController::ResolveAttack()
 	float Outcome = bHit ? 1.f : bGuarded ? 0.3f : 0.f;
 	if (bPendParried) Outcome -= 1.f;
 	if (bPunished) Outcome -= 1.f;
-	FString Why = bPendParried ? TEXT("parried") : bPunished ? TEXT("punished") : bHit ? TEXT("hit you") : bGuarded ? TEXT("guarded") : TEXT("");
+	FString Why = bPendParried ? (bHit ? TEXT("hit, then parried") : TEXT("parried")) : bPunished ? (bHit ? TEXT("traded hits") : TEXT("punished")) : bHit ? TEXT("hit you") : bGuarded ? TEXT("guarded") : TEXT("");
 	if (Outcome == 0.f && Why.IsEmpty()) { Outcome = bDodged ? -0.4f : -0.2f; Why = bDodged ? TEXT("dodged") : TEXT("missed"); }
 	Outcome = FMath::Clamp(Outcome, -1.5f, 1.f);
 	const float Rate = CVarDuelAdaptRate.GetValueOnGameThread(), Max = CVarDuelAdaptMax.GetValueOnGameThread();
@@ -1004,6 +1058,8 @@ bool ADuelBossController::DoHold(float DeltaSeconds)
 {
 	Refresh();
 	if (!bValid || Now >= NextDecision || IsBlocked()) return true;
+	// A blow seen for the reaction time ends the hold (circling / approaching does not keep the boss from answering it).
+	if (bThreat && !bThreatAnswered && Now - ThreatSeenAt >= DefenseReaction) { NextDecision = Now; return true; }
 	UpdateLocomotion();
 	if (Move != 0 && DeltaSeconds > 0.f && !Boss->LocomotionMontage.IsValid() && !DuelRules::AnimLoco(*Boss.Get()))
 	{

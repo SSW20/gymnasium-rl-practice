@@ -33,6 +33,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 
+FString MotionLabelOf(const UAnimMontage* Montage);
+
 static TAutoConsoleVariable<FString> CVarDuelBossStats(TEXT("duel.BossStats"), TEXT("7.5,15,150"), TEXT("Boss health, posture and stamina at spawn (\"HP,posture,stamina\"; the trained tables saw 5,10,100)."));
 static TAutoConsoleVariable<FString> CVarDuelPlayerStats(TEXT("duel.PlayerStats"), TEXT("4,8,80"), TEXT("Player health, posture and stamina at spawn (\"HP,posture,stamina\")."));
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
@@ -44,7 +46,9 @@ static int32 GTransitionCount = 0;
 static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<int32> CVarDuelPreload(TEXT("duel.Preload"), 1, TEXT("1: stream all duel animations asynchronously when the level starts (no blocking loads mid-fight)."));
-static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 100.f, TEXT("Minimum distance kept between the two fighters (cm, capsule centres, 0 = off; was 75: the bodies overlapped)."));
+static TAutoConsoleVariable<float> CVarDuelBodyGap(TEXT("duel.BodyGap"), 60.f,
+	TEXT("Minimum distance kept between the two bodies (cm, 2D, closest of pelvis / spine_03 / head of each): lunges and hit recoils lean the torso past the capsule, so at duel.MinGap the bodies still went through each other. 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 115.f, TEXT("Minimum distance kept between the two fighters (cm, capsule centres, 0 = off; was 75, then 100: the leaning bodies still overlapped, closest torso bones 23-37 cm; at 115 / spacing 135: 42 cm)."));
 static TAutoConsoleVariable<FString> CVarDuelPostureLossScale(TEXT("duel.PostureLossScale"), TEXT("0.5,1"),
 	TEXT("Posture loss multiplier \"boss,player\": every posture loss (hit, guarded blow, parried attack) of that fighter is multiplied by it. Read when the boss spawns."));
 #include "Animation/AnimMontage.h"
@@ -334,6 +338,42 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 			Player->SetActorLocation(Player->GetActorLocation() + Push, true);
 			Boss->SetActorLocation(Boss->GetActorLocation() - Push, true);
 		}
+		// The bodies, not only the capsules: the closest pair of torso bones of the two fighters (posed last frame).
+		const float BodyGap = CVarDuelBodyGap.GetValueOnGameThread();
+		if (BodyGap > 0.f && Player->GetHealthForShowcase() > 0.f && Boss->GetHealthForShowcase() > 0.f && Player->GetMesh() && Boss->GetMesh())
+		{
+			static const FName Bones[3] = {TEXT("pelvis"), TEXT("spine_03"), TEXT("head")};
+			float Closest = FLT_MAX;
+			int32 PairA = 0, PairB = 0;
+			for (int32 A = 0; A < 3; ++A)
+				for (int32 B = 0; B < 3; ++B)
+					if (const float D = float(FVector::Dist2D(Player->GetMesh()->GetBoneLocation(Bones[A]), Boss->GetMesh()->GetBoneLocation(Bones[B]))); D < Closest)
+					{ Closest = D; PairA = A; PairB = B; }
+			BodyMin = FMath::Min(BodyMin, Closest);
+			const double BodyNow = GetWorld()->GetTimeSeconds();
+			if (Closest < 45.f && BodyNow - BodyCloseLogged > 0.5)
+			{
+				BodyCloseLogged = BodyNow;
+				const auto Motion = [](ACombatCharacter& F)
+				{
+					const UAnimInstance* I = F.GetMesh()->GetAnimInstance();
+					const UAnimMontage* M = I ? I->GetCurrentActiveMontage() : nullptr;
+					return FString::Printf(TEXT("%s:%s"), DuelMotion::Name(DuelMotion::Current(F)), *MotionLabelOf(M));
+				};
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric bodyclose gap=%.0f capsules=%.0f player=%s/%s boss=%s/%s"), Closest,
+					FVector::Dist2D(Player->GetActorLocation(), Boss->GetActorLocation()), *Bones[PairA].ToString(), *Motion(*Player), *Bones[PairB].ToString(), *Motion(*Boss.Get()));
+			}
+			FVector Apart = Player->GetActorLocation() - Boss->GetActorLocation();
+			Apart.Z = 0.0;
+			if (Closest < BodyGap && Apart.Normalize())
+			{
+				++BodyPushes;
+				// Eased: a third of the shortfall per frame (each side half of it), so a deep lean slides apart instead of jumping.
+				const FVector Push = Apart * FMath::Min(BodyGap - Closest, 30.f) * (1.f / 3.f) * 0.5f;
+				Player->SetActorLocation(Player->GetActorLocation() + Push, true);
+				Boss->SetActorLocation(Boss->GetActorLocation() - Push, true);
+			}
+		}
 	}
 	TrackWindows(*Boss, *Player, BossLog, BossWindow, 0);
 	TrackWindows(*Player, *Boss, PlayerLog, PlayerWindow, 1);
@@ -554,13 +594,14 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 	{
 		// The window closed: what did it do to the target?
 		const bool bHit = Target.GetHealthForShowcase() < Track.TargetHp - 1e-3f;
-		const bool bGuard = !bHit && Target.Posture < Track.TargetPosture - 1e-3f;
+		const bool bParried = !bHit && Target.DuelParries > Track.TargetParries;
+		const bool bGuard = !bHit && !bParried && Target.Posture < Track.TargetPosture - 1e-3f;
 		// "cut": the montage stopped (parried, staggered, combo cut) before the window ran to its end.
 		const bool bRanOut = Active == Track.Montage.Get() && Position >= Track.WindowEnd - 0.01f;
-		const bool bCut = !bHit && !bGuard && !Track.bTargetDodging && !bRanOut && Track.LastPosition < Track.WindowEnd - 0.01f;
-		const TCHAR* Outcome = bHit ? TEXT("hit") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : bCut ? TEXT("cut") : TEXT("whiff");
+		const bool bCut = !bHit && !bParried && !bGuard && !Track.bTargetDodging && !bRanOut && Track.LastPosition < Track.WindowEnd - 0.01f;
+		const TCHAR* Outcome = bHit ? TEXT("hit") : bParried ? TEXT("parried") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : bCut ? TEXT("cut") : TEXT("whiff");
 		++Windows[Who];
-		(bHit ? Hits[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : bCut ? Cut[Who] : Whiffs[Who])++;
+		(bHit ? Hits[Who] : bParried ? Parried[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : bCut ? Cut[Who] : Whiffs[Who])++;
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric window who=%s attack=%s idx=%d outcome=%s mindist=%.0f"),
 			Who == 0 ? TEXT("boss") : TEXT("player"), *GetNameSafe(Track.Montage.Get()), Track.Window, Outcome, Track.MinDistance);
 		Track.Window = -1;
@@ -571,6 +612,7 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 		Track.Window = Window;
 		Track.TargetHp = Target.GetHealthForShowcase();
 		Track.TargetPosture = Target.Posture;
+		Track.TargetParries = Target.DuelParries;
 		Track.MinDistance = Distance;
 		Track.WindowEnd = WindowEnd;
 		Track.bTargetDodging = false;
@@ -581,8 +623,9 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 		Track.MinDistance = FMath::Min(Track.MinDistance, Distance);
 		if (UAnimInstance* TargetAnim = Target.GetMesh()->GetAnimInstance())
 		{
+			// Dodges play as dynamic montages (AnimMontage_N): the motion kind tells them apart.
 			const UAnimMontage* TargetActive = TargetAnim->GetCurrentActiveMontage();
-			if (TargetActive && TargetActive->GetName().Contains(TEXT("Dodge"))) Track.bTargetDodging = true;
+			if (TargetActive && ((Target.ActiveMotion == ECombatMotion::Dodge && TargetActive == Target.ActiveMotionMontage.Get()) || TargetActive->GetName().Contains(TEXT("Dodge")))) Track.bTargetDodging = true;
 		}
 	}
 }
@@ -659,6 +702,10 @@ FString MotionLabel(const UAnimMontage* Montage)
 	return Montage->GetName().Replace(TEXT("AM_Boss_"), TEXT(""));
 }
 
+}
+FString MotionLabelOf(const UAnimMontage* Montage) { return MotionLabel(Montage); }
+namespace
+{
 float Percentile(TArray<float> Values, float P)
 {
 	if (Values.IsEmpty()) return 0.f;
@@ -736,7 +783,8 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 
 void ADuelGameMode::LogSummary()
 {
-	UE_LOG(LogTemp, Display, TEXT("DuelMetric drawngap frames=%d close=%d min=%.0f"), DrawnFrames, DrawnClose, DrawnMin < 1e8f ? DrawnMin : -1.f);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric drawngap frames=%d close=%d min=%.0f body_min=%.0f body_pushes=%d"), DrawnFrames, DrawnClose,
+		DrawnMin < 1e8f ? DrawnMin : -1.f, BodyMin < 1e8f ? BodyMin : -1.f, BodyPushes);
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& T = Who == 0 ? BossTurn : PlayerTurn;
@@ -751,8 +799,8 @@ void ADuelGameMode::LogSummary()
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f lifts=%d maxrise=%.0f"),
-			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep, Turn.Lifts, Turn.MaxRise);
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d parried=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f lifts=%d maxrise=%.0f"),
+			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Parried[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep, Turn.Lifts, Turn.MaxRise);
 	}
 }
 
@@ -818,10 +866,10 @@ int32 ADuelGameMode::HitSector(const ACombatCharacter& Defender, const AActor* A
 	return Sector;
 }
 
-static TAutoConsoleVariable<float> CVarDuelMinSpacing(TEXT("duel.MinSpacing"), 120.f,
+static TAutoConsoleVariable<float> CVarDuelMinSpacing(TEXT("duel.MinSpacing"), 135.f,
 	TEXT("The boss's attack travel (clip root motion, lunges) stops this close (cm, capsule centres) to its opponent: the clips' lunges carried the attacker into the defender (window min distance 75 cm), the blades crossed inside the bodies. 0 = off."));
 
-static TAutoConsoleVariable<float> CVarDuelPlayerMinSpacing(TEXT("duel.PlayerMinSpacing"), 0.f, TEXT("duel.MinSpacing for the player's attacks (0 = off)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerMinSpacing(TEXT("duel.PlayerMinSpacing"), 135.f, TEXT("duel.MinSpacing for the player's attacks (0 = off; was off while the boss could not escape hit reactions, see duel.BossHitEscape)."));
 
 void ADuelGameMode::KeepSpacing()
 {

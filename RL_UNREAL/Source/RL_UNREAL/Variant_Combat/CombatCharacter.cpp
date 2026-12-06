@@ -1015,6 +1015,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	}
 	if (bParryKeepsAttack) ParryReactionMontage = ReactionMontage;
 	ReturnToGuardAfter(*Anim, ReactionMontage);
+	++DuelParries;
 	OnParrySucceeded.Broadcast(Attacker);
 	UE_LOG(LogCombatCharacter, Display, TEXT("Parry succeeded: defender=%s montage=%s"),
 		*GetName(), *GetNameSafe(Anim->GetCurrentActiveMontage()));

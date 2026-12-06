@@ -126,7 +126,8 @@ float ChooseBlend(ECombatMotion From, ECombatMotion To, float Requested)
 	case ECombatMotion::Death:      Blend = FMath::Max(Requested, 0.2f); break;
 	// From a hit reaction the stagger clips start from an unrelated pose (the hit's recoil): 0.12 s read as a jump.
 	case ECombatMotion::Groggy:     Blend = FMath::Max(Requested, From == ECombatMotion::Hit || From == ECombatMotion::GuardHit ? 0.2f : 0.12f); break;
-	case ECombatMotion::Hit:        Blend = FMath::Max(Requested, From == ECombatMotion::Hit ? 0.15f : 0.10f); break;
+	// Hit out of a dodge: the roll's speed stopped within 0.10 s (head 900-3000 m/s^2, the hit clip alone 300).
+	case ECombatMotion::Hit:        Blend = FMath::Max(Requested, From == ECombatMotion::Hit ? 0.15f : From == ECombatMotion::Dodge ? 0.2f : 0.10f); break;
 	case ECombatMotion::GuardHit:   Blend = FMath::Max(Requested, 0.08f); break;
 	case ECombatMotion::Attack:
 	case ECombatMotion::Dodge:      Blend = FMath::Max(Requested, From == ECombatMotion::Locomotion ? 0.22f : 0.15f); break;

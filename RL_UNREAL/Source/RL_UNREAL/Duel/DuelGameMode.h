@@ -40,6 +40,10 @@ public:
 	void NoteDrawnGap(float Gap) { ++DrawnFrames; DrawnMin = FMath::Min(DrawnMin, Gap); if (Gap < DrawnCloseLimit) ++DrawnClose; }
 	int32 DrawnFrames = 0, DrawnClose = 0;
 	float DrawnMin = 1e9f, DrawnCloseLimit = 70.f;
+	/** Closest the two bodies (pelvis / spine_03 / head, 2D) came, frames under duel.BodyGap before the push, pushes. */
+	float BodyMin = 1e9f;
+	int32 BodyPushes = 0;
+	double BodyCloseLogged = -1.0;
 
 private:
 	bool bHarness = false;
@@ -129,6 +133,7 @@ private:
 		int32 Window = -1;
 		float TargetHp = 0.f;
 		float TargetPosture = 0.f;
+		int32 TargetParries = 0;
 		float MinDistance = 0.f;
 		float WindowEnd = 0.f;
 		float LastPosition = 0.f;
@@ -171,7 +176,7 @@ private:
 	void FlushTransition(FTurnTrack& Track, const TCHAR* Who);
 	FWindowTrack BossWindow, PlayerWindow;
 	FTurnTrack BossTurn, PlayerTurn;
-	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {}, Cut[2] = {};
+	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {}, Cut[2] = {}, Parried[2] = {};
 	double NextSummary = 0.0;
 	double LastFrameReal = 0.0;
 	int32 Hitches = 0;

@@ -75,7 +75,7 @@ public:
 	UFUNCTION() void OnPlayerParried(AActor* Attacker);
 
 	/** The boss's mind panel (duel.ShowMind): the last opening decision's best actions with their trained and learned values. */
-	struct FMindRow { int32 Action = 0; float Table = 0.f, Learned = 0.f; };
+	struct FMindRow { int32 Action = 0; float Table = 0.f, Learned = 0.f, Again = 0.f; };
 	TArray<FMindRow> MindTop;
 	int32 MindChosen = -1;
 	FString MindState;
@@ -93,12 +93,18 @@ public:
 
 private:
 	void Refresh();
+	/** duel.BossHitEscape: in a hit reaction past duel.HitEscape (the player's rule), so a guard / dodge may cut it. */
+	bool CanEscapeHit() const;
 	int32 Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta, const float* Bias = nullptr);
 	/** Live learning: the outcome of the boss's last attack / defense, judged once it is over. */
 	void UpdateAdapt();
 	void ResolveAttack();
 	void ResolveDefense();
 	void AddLesson(const FString& Text, float Delta);
+	/** duel.BossRepeatPenalty: how often each attack was used lately (decays by duel.BossRepeatDecay per attack). */
+	float RecentUse[23] = {};
+	/** duel.BossMaxRepeat: the last attack opened with and how many times in a row. */
+	int32 LastAttack = -1, LastAttackRun = 0;
 	int32 PendAttack = -1, PendMix = 0;
 	TWeakObjectPtr<UAnimMontage> PendMontage;
 	double PendAt = 0.0;
@@ -164,6 +170,7 @@ private:
 	TWeakObjectPtr<UAnimMontage> ThreatMontage;
 	int32 ThreatOrdinal = -1;
 	double ThreatSeenAt = 0.0;
+	bool bThreatAnswered = false;
 	int32 DefenseHitStep = 0;
 	int32 DefenseTimeBucket = 0;
 

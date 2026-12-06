@@ -456,6 +456,8 @@ public:
 	/** Running totals of health / posture this fighter lost (the duel boss's live learning reads what each of its moves did). */
 	float DuelDamageTaken = 0.f;
 	float DuelPostureTaken = 0.f;
+	/** Parries this fighter made (duel measurements). */
+	int32 DuelParries = 0;
 	bool bInterruptOnHitInDuel = false;
 	// Set by the current move when its attacker and defender reactions have been paired.
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectedAttackerReaction;

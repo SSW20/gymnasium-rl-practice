@@ -29,7 +29,10 @@ void ADuelHUD::MindPanel(const ADuelBossController& Brain, float W)
 	// lessons of its latest moves (green: worked, red: answered).
 	const float X = W - 470.f;
 	float Y = 140.f;
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X - 10.f, Y - 8.f, 460.f, 300.f);
+	// The panel fits what it shows (title, state, header, rows, reads, mix, learned, up to 5 lessons).
+	const int32 LessonLines = FMath::Min(Brain.Lessons.Num(), 5);
+	const float Height = 24.f + 20.f + 18.f + 19.f * Brain.MindTop.Num() + 6.f + 18.f + 20.f + 20.f + 17.f * LessonLines + 6.f;
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X - 10.f, Y - 8.f, 460.f, Height);
 	const FLinearColor Title(1.f, 0.85f, 0.4f), Dim(0.75f, 0.75f, 0.75f), Text(0.95f, 0.95f, 0.95f);
 	const FLinearColor Good(0.4f, 1.f, 0.45f), Bad(1.f, 0.4f, 0.35f);
 	const auto Name = [](int32 Action)
@@ -43,20 +46,28 @@ void ADuelHUD::MindPanel(const ADuelBossController& Brain, float W)
 	Y += 24.f;
 	DrawText(Brain.MindState, Dim, X, Y, nullptr, 0.85f);
 	Y += 20.f;
-	DrawText(TEXT("weighing            trained  learned   total"), Dim, X, Y, nullptr, 0.85f);
+	// Column headers at the value columns below.
+	DrawText(TEXT("weighing"), Dim, X, Y, nullptr, 0.85f);
+	DrawText(TEXT("trained"), Dim, X + 150.f, Y, nullptr, 0.85f);
+	DrawText(TEXT("learned"), Dim, X + 210.f, Y, nullptr, 0.85f);
+	DrawText(TEXT("again"), Dim, X + 270.f, Y, nullptr, 0.85f);
+	DrawText(TEXT("total"), Dim, X + 330.f, Y, nullptr, 0.85f);
 	Y += 18.f;
-	const float Best = Brain.MindTop.Num() ? Brain.MindTop[0].Table + Brain.MindTop[0].Learned : 0.f;
+	const float Best = Brain.MindTop.Num() ? Brain.MindTop[0].Table + Brain.MindTop[0].Learned + Brain.MindTop[0].Again : 0.f;
 	for (const ADuelBossController::FMindRow& Row : Brain.MindTop)
 	{
 		const bool bChosen = Row.Action == Brain.MindChosen;
-		const float Total = Row.Table + Row.Learned;
+		const float Total = Row.Table + Row.Learned + Row.Again;
 		DrawText(FString::Printf(TEXT("%s %s"), bChosen ? TEXT(">") : TEXT(" "), *Name(Row.Action)), bChosen ? Title : Text, X, Y, nullptr, 0.95f);
-		DrawText(FString::Printf(TEXT("%+.2f"), Row.Table), Text, X + 175.f, Y, nullptr, 0.95f);
-		DrawText(FString::Printf(TEXT("%+.2f"), Row.Learned), Row.Learned > 0.02f ? Good : Row.Learned < -0.02f ? Bad : Dim, X + 245.f, Y, nullptr, 0.95f);
-		DrawText(FString::Printf(TEXT("%+.2f"), Total), Text, X + 315.f, Y, nullptr, 0.95f);
+		DrawText(FString::Printf(TEXT("%+.2f"), Row.Table), Text, X + 150.f, Y, nullptr, 0.95f);
+		DrawText(FString::Printf(TEXT("%+.2f"), Row.Learned), Row.Learned > 0.02f ? Good : Row.Learned < -0.02f ? Bad : Dim, X + 210.f, Y, nullptr, 0.95f);
+		// "again": the variety penalty of an attack used lately (duel.BossRepeatPenalty).
+		DrawText(Row.Again < -0.02f ? FString::Printf(TEXT("%+.2f"), Row.Again) : FString(TEXT("  -")), Row.Again < -0.02f ? FLinearColor(1.f, 0.7f, 0.3f) : Dim,
+			X + 270.f, Y, nullptr, 0.95f);
+		DrawText(FString::Printf(TEXT("%+.2f"), Total), Text, X + 330.f, Y, nullptr, 0.95f);
 		// Bar: this action's total against the best one's.
 		const float Share = Best > 0.f ? FMath::Clamp(Total / Best, 0.f, 1.f) : Total >= Best ? 1.f : 0.3f;
-		DrawRect(bChosen ? FLinearColor(1.f, 0.8f, 0.3f, 0.8f) : FLinearColor(0.6f, 0.6f, 0.6f, 0.6f), X + 375.f, Y + 4.f, 60.f * Share, 8.f);
+		DrawRect(bChosen ? FLinearColor(1.f, 0.8f, 0.3f, 0.8f) : FLinearColor(0.6f, 0.6f, 0.6f, 0.6f), X + 390.f, Y + 4.f, 50.f * Share, 8.f);
 		Y += 19.f;
 	}
 	Y += 6.f;
@@ -81,7 +92,7 @@ void ADuelHUD::MindPanel(const ADuelBossController& Brain, float W)
 	DrawText(FString::Printf(TEXT("learned (%d lessons): %s"), Memory.Lessons, Learned.IsEmpty() ? TEXT("nothing yet") : *Learned), Dim, X, Y, nullptr, 0.8f);
 	Y += 20.f;
 	const double Now = GetWorld()->GetTimeSeconds();
-	for (int32 I = Brain.Lessons.Num() - 1; I >= 0 && Y < 425.f; --I, Y += 17.f)
+	for (int32 I = Brain.Lessons.Num() - 1, Shown = 0; I >= 0 && Shown < 5; --I, ++Shown, Y += 17.f)
 	{
 		const ADuelBossController::FLesson& Lesson = Brain.Lessons[I];
 		FLinearColor Color = Lesson.Delta > 0.f ? Good : Bad;
