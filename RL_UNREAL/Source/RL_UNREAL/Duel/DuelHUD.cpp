@@ -20,7 +20,7 @@ void ADuelHUD::StaminaBar(float X, float Y, float Width, const DuelRules::FFight
 	const bool bFlash = Now - Log.StaminaDeniedAt < 0.5 && FMath::Frac(Now * 6.0) < 0.5;
 	const bool bResting = Now < Log.StaminaRestUntil;
 	const FLinearColor Fill = bFlash ? FLinearColor(0.95f, 0.15f, 0.1f) : bResting ? FLinearColor(0.2f, 0.5f, 0.45f) : FLinearColor(0.3f, 0.85f, 0.7f);
-	Bar(X, Y, Width * 0.75f, Log.Stamina / DuelRules::MaxStamina(), Fill, 7.f);
+	Bar(X, Y, Width * 0.75f, Log.Stamina / DuelRules::MaxStamina(Log), Fill, 7.f);
 }
 
 void ADuelHUD::DrawHUD()
@@ -41,7 +41,7 @@ void ADuelHUD::DrawHUD()
 	if (Boss)
 	{
 		DrawText(TEXT("BOSS  (tk23 Q-table, Behavior Tree)"), FLinearColor::White, W * 0.5f - BarWidth * 0.5f, 18.f, nullptr, 1.1f);
-		Bar(W * 0.5f - BarWidth * 0.5f, 44.f, BarWidth, Boss->GetHealthForShowcase() / FMath::Max(1.f, 5.f), FLinearColor(0.8f, 0.1f, 0.1f));
+		Bar(W * 0.5f - BarWidth * 0.5f, 44.f, BarWidth, Boss->GetHealthForShowcase() / FMath::Max(1.f, Boss->GetDuelMaxHP()), FLinearColor(0.8f, 0.1f, 0.1f));
 		Bar(W * 0.5f - BarWidth * 0.5f, 62.f, BarWidth, Boss->Posture / FMath::Max(1.f, Boss->MaxPosture), FLinearColor(0.95f, 0.7f, 0.1f));
 		if (DuelRules::StaminaOn(true)) StaminaBar(W * 0.5f - BarWidth * 0.5f, 80.f, BarWidth, Gm->BossLog);
 		if (Gm->BossBrain)
@@ -92,7 +92,7 @@ void ADuelHUD::DrawHUD()
 	if (Player)
 	{
 		DrawText(TEXT("PLAYER"), FLinearColor::White, 30.f, H - 104.f, nullptr, 1.1f);
-		Bar(30.f, H - 76.f, BarWidth, Player->GetHealthForShowcase() / 5.f, FLinearColor(0.15f, 0.75f, 0.2f));
+		Bar(30.f, H - 76.f, BarWidth, Player->GetHealthForShowcase() / FMath::Max(1.f, Player->GetDuelMaxHP()), FLinearColor(0.15f, 0.75f, 0.2f));
 		Bar(30.f, H - 58.f, BarWidth, Player->Posture / FMath::Max(1.f, Player->MaxPosture), FLinearColor(0.95f, 0.7f, 0.1f));
 		if (DuelRules::StaminaOn(false)) StaminaBar(30.f, H - 40.f, BarWidth, Gm->PlayerLog);
 		// Special attacks (E cycles them): slots with a cooldown show a draining dark bar and the seconds left.
@@ -109,7 +109,7 @@ void ADuelHUD::DrawHUD()
 			DrawText(Label, Left > 0.f ? FLinearColor(1.f, 0.6f, 0.6f) : FLinearColor(0.9f, 0.95f, 1.f), X + 4.f, H - 102.f, nullptr, 0.85f);
 		}
 	}
-	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB light | E heavy | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | Enter restart"),
+	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB combo (click on to continue) | G light | E special (SP) | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | Enter restart"),
 		FLinearColor(1.f, 1.f, 1.f, 0.75f), 30.f, H - 20.f, nullptr, 0.85f);
 	if (Controller && !Controller->LastActionText.IsEmpty())
 		DrawText(FString(TEXT("You: ")) + Controller->LastActionText, FLinearColor(0.6f, 1.f, 0.6f), 30.f, H - 126.f, nullptr, 1.0f);

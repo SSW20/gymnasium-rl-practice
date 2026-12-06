@@ -442,6 +442,7 @@ public:
 	bool PressAttackParry();
 	float GetHealthForShowcase() const { return CurrentHP; }
 	void SetDuelHP(float Value) { MaxHP = Value; CurrentHP = Value; }
+	float GetDuelMaxHP() const { return MaxHP; }
 	bool bInterruptOnHitInDuel = false;
 	// Set by the current move when its attacker and defender reactions have been paired.
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectedAttackerReaction;

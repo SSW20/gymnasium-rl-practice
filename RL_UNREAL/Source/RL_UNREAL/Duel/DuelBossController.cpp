@@ -456,7 +456,7 @@ int32 ADuelBossController::OpponentHabit() const
 int32 ADuelBossController::BossLow() const
 {
 	ADuelGameMode* Gm = Mode();
-	return int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + 6 * (Gm ? Gm->BossLog.LastGroup : 0);
+	return int32(Boss->Posture <= 0.2f * Boss->MaxPosture) + 2 * OpponentHabit() + 6 * (Gm ? Gm->BossLog.LastGroup : 0);
 }
 
 void ADuelBossController::SampleReaction()
@@ -725,7 +725,8 @@ void ADuelBossController::DoDefend()
 	Boss->ReleaseDefense();
 	if (Now - ThreatSeenAt < DefenseReaction) return; // human-like reaction time
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
-	const int32 Level = Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2;
+	const float Share = Boss->Posture / FMath::Max(1.f, Boss->MaxPosture); // the tables were trained with 10 posture
+	const int32 Level = Share <= 0.2f ? 0 : Share <= 0.6f ? 1 : 2;
 	const int32 Row = ((((Band * 9 + DefenseHitStep) * 3 + DefenseTimeBucket) * 9) + Level * 3 + LastDefense) * 5;
 	TArray<bool> Mask;
 	Mask.Init(true, 5);

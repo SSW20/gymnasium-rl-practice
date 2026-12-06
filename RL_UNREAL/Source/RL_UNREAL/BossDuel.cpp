@@ -442,6 +442,9 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			MixHoldAt = MixHit > 0.f ? MixHit - 0.2f : -1.f;
 			bMixCombo = false;
 			MixFloor = 0.05f;
+			// Like play: dodge attacks never mix; special attacks mix by charging longer in their still charging pose.
+			bMixSP = Montage->GetName().Contains(TEXT("SPAttack"));
+			bMixDodge = Montage->GetName().Contains(TEXT("Dodge_Attack"));
 			const float SecondHit = MixHit > 0.f ? UpcomingHit(Montage, FirstEnd + 0.001f) : 0.f;
 			if (MixHoldAt < 0.2f && SecondHit > FirstEnd)
 			{
@@ -1155,6 +1158,13 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 		Mix = FMath::Clamp(Action, 0, 2);
 		MixPhase = Mix != 0 ? 0 : 3;
 		MixHold = Mix == 1 ? MixRandom.FRandRange(0.35f, 0.7f) : 0.15f;
+		if (bMixSP && Mix != 0)
+		{
+			// Special attack: any mix-up is a longer charge (hold at 0.55 s for 0.5-1.0 s, then the normal tempo).
+			Mix = 1;
+			MixHoldAt = FMath::Min(0.55f, MixHit - 0.4f);
+			MixHold = MixRandom.FRandRange(0.5f, 1.0f);
+		}
 		return;
 	}
 	if (bChainRequest)
@@ -1196,7 +1206,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	else if (OpeningAttacks[Action])
 	{
 		PlayAttack(*Boss, OpeningAttacks[Action]);
-		if (bMixDecisions && !bRuleBoss && !bTableBoss && BossAttack.IsValid() && MixHoldAt >= 0.2f) RequestMixDecision();
+		if (bMixDecisions && !bRuleBoss && !bTableBoss && BossAttack.IsValid() && MixHoldAt >= 0.2f && !bMixDodge) RequestMixDecision();
 	}
 }
 
@@ -1239,7 +1249,7 @@ void ABossDuel::UpdateMix(double Now)
 		if (Now - MixT0 < MixHold) return;
 		MixPhase = 2;
 		MixT0 = Now;
-		BossAnim->Montage_SetPlayRate(Playing, Mix == 1 ? 1.15f : -0.8f);
+		BossAnim->Montage_SetPlayRate(Playing, Mix == 1 ? (bMixSP ? 1.f : 1.15f) : -0.8f);
 		return;
 	default:
 		if (Mix == 1)

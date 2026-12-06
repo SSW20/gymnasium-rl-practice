@@ -105,6 +105,14 @@ private:
 	double BufferedAt = -1.0;
 	void NoteBusyPress(ACombatCharacter& Fighter, int32 Action, int32 Direction);
 	void FlushBufferedPress(ACombatCharacter& Fighter);
+	/** Left click: one of the three combos (Attack01_4 / 02_6 / 03_5, picked at random), one blow per click: a click
+	 *  during a blow carries on to the next, otherwise the combo stops after the blow (duel.ClickComboGrace / Blend). */
+	TWeakObjectPtr<UAnimMontage> ClickCombo;
+	int32 ClickComboBlow = 0;
+	bool bClickComboNext = false;
+	bool bBufferedClick = false; // the buffered press is a left-click combo start
+	void StartClickCombo(ACombatCharacter& Fighter);
+	void UpdateClickCombo(ACombatCharacter& Fighter);
 	/** Plays the looping 8-direction walk / run / crouch / guard-walk montage. True when the animation's root motion moves the fighter. */
 	bool UpdateLocomotion(ACombatCharacter& Fighter, float Forward, float Right);
 

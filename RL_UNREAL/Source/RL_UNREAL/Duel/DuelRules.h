@@ -32,6 +32,7 @@ namespace DuelRules
 		int32 PunishedOrdinal = -1; // hit window of Attack whose dodge already cost posture
 		/** Stamina (duel.Stamina): attacks, dodges, running and blocked blows spend it; it comes back after a short rest. */
 		float Stamina = 100.f;
+		float StaminaMax = 100.f;        // full stamina of this fighter (duel.BossStats / duel.PlayerStats)
 		double StaminaRestUntil = 0.0;   // world time regeneration resumes
 		double StaminaDeniedAt = -100.0; // world time an action was refused for lack of stamina (HUD flash)
 		bool bStaminaBreak = false;      // a blocked blow emptied it: the guard breaks (posture) on the next tick
@@ -40,7 +41,7 @@ namespace DuelRules
 
 	/** duel.Stamina is on (for the boss also duel.BossStamina). */
 	bool StaminaOn(bool bBoss);
-	float MaxStamina();
+	float MaxStamina(const FFighterLog& Log);
 	/** Stamina an attack costs to start: duel.StaminaAttack by kind (starter, light, special, counter, full combo) plus
 	 *  duel.StaminaPerHit for every hit window after the first (ChargeHitStamina charges those as they are swung: pass 1). */
 	float AttackStaminaCost(int32 Action, int32 HitWindows);

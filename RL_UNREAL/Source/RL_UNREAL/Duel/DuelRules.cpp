@@ -395,7 +395,6 @@ float CooldownLeft(const UWorld* World, const FFighterLog& Log, int32 Action)
 static TAutoConsoleVariable<int32> CVarDuelStamina(TEXT("duel.Stamina"), 1, TEXT("1: stamina for the player (attacks, dodges, running and blocked blows spend it); 0 off."));
 static TAutoConsoleVariable<int32> CVarDuelBossStamina(TEXT("duel.BossStamina"), 1,
 	TEXT("1: the boss has stamina too (with duel.Stamina): without enough its table picks a move instead of an attack or a dodge."));
-static TAutoConsoleVariable<float> CVarDuelStaminaMax(TEXT("duel.StaminaMax"), 100.f, TEXT("Full stamina."));
 static TAutoConsoleVariable<FString> CVarDuelStaminaAttack(TEXT("duel.StaminaAttack"), TEXT("14,12,22,14,20"),
 	TEXT("Stamina an attack costs by kind: combo starter (1 2 3), light, special (SP), counter (R F), full combo (Q)."));
 static TAutoConsoleVariable<float> CVarDuelStaminaPerHit(TEXT("duel.StaminaPerHit"), 5.f, TEXT("Extra stamina for every hit window of an attack after the first."));
@@ -410,7 +409,7 @@ bool StaminaOn(bool bBoss)
 	return CVarDuelStamina.GetValueOnGameThread() != 0 && (!bBoss || CVarDuelBossStamina.GetValueOnGameThread() != 0);
 }
 
-float MaxStamina() { return FMath::Max(1.f, CVarDuelStaminaMax.GetValueOnGameThread()); }
+float MaxStamina(const FFighterLog& Log) { return FMath::Max(1.f, Log.StaminaMax); }
 
 float AttackStaminaCost(int32 Action, int32 HitWindows)
 {
@@ -455,7 +454,7 @@ void DenyStamina(const UWorld* World, FFighterLog& Log, const TCHAR* Who, const 
 
 void RegenStamina(const UWorld* World, FFighterLog& Log, float DeltaSeconds, bool bGuarding, bool bAttacking)
 {
-	const float Max = MaxStamina();
+	const float Max = MaxStamina(Log);
 	Log.Stamina = FMath::Min(Log.Stamina, Max);
 	if (!World || bAttacking || World->GetTimeSeconds() < Log.StaminaRestUntil) return;
 	Log.Stamina = FMath::Min(Max, Log.Stamina + CVarDuelStaminaRegen.GetValueOnGameThread() * (bGuarding ? 0.5f : 1.f) * DeltaSeconds);
