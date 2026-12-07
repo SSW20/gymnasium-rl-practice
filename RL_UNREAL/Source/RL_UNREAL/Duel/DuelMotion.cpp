@@ -71,7 +71,7 @@ const TCHAR* Who(const ACombatCharacter& Character)
 }
 
 static TAutoConsoleVariable<int32> CVarDuelCrossfadeReactions(TEXT("duel.CrossfadeReactions"), 1,
-	TEXT("1: reactions out of a fast-moving pose crossfade instead of an inertial blend (the inertial blend shortens itself when the old pose moves fast toward the new one, so they snapped in 2-3 frames whatever their time, head 700-3800 m/s^2): a hit or the posture-break stagger out of a dodge, parry, guard hit or hit; the guard raised out of a hit; the stagger out of anything."));
+	TEXT("1: reactions out of a fast-moving pose crossfade instead of an inertial blend (the inertial blend shortens itself when the old pose moves fast toward the new one, so they snapped in 2-3 frames whatever their time, head 700-3800 m/s^2): a hit or the posture-break stagger out of a dodge, parry, guard hit or hit; the guard raised out of a hit; the guard hit out of a parry swing; the stagger out of anything."));
 
 /** Transitions that keep their full time as a crossfade (duel.CrossfadeReactions). */
 bool CrossfadeOnly(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion To, const UAnimSequenceBase* Clip)
@@ -84,6 +84,7 @@ bool CrossfadeOnly(const ACombatCharacter& Character, ECombatMotion From, EComba
 	case ECombatMotion::Groggy: return bFast || (Clip && Clip == Character.GroggyClip.Get()); // not the deflect-fail clips (paired)
 	case ECombatMotion::Hit:    return bFast;
 	case ECombatMotion::Guard:  return From == ECombatMotion::Hit;
+	case ECombatMotion::GuardHit: return From == ECombatMotion::Parry; // a blow on the guard during the parry swing (hand 1900-7000 m/s^2)
 	default:                    return false;
 	}
 }
@@ -149,7 +150,9 @@ float ChooseBlend(ECombatMotion From, ECombatMotion To, float Requested)
 	// swing the arms were thrown across in 0.10 s (heavy attack -> hit 700-1200 against 200-540 from a stance).
 	case ECombatMotion::Hit:        Blend = FMath::Max(Requested, From == ECombatMotion::Hit ? 0.15f : From == ECombatMotion::Dodge ? 0.2f
 		: From == ECombatMotion::Attack ? 0.14f : 0.10f); break;
-	case ECombatMotion::GuardHit:   Blend = FMath::Max(Requested, 0.08f); break;
+	// Out of the parry swing the sword was thrown back to the guard in 2-3 frames (hand 1900-7000 m/s^2, a guard hit from the
+	// stance 200-500).
+	case ECombatMotion::GuardHit:   Blend = FMath::Max(Requested, From == ECombatMotion::Parry ? 0.12f : 0.08f); break;
 	case ECombatMotion::Attack:
 	case ECombatMotion::Dodge:      Blend = FMath::Max(Requested, From == ECombatMotion::Locomotion ? 0.22f : 0.15f); break;
 	case ECombatMotion::Guard:      Blend = From == ECombatMotion::Attack || From == ECombatMotion::Dodge ? FMath::Max(Requested, 0.2f)
