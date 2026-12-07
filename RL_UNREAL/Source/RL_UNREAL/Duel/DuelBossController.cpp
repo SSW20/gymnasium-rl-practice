@@ -14,6 +14,7 @@
 #include "Duel/DuelGameMode.h"
 #include "Duel/DuelPlayerController.h"
 #include "Engine/World.h"
+#include "Engine/Engine.h"
 #include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
@@ -39,7 +40,7 @@ static TAutoConsoleVariable<int32> CVarDuelBossMixForce(TEXT("duel.BossMixForce"
 static TAutoConsoleVariable<int32> CVarDuelBossMixTable(TEXT("duel.BossMixTable"), 1, TEXT("1: when the boss model has a trained mix table (<model>_mix.bin, the mk chain), it picks normal / delay / feint for attacks with a wind-up to hold, and normal / combo pause / combo cut on the second blow of combos with a quick first blow, from that table (greedy, then duel.MixKeepDelay / MixKeepFeint) instead of by chance."));
 static TAutoConsoleVariable<float> CVarDuelMixTarget(TEXT("duel.MixTarget"), 0.28f, TEXT("With a mix table: share of all boss attacks that get a mix-up. A table pick is played only while the bout's share is below this (the table says where, this says how often)."));
 static TAutoConsoleVariable<float> CVarDuelMixFeintShare(TEXT("duel.MixFeintShare"), 0.4f, TEXT("With a mix table: chance that a played mix-up is a feint / combo cut, else a delay / combo pause (0.28 x 0.4: feint 11%, delay 17% of attacks)."));
-static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk31"), TEXT("Boss Q tables DuelAI/<name>_*.bin, read when the boss spawns (mk31: mix-ups and its own defense; mk30: mk29 defense; tk23: the previous boss). -BossTable=<prefix> overrides."));
+static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk31"), TEXT("Boss Q tables DuelAI/<name>_*.bin, read when the boss spawns (mk31: mix-ups and its own defense; mk30: mk29 defense; tk23: the previous boss; untrained: all-zero tables, random choices - key B / duel.BossBrain switch it live). -BossTable=<prefix> overrides."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeAt(TEXT("duel.SPChargeAt"), 0.55f, TEXT("Special attacks: a mix-up holds the still charging pose at this montage time (at most 0.4 s before the hit) instead of the cocked pose."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeMin(TEXT("duel.SPChargeMin"), 0.5f, TEXT("Special attacks: shortest extra charge of a mix-up (s)."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeMax(TEXT("duel.SPChargeMax"), 1.0f, TEXT("Special attacks: longest extra charge of a mix-up (s)."));
@@ -114,9 +115,42 @@ static FAutoConsoleCommand CmdDuelAdaptReset(TEXT("duel.AdaptReset"), TEXT("Forg
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt reset"));
 }));
 
-namespace { FDuelAdaptMemory GAdapt; }
+namespace
+{
+	FDuelAdaptMemory GAdapt;
+	TMap<FString, FDuelAdaptMemory> GAdaptStash; // what the boss learned under each model (B switches back and forth)
+	FDuelBrainStats GBrainStats[2];
+	FString GLastTrained = TEXT("mk31");
+	const TCHAR* UntrainedModel = TEXT("untrained");
+
+	/** The live-learning memory of Model (kept per model, so switching brains does not wipe what the trained one learned). */
+	void UseAdaptMemory(const FString& Model)
+	{
+		if (CVarDuelAdaptKeep.GetValueOnGameThread() == 0) { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; return; }
+		if (GAdapt.Model == Model) return;
+		if (!GAdapt.Model.IsEmpty()) GAdaptStash.Add(GAdapt.Model, GAdapt);
+		if (const FDuelAdaptMemory* Kept = GAdaptStash.Find(Model)) GAdapt = *Kept;
+		else { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; }
+	}
+}
 const FDuelAdaptMemory& ADuelBossController::Adapt() { return GAdapt; }
-bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0; }
+bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0 && !IsUntrained(); }
+bool ADuelBossController::IsUntrained() { return CVarDuelBossModel.GetValueOnGameThread() == UntrainedModel; }
+FDuelBrainStats& ADuelBossController::BrainStats(bool bUntrained) { return GBrainStats[bUntrained ? 0 : 1]; }
+
+static FAutoConsoleCommand CmdDuelBossBrain(TEXT("duel.BossBrain"),
+	TEXT("Switches the boss's brain in the middle of a fight: 'untrained' (all-zero Q tables: random choices), 'trained' (the last trained model, mk31), a model name, or no argument to toggle (key B)."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+{
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		UWorld* World = Context.World();
+		ADuelGameMode* Gm = World && World->IsGameWorld() ? Cast<ADuelGameMode>(World->GetAuthGameMode()) : nullptr;
+		if (!Gm || !Gm->BossBrain) continue;
+		if (Args.Num() == 0) Gm->BossBrain->ToggleBrain();
+		else Gm->BossBrain->SwitchModel(Args[0] == TEXT("trained") ? GLastTrained : Args[0]);
+	}
+}));
 
 using namespace DuelRules;
 
@@ -143,6 +177,19 @@ ADuelGameMode* ADuelBossController::Mode() const
 
 bool ADuelBossController::LoadTables()
 {
+	if (IsUntrained())
+	{
+		// Before any learning: Q tables of zeros. The greedy pick then ties every allowed action and draws one at random (the
+		// mix table's ties keep the plain attack, so no delays or feints); the hand-written rules (masks, repeat penalty,
+		// patience, stamina) stay, so only what was learned is gone.
+		Opening.Init(0.f, 4 * 4 * 10 * OpeningLows * 23);
+		Defense.Init(0.f, 4 * 9 * 3 * 9 * 5);
+		MixTable.Init(0.f, 4 * 4 * 3 * 8 * 3);
+		LearnedValues = 0;
+		TotalValues = Opening.Num() + Defense.Num() + MixTable.Num();
+		UE_LOG(LogTemp, Display, TEXT("DuelBoss: untrained brain (all-zero Q tables, %d values)"), TotalValues);
+		return true;
+	}
 	FString Prefix;
 	if (!FParse::Value(FCommandLine::Get(), TEXT("BossTable="), Prefix))
 		Prefix = FPaths::Combine(FPaths::ProjectDir(), TEXT("DuelAI"), CVarDuelBossModel.GetValueOnGameThread());
@@ -167,8 +214,41 @@ bool ADuelBossController::LoadTables()
 		MixTable.SetNumUninitialized(MixBytes.Num() / 4);
 		FMemory::Memcpy(MixTable.GetData(), MixBytes.GetData(), MixBytes.Num());
 	}
-	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f, mix table %s)"), *Prefix, TableDelta, MixTable.Num() ? TEXT("yes") : TEXT("no"));
+	LearnedValues = 0;
+	for (const TArray<float>* Table : {&Opening, &Defense, &MixTable})
+		for (float V : *Table) LearnedValues += V != 0.f;
+	TotalValues = Opening.Num() + Defense.Num() + MixTable.Num();
+	GLastTrained = CVarDuelBossModel.GetValueOnGameThread();
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f, mix table %s, %d of %d values learned)"), *Prefix, TableDelta,
+		MixTable.Num() ? TEXT("yes") : TEXT("no"), LearnedValues, TotalValues);
 	return true;
+}
+
+void ADuelBossController::SwitchModel(const FString& Model)
+{
+	const FString Before = CVarDuelBossModel.GetValueOnGameThread();
+	CVarDuelBossModel->Set(*Model, ECVF_SetByConsole);
+	if (!LoadTables())
+	{
+		CVarDuelBossModel->Set(*Before, ECVF_SetByConsole);
+		bTablesLoaded = LoadTables();
+		return;
+	}
+	bTablesLoaded = true;
+	UseAdaptMemory(Model);
+	MindTop.Reset();
+	MindChosen = -1;
+	const bool bUntrained = IsUntrained();
+	BrainBanner = bUntrained ? FString(TEXT("BOSS BRAIN: UNTRAINED")) : FString::Printf(TEXT("BOSS BRAIN: TRAINED (%s)"), *Model);
+	BrainBannerSub = bUntrained ? FString::Printf(TEXT("empty Q-table (0 of %d values) - every decision is a coin flip"), TotalValues)
+		: FString::Printf(TEXT("%d of %d Q-values learned by self-play"), LearnedValues, TotalValues);
+	BrainBannerAt = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.0;
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric brain model=%s learned=%d/%d"), *Model, LearnedValues, TotalValues);
+}
+
+void ADuelBossController::ToggleBrain()
+{
+	SwitchModel(IsUntrained() ? GLastTrained : FString(UntrainedModel));
 }
 
 void ADuelBossController::BuildTree()
@@ -227,8 +307,7 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	FParse::Value(FCommandLine::Get(), TEXT("BossRate="), AttackRate);
 	bTablesLoaded = LoadTables();
 	if (!bTablesLoaded) return;
-	const FString Model = CVarDuelBossModel.GetValueOnGameThread();
-	if (CVarDuelAdaptKeep.GetValueOnGameThread() == 0 || GAdapt.Model != Model) { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; }
+	UseAdaptMemory(CVarDuelBossModel.GetValueOnGameThread());
 	FrozenUntil = GetWorld()->GetTimeSeconds() + StartFreezeSeconds;
 	NextDecision = FrozenUntil + 0.6;
 	QuietSince = FrozenUntil;
@@ -883,7 +962,9 @@ void ADuelBossController::DoOpening()
 	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
 	const float* Learned = AdaptOn() ? GAdapt.Opening : nullptr;
 	// Variety: recently used attacks weigh less (duel.BossRepeatPenalty), on top of what the live learning added.
-	const float RepeatPenalty = FMath::Max(0.f, CVarDuelBossRepeatPenalty.GetValueOnGameThread());
+	// (Not for the untrained brain: on its all-zero table a used attack would stay below the moves until the boss attacked
+	// again, which it then never did.)
+	const float RepeatPenalty = IsUntrained() ? 0.f : FMath::Max(0.f, CVarDuelBossRepeatPenalty.GetValueOnGameThread());
 	float Again[23] = {}, Bias[23] = {};
 	for (int32 A = 0; A < 23; ++A)
 	{

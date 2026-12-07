@@ -20,4 +20,6 @@ private:
 	void StaminaBar(float X, float Y, float Width, const DuelRules::FFighterLog& Log);
 	/** duel.ShowMind: the boss's mind panel (top right). */
 	void MindPanel(const ADuelBossController& Brain, float W);
+	/** Before / after learning (key B): the untrained and the trained brain side by side (top left), and the switch banner. */
+	void BrainPanel(const ADuelBossController& Brain, float W, float H);
 };

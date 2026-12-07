@@ -21,6 +21,15 @@ struct FDuelAdaptMemory
 	FString Model;
 };
 
+/** Before / after learning (key B, duel.BossBrain): what each brain did this session, untrained [0] and trained [1]. Kept
+ *  across restarts until the editor closes. */
+struct FDuelBrainStats
+{
+	int32 BossBlows = 0, BossHits = 0, BossWhiffs = 0, BossStopped = 0; // the boss's hit windows: landed / swung at air / parried, guarded or dodged
+	int32 PlayerBlows = 0, PlayerHits = 0, PlayerStopped = 0;           // the player's hit windows: landed / parried, guarded or dodged by the boss
+	int32 Rounds = 0, BossWins = 0;
+};
+
 /**
  * AI controller of the duel boss. A Behavior Tree (built in code, see BuildTree) decides which branch runs, and each
  * branch asks this controller to look up the trained Q table (duel.BossModel, mk31 by default):
@@ -60,6 +69,19 @@ public:
 	void DoOpening();
 	/** Slides during the decision cooldown; true when the hold is over. */
 	bool DoHold(float DeltaSeconds);
+
+	/** Before / after learning: "untrained" plays all-zero Q tables (every decision random among the allowed actions, no
+	 *  mix-ups, no live learning); SwitchModel loads another model into the boss in the middle of a fight. */
+	static bool IsUntrained();
+	void SwitchModel(const FString& Model);
+	/** B: untrained <-> the last trained model (mk31). */
+	void ToggleBrain();
+	static FDuelBrainStats& BrainStats(bool bUntrained);
+	/** Q values the loaded tables hold (not zero) and their total. */
+	int32 LearnedValues = 0, TotalValues = 0;
+	/** The switch's banner (HUD), real time it was shown. */
+	FString BrainBanner, BrainBannerSub;
+	double BrainBannerAt = -100.0;
 
 	/** Last decision, for the HUD and logs. */
 	FString LastDecision;

@@ -400,6 +400,15 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	{
 		bOver = true;
 		OverAt = GetWorld()->GetTimeSeconds();
+		FDuelBrainStats& Brain = ADuelBossController::BrainStats(ADuelBossController::IsUntrained());
+		++Brain.Rounds;
+		Brain.BossWins += bPlayerDown && !bBossDown;
+		for (int32 K = 0; K < 2; ++K)
+		{
+			const FDuelBrainStats& S = ADuelBossController::BrainStats(K == 0);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric brainstats brain=%s rounds=%d bosswins=%d bossblows=%d bosshits=%d bosswhiffs=%d bossstopped=%d playerblows=%d playerhits=%d playerstopped=%d"),
+				K == 0 ? TEXT("untrained") : TEXT("trained"), S.Rounds, S.BossWins, S.BossBlows, S.BossHits, S.BossWhiffs, S.BossStopped, S.PlayerBlows, S.PlayerHits, S.PlayerStopped);
+		}
 		Banner = bBossDown && !bPlayerDown ? TEXT("VICTORY") : bPlayerDown && !bBossDown ? TEXT("YOU DIED") : TEXT("DRAW");
 		UE_LOG(LogTemp, Display, TEXT("DuelResult %s boss=%.2f player=%.2f"), *Banner, Boss->GetHealthForShowcase(), Player->GetHealthForShowcase());
 	}
@@ -608,6 +617,11 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 		const TCHAR* Outcome = bHit ? TEXT("hit") : bParried ? TEXT("parried") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : bCut ? TEXT("cut") : TEXT("whiff");
 		++Windows[Who];
 		(bHit ? Hits[Who] : bParried ? Parried[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : bCut ? Cut[Who] : Whiffs[Who])++;
+		// Before / after learning (key B): the same counts per brain, for the HUD's comparison.
+		FDuelBrainStats& Brain = ADuelBossController::BrainStats(ADuelBossController::IsUntrained());
+		const bool bStopped = !bHit && (bParried || bGuard || Track.bTargetDodging);
+		if (Who == 0) { ++Brain.BossBlows; Brain.BossHits += bHit; Brain.BossStopped += bStopped; Brain.BossWhiffs += !bHit && !bStopped && !bCut; }
+		else { ++Brain.PlayerBlows; Brain.PlayerHits += bHit; Brain.PlayerStopped += bStopped; }
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric window who=%s attack=%s idx=%d outcome=%s mindist=%.0f"),
 			Who == 0 ? TEXT("boss") : TEXT("player"), *GetNameSafe(Track.Montage.Get()), Track.Window, Outcome, Track.MinDistance);
 		Track.Window = -1;
