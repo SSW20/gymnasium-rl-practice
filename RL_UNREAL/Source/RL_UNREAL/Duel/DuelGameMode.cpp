@@ -35,6 +35,8 @@
 
 FString MotionLabelOf(const UAnimMontage* Montage);
 
+static TAutoConsoleVariable<int32> CVarDuelMetricPostTick(TEXT("duel.MetricPostTick"), 1,
+	TEXT("1: the transition / steady body metrics read the bones after every actor has ticked (the animation of the frame is done); 0: in the game mode's own tick, which ran before the fighters' animation and paired each pose with the next frame's time step (a 110 ms screenshot frame read as 10000-20000 m/s^2)."));
 static TAutoConsoleVariable<FString> CVarDuelBossStats(TEXT("duel.BossStats"), TEXT("7.5,15,150"), TEXT("Boss health, posture and stamina at spawn (\"HP,posture,stamina\"; the trained tables saw 5,10,100)."));
 static TAutoConsoleVariable<FString> CVarDuelPlayerStats(TEXT("duel.PlayerStats"), TEXT("4,8,80"), TEXT("Player health, posture and stamina at spawn (\"HP,posture,stamina\")."));
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
@@ -44,6 +46,7 @@ static TAutoConsoleVariable<float> CVarDuelFixedStep(TEXT("duel.FixedStep"), 0.f
 // Transition numbers run on across rounds (the game mode is recreated with the level), so screenshot names stay unique.
 static int32 GTransitionCount = 0;
 static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
+static TAutoConsoleVariable<int32> CVarDuelScenarioHitStop(TEXT("duel.ScenarioHitStop"), 0, TEXT("1: hit stops also during test scenarios (duel.Scenario; off so their screenshots keep their timing)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<int32> CVarDuelPreload(TEXT("duel.Preload"), 1, TEXT("1: stream all duel animations asynchronously when the level starts (no blocking loads mid-fight)."));
 static TAutoConsoleVariable<float> CVarDuelBodyGap(TEXT("duel.BodyGap"), 60.f,
@@ -381,8 +384,11 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	TrackTurn(*Player, PlayerTurn, DeltaSeconds);
 	DuelMotion::Tick(*Boss, DeltaSeconds);
 	DuelMotion::Tick(*Player, DeltaSeconds);
-	TrackSmooth(*Boss, BossTurn, DeltaSeconds);
-	TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
+	if (CVarDuelMetricPostTick.GetValueOnGameThread() == 0)
+	{
+		TrackSmooth(*Boss, BossTurn, DeltaSeconds);
+		TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
+	}
 	if (GetWorld()->GetTimeSeconds() >= NextSummary)
 	{
 		if (NextSummary > 0.0) LogSummary();
@@ -409,7 +415,7 @@ void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 	const float Hp[2] = {Boss->GetHealthForShowcase(), Player->GetHealthForShowcase()};
 	const float Stop = CVarDuelHitStop.GetValueOnGameThread();
 	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario")); // looked up once (it was every frame)
-	const bool bScenario = ScenarioVar && ScenarioVar->GetInt() != 0;
+	const bool bScenario = ScenarioVar && ScenarioVar->GetInt() != 0 && CVarDuelScenarioHitStop.GetValueOnGameThread() == 0;
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f && !bScenario) TriggerHitStop(Stop);
@@ -427,7 +433,7 @@ void ADuelGameMode::TriggerHitStop(float Seconds)
 {
 	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
 	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
-	if (!Settings || Seconds <= 0.f || (ScenarioVar && ScenarioVar->GetInt() != 0)) return;
+	if (!Settings || Seconds <= 0.f || (ScenarioVar && ScenarioVar->GetInt() != 0 && CVarDuelScenarioHitStop.GetValueOnGameThread() == 0)) return;
 	const double RealNow = GetWorld()->GetRealTimeSeconds();
 	if (!bHitStopping)
 	{
@@ -1000,6 +1006,12 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds)
 {
 	if (World != GetWorld()) return;
+	if (CVarDuelMetricPostTick.GetValueOnGameThread() != 0 && !bHarness && !bOver && Boss)
+		if (ACombatCharacter* Player = PlayerCharacter())
+		{
+			TrackSmooth(*Boss, BossTurn, DeltaSeconds);
+			TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
+		}
 	if (DeltaSeconds > 1e-4f)
 	{
 		const ACombatCharacter* Swingers[2] = {Boss.Get(), PlayerCharacter()};

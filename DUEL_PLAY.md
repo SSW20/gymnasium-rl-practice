@@ -268,6 +268,9 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |
 | `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |
 | `duel.GodPosture` | 1 | `duel.God`일 때 체간도 채움 (0이면 체력만: 체간 붕괴·deflect 시험용) |
+| `duel.ScenarioDodgeBreak` / `duel.ScenarioDodgeBlow` / `duel.ScenarioDodgeFromHit` | -1 / 0 / -1 | 시나리오 7 + `duel.DeathWho` 1 점검용: 플레이어가 뒤·왼쪽·오른쪽으로 번갈아 회피하고, 회피 클립 이 시간(초) 지점에서 체간이 무너짐(Blow 1: 대신 가벼운 피격). FromHit ≥ 0이면 먼저 맞고 그 피격 모션에서 이 시간 뒤 회피로 탈출 |
+| `duel.ScenarioHitStop` | 0 | 1: 점검 시나리오에서도 히트스톱 적용 |
+| `duel.MetricPostTick` | 1 | 전이 매끄러움 지표(body/hand 가속도)를 모든 액터 틱이 끝난 뒤(그 프레임 애니메이션 평가 후) 측정. 0이면 예전처럼 게임 모드 틱에서 재는데, 이때 포즈가 한 프레임 늦게 읽혀 프레임 히치(스크린샷 등)가 있으면 10000-20000 m/s²로 부풀려졌음 |
 | `duel.DumpAttacks` | (명령) | DuelPlay 공격 몽타주 길이·블렌드·타격 구간을 로그로 출력 |
 
 애니메이션 수정 기록은 `RL_UNREAL/DUEL_ANIM_LOG.md`에 있습니다. 보스와 플레이어 공격은 `/Game/DuelPlay`의 몽타주 사본을 씁니다

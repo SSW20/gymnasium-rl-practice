@@ -80,6 +80,7 @@ private:
 	int32 ScenarioActive = 0;
 	double ScenarioT0 = 0.0;
 	int32 ScenarioStep = -1;
+	double ScenarioBreakAt = -1.0, ScenarioPressAt = -1.0;
 	double StepT0 = 0.0;
 	int32 StepShots = 0;
 	TWeakObjectPtr<UAnimMontage> WatchedMontage;

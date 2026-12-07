@@ -9,6 +9,7 @@
 #include "Camera/CameraComponent.h"
 #include "CombatCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Duel/DuelGameMode.h"
 #include "Duel/DuelRules.h"
 #include "Engine/World.h"
@@ -72,6 +73,12 @@ static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitc
 static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
 static TAutoConsoleVariable<int32> CVarDuelScenarioStance(TEXT("duel.ScenarioStance"), -1, TEXT("Scenario 5 with duel.Stance: the guard side the player takes before each block (0 right, 1 left, 2 the blow's side; -1 untouched)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
+static TAutoConsoleVariable<float> CVarDuelScenarioDodgeBreak(TEXT("duel.ScenarioDodgeBreak"), -1.f,
+	TEXT("Scenario 7 with duel.DeathWho 1: the player dodges (back, left, right in turn) and loses all posture this many seconds into the dodge clip; -1 = standing."));
+static TAutoConsoleVariable<int32> CVarDuelScenarioDodgeBlow(TEXT("duel.ScenarioDodgeBlow"), 0,
+	TEXT("With duel.ScenarioDodgeBreak: 1 the dodging player takes a light blow from the boss (a hit reaction) instead of losing all posture."));
+static TAutoConsoleVariable<float> CVarDuelScenarioDodgeFromHit(TEXT("duel.ScenarioDodgeFromHit"), -1.f,
+	TEXT("With duel.ScenarioDodgeBreak: the player first takes a light blow and dodges out of its hit reaction this many seconds later (a hit escape); -1 = dodges from the stance."));
 static TAutoConsoleVariable<float> CVarDuelPlayerSnapSmooth(TEXT("duel.PlayerSnapSmooth"), 0.18f, TEXT("Seconds the player's mesh takes to catch up with the instant turn toward the boss when an action starts (0 = the mesh snaps too)."));
 static TAutoConsoleVariable<int32> CVarDuelPlayerReachAssist(TEXT("duel.PlayerReachAssist"), 1,
 	TEXT("1: the player's attacks home in during the wind-up before each hit window: an eased slide toward the boss down to duel.PlayerReach and a turn onto it (only within duel.PlayerAssistRange)."));
@@ -361,6 +368,8 @@ void ADuelPlayerController::FlushSnaps()
 	LastSnapFrame = GFrameCounter;
 }
 
+FString MotionLabelOf(const UAnimMontage* Montage); // DuelGameMode.cpp
+
 void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenario)
 {
 	AutoDown.Reset();
@@ -544,11 +553,34 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 		if (!Boss) return;
 		ACombatCharacter* Victim = CVarDuelDeathWho.GetValueOnGameThread() ? &Fighter : Boss;
 		const int32 Round = int32(T / 4.0);
-		if (Round > ScenarioStep && FMath::Fmod(T, 4.0) >= 0.5 && !Victim->bGroggy)
+		const float DodgeBreak = CVarDuelScenarioDodgeBreak.GetValueOnGameThread();
+		const bool bDodgeFirst = DodgeBreak >= 0.f && Victim == &Fighter;
+		if (Round > ScenarioStep && FMath::Fmod(T, 4.0) >= 0.5 && !Victim->bGroggy && (!bDodgeFirst || CanAct(Fighter)))
 		{
 			ScenarioStep = Round;
 			SnapOrigin = StepT0 = Now;
-			Victim->ExtraPostureLoss(100000.f);
+			if (bDodgeFirst && CVarDuelScenarioDodgeFromHit.GetValueOnGameThread() >= 0.f)
+			{
+				static_cast<ICombatDamageable&>(Fighter).ApplyDamage(0.01f, Boss, Fighter.GetActorLocation() + Boss->GetActorForwardVector() * -30.f, FVector::ZeroVector);
+				ScenarioPressAt = Now + CVarDuelScenarioDodgeFromHit.GetValueOnGameThread();
+			}
+			else if (bDodgeFirst) ScenarioPressAt = Now;
+			else Victim->ExtraPostureLoss(100000.f);
+		}
+		static const FKey* DodgeKeys[3] = {nullptr, &EKeys::A, &EKeys::D};
+		if (ScenarioPressAt >= 0.0 && Now >= ScenarioPressAt) { AutoPressed.Add(EKeys::SpaceBar); ScenarioBreakAt = Now; ScenarioPressAt = -1.0; }
+		if (bDodgeFirst && ScenarioStep >= 0 && DodgeKeys[ScenarioStep % 3] && ScenarioBreakAt >= 0.0 && Now - ScenarioBreakAt < 0.2) AutoDown.Add(*DodgeKeys[ScenarioStep % 3]);
+		const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+		const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+		if (ScenarioBreakAt >= 0.0 && (Now >= ScenarioBreakAt + 1.0 || (Fighter.IsDodgeMontage(Active) && Instance->Montage_GetPosition(Active) >= DodgeBreak)))
+		{
+			ScenarioBreakAt = -1.0;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric scenariobreak montage=%s at=%.2f pelvis=%.0f"), *MotionLabelOf(Active), Active ? Instance->Montage_GetPosition(Active) : -1.f,
+				Fighter.GetMesh()->GetSocketLocation(TEXT("pelvis")).Z - Fighter.GetActorLocation().Z + Fighter.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			if (CVarDuelScenarioDodgeBlow.GetValueOnGameThread() != 0) // the duel's knockback: a 250 cm/s shove away from the attacker
+				static_cast<ICombatDamageable&>(Fighter).ApplyDamage(0.01f, Boss, Fighter.GetActorLocation() + Boss->GetActorForwardVector() * -30.f,
+					(Fighter.GetActorLocation() - Boss->GetActorLocation()).GetSafeNormal2D() * 250.f);
+			else Fighter.ExtraPostureLoss(100000.f);
 		}
 		if (ScenarioStep >= 0 && Now >= StepT0 && Now - SnapOrigin < 2.2)
 		{
