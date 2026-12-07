@@ -43,6 +43,8 @@ static TAutoConsoleVariable<float> CVarDuelPlayerTurnMin(TEXT("duel.PlayerTurnMi
 static TAutoConsoleVariable<float> CVarDuelPlayerTurnClipRate(TEXT("duel.PlayerTurnClipRate"), 1.4f, TEXT("Play rate of the player's turn-in-place clips."));
 static TAutoConsoleVariable<float> CVarDuelPlayerRecoveryCancel(TEXT("duel.PlayerRecoveryCancel"), 0.35f,
 	TEXT("Montage seconds after an attack's last hit window from which the player can cut the rest (attack, dodge, guard, move); -1 = never (training)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerDodgeCancel(TEXT("duel.PlayerDodgeCancel"), 0.6f,
+	TEXT("Share of a dodge clip (L/R 1.0 s, back 1.67 s; invulnerable 0.15-0.4 s) after which the player can cut its sliding tail (attack, dodge, guard, move); -1 = never."));
 static TAutoConsoleVariable<float> CVarDuelClickComboGrace(TEXT("duel.ClickComboGrace"), 0.1f,
 	TEXT("Left-click combo: montage seconds after a blow's hit window during which a click still carries on to the next blow; then the combo stops."));
 static TAutoConsoleVariable<float> CVarDuelClickComboBlend(TEXT("duel.ClickComboBlend"), 0.35f, TEXT("Left-click combo: blend out when it stops after a blow (s)."));
@@ -166,6 +168,7 @@ bool ADuelPlayerController::CanCancel(ACombatCharacter& Fighter) const
 	if (!Gm || Fighter.GetHealthForShowcase() <= 0.f || Fighter.bGroggy) return false;
 	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (InDodgeTail(Fighter)) return true;
 	// The parry motion (duel.ParryMode 1) shows its sword beat, then any action may cut its follow-through.
 	if (Fighter.IsParryReaction(Active))
 		return Instance->Montage_GetPosition(Active) >= (Fighter.bLastParryDeflected
@@ -190,6 +193,30 @@ bool ADuelPlayerController::InRecovery(ACombatCharacter& Fighter) const
 	const FFighterLog& Log = Gm->PlayerLog;
 	if (!Active || Active != Log.Attack.Get() || Log.ChainEnds.IsEmpty()) return false;
 	return Instance->Montage_GetPosition(Active) >= Log.ChainEnds.Last() + Cancel;
+}
+
+bool ADuelPlayerController::InDodgeTail(ACombatCharacter& Fighter) const
+{
+	// A dodge slides on 0.6 s (sideways) to 1.3 s (back) past its invulnerability and used to swallow every input to its
+	// end; from duel.PlayerDodgeCancel of the clip (84-91% of its distance covered) any action or movement cuts the rest.
+	const float Cut = CVarDuelPlayerDodgeCancel.GetValueOnGameThread();
+	if (Cut < 0.f || Fighter.bGroggy || Fighter.GetHealthForShowcase() <= 0.f) return false;
+	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	const UAnimMontage* Active = Instance ? Fighter.ActionMontage(Instance) : nullptr;
+	return Fighter.IsDodgeMontage(Active) && Instance->Montage_GetPosition(Active) >= Cut * Active->GetPlayLength();
+}
+
+void ADuelPlayerController::StopCancelled(ACombatCharacter& Fighter, float BlendOut)
+{
+	// What a cancel cuts: the attack, or the dodge's tail (a guard does not start over a playing action).
+	if (ADuelGameMode* Gm = Mode()) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), BlendOut);
+	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	const UAnimMontage* Active = Instance ? Fighter.ActionMontage(Instance) : nullptr;
+	if (Fighter.IsDodgeMontage(Active))
+	{
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric dodgecut at=%.2f of=%.2f"), Instance->Montage_GetPosition(Active), Active->GetPlayLength());
+		DuelMotion::Stop(Fighter, const_cast<UAnimMontage*>(Active), BlendOut, true);
+	}
 }
 
 void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSeconds)
@@ -745,7 +772,7 @@ bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 		LastActionText = TEXT("Out of stamina");
 		return false;
 	}
-	if (bCancel) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
+	if (bCancel) StopCancelled(Fighter, 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
@@ -766,7 +793,7 @@ void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
 	// Mid parry motion the guard can be re-pressed at once to parry the attack's next hit too.
 	const bool bReParry = Fighter.IsParryReaction(Fighter.ActionMontage(Anim(Fighter))) && !Fighter.bLastParryDeflected;
 	if (!CanAct(Fighter) && !bCancel && !bReParry && !EscapeHit(Fighter)) return;
-	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
+	if (bCancel) StopCancelled(Fighter, 0.2f);
 	FaceBoss(Fighter);
 	if (Fighter.PressDefense())
 	{
@@ -786,7 +813,7 @@ bool ADuelPlayerController::Dodge(ACombatCharacter& Fighter, int32 Direction)
 		LastActionText = TEXT("Out of stamina");
 		return false;
 	}
-	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
+	if (bCancel) StopCancelled(Fighter, 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
@@ -1076,6 +1103,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	const bool bMoveKey = KeyDown(EKeys::W) || KeyDown(EKeys::A) || KeyDown(EKeys::S) || KeyDown(EKeys::D);
 	if (bMoveKey && !CanAct(*Fighter) && InRecovery(*Fighter) && DuelMotion::Settled(*Fighter))
 		DuelMotion::Stop(*Fighter, Gm->PlayerLog.Attack.Get(), 0.25f);
+	else if (bMoveKey && InDodgeTail(*Fighter)) StopCancelled(*Fighter, 0.3f);
 	if (CanAct(*Fighter))
 	{
 		const float Forward = (KeyDown(EKeys::W) ? 1.f : 0.f) - (KeyDown(EKeys::S) ? 1.f : 0.f);

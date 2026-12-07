@@ -370,6 +370,7 @@ public:
 	bool IsDefending() const { return DefensePressedAt >= 0.; }
 	bool IsGuardMontage(const UAnimMontage* Montage) const { return Montage && (Montage == GuardPoseMontage.Get() || Montage == GuardHitMontage.Get()); }
 	bool IsGuardPoseMontage(const UAnimMontage* Montage) const { return Montage && Montage == GuardPoseMontage.Get(); }
+	bool IsDodgeMontage(const UAnimMontage* Montage) const { return Montage && Montage == ActiveDodge.Get(); }
 	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr, float Start = 0.f);
 	/** Playable duel: looping walk/run/crouch montage. It never counts as an action in progress. */
 	TWeakObjectPtr<UAnimMontage> LocomotionMontage;

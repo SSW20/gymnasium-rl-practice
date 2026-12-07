@@ -50,6 +50,7 @@ struct FState
 	/** The running inertial blend: requested at (game time), lasts until. */
 	double InertialAt = -1.0;
 	double InertialUntil = -1.0;
+	double CrossfadeStopAt = -1.0; // a crossfaded stop (dodge tail cut): what starts in the same frame crossfades too
 };
 TMap<TWeakObjectPtr<const ACombatCharacter>, FState> States;
 
@@ -76,6 +77,7 @@ static TAutoConsoleVariable<int32> CVarDuelCrossfadeReactions(TEXT("duel.Crossfa
 bool CrossfadeOnly(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion To, const UAnimSequenceBase* Clip)
 {
 	if (CVarDuelCrossfadeReactions.GetValueOnGameThread() == 0) return false;
+	if (const UWorld* World = Character.GetWorld(); World && FMath::IsNearlyEqual(World->GetTimeSeconds(), StateOf(Character).CrossfadeStopAt, 1e-5)) return true;
 	const bool bFast = From == ECombatMotion::Dodge || From == ECombatMotion::Parry || From == ECombatMotion::GuardHit || From == ECombatMotion::Hit;
 	switch (To)
 	{
@@ -266,12 +268,13 @@ UAnimMontage* PlayMontage(ACombatCharacter& Character, ECombatMotion Kind, UAnim
 	return Montage;
 }
 
-void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut)
+void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut, bool bCrossfade)
 {
 	UAnimInstance* Instance = AnimOf(Character);
 	if (!Instance || !Montage || !Instance->Montage_IsActive(Montage)) return;
 	const float Out = BlendOut * FMath::Max(0.f, CVarDuelMotionBlendScale.GetValueOnGameThread());
-	Instance->Montage_StopWithBlendSettings(Settings(Out, InertialFor(Character, Out)), Montage);
+	if (bCrossfade && Character.GetWorld()) StateOf(Character).CrossfadeStopAt = Character.GetWorld()->GetTimeSeconds();
+	Instance->Montage_StopWithBlendSettings(Settings(Out, !bCrossfade && InertialFor(Character, Out)), Montage);
 }
 
 bool Settled(const ACombatCharacter& Character)

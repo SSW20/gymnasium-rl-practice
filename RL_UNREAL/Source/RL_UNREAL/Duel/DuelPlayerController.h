@@ -101,6 +101,8 @@ private:
 	void Guard(ACombatCharacter& Fighter);
 	bool Dodge(ACombatCharacter& Fighter, int32 Direction);
 	bool InRecovery(ACombatCharacter& Fighter) const;
+	bool InDodgeTail(ACombatCharacter& Fighter) const;
+	void StopCancelled(ACombatCharacter& Fighter, float BlendOut);
 	/** Input buffer (duel.InputBuffer): one attack (Action >= 0) or dodge (Action -1, Direction) pressed while busy. */
 	int32 BufferedAction = 0;
 	int32 BufferedDirection = 0;
