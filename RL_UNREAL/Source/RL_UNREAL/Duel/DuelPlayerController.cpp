@@ -54,6 +54,8 @@ static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"),
 static TAutoConsoleVariable<float> CVarDuelParryMotionLock(TEXT("duel.ParryMotionLock"), 0.35f,
 	TEXT("Montage seconds of the player's parry motion before an attack or dodge may cut it (a guard / re-parry may at any time)."));
 static TAutoConsoleVariable<int32> CVarDuelSnapEvery(TEXT("duel.SnapEvery"), 3, TEXT("Frames between queued screenshots (scenarios, duel.SnapTransitions)."));
+static TAutoConsoleVariable<int32> CVarDuelScenarioSnaps(TEXT("duel.ScenarioSnaps"), 1,
+	TEXT("0: test scenarios queue no screenshots (each is a ~110 ms hitch, and the metrics skip frames that long, so a one-frame pose flip inside one went unseen)."));
 static TAutoConsoleVariable<int32> CVarDuelSnapTransitions(TEXT("duel.SnapTransitions"), 0,
 	TEXT("Inspection: screenshots taken from the start of every motion transition (0 = off; pair with duel.FixedStep and duel.SnapEvery 1-2)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeflectArm(TEXT("duel.CamDeflectArm"), 250.f, TEXT("Camera arm length during a deflect (normal duel.CamArm)."));
@@ -332,11 +334,13 @@ bool ADuelPlayerController::KeyPressed(const FKey& Key) const
 
 void ADuelPlayerController::Snap(const FString& Name)
 {
+	if (CVarDuelScenario.GetValueOnGameThread() != 0 && CVarDuelScenarioSnaps.GetValueOnGameThread() == 0) return;
 	SnapQueue.Add(Name);
 }
 
 void ADuelPlayerController::SnapBurst(const FString& Prefix, int32 Count, int32 Every, bool bPreempt, AActor* Subject)
 {
+	if (CVarDuelScenario.GetValueOnGameThread() != 0 && CVarDuelScenarioSnaps.GetValueOnGameThread() == 0) return;
 	if (bPreempt) SnapQueue.Reset();
 	if (!SnapQueue.IsEmpty()) return;
 	SnapInterval = Every;

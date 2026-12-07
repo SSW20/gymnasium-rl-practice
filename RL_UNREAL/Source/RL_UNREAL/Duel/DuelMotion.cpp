@@ -76,6 +76,11 @@ const TCHAR* Who(const ACombatCharacter& Character)
 static TAutoConsoleVariable<int32> CVarDuelCrossfadeReactions(TEXT("duel.CrossfadeReactions"), 1,
 	TEXT("1: reactions out of a fast-moving pose crossfade instead of an inertial blend (the inertial blend shortens itself when the old pose moves fast toward the new one, so they snapped in 2-3 frames whatever their time, head 700-3800 m/s^2): a hit or the posture-break stagger out of a dodge, parry, guard hit or hit; the guard raised out of a hit; the guard hit out of a parry swing; the stagger out of anything."));
 
+static TAutoConsoleVariable<int32> CVarDuelDodgeHitBlend(TEXT("duel.DodgeHitBlend"), 2,
+	TEXT("A hit out of a dodge: 0 crossfade while the roll plays on (its local rotations swing past half a turn and the blend flips, hand 2000-4500 m/s^2 ~0.17 s in); 1 inertial (the duel AnimBP's node; Dead Blending coasts the roll out); 2 crossfade with the roll held (duel.DodgeHitRollRate; dodge -> hit body 104-206 against 174-842 rolling on, inertial 858-1058 for the back roll)."));
+static TAutoConsoleVariable<float> CVarDuelDodgeHitRollRate(TEXT("duel.DodgeHitRollRate"), 0.f,
+	TEXT("duel.DodgeHitBlend 2: play rate of the roll while it fades out under the hit (0 holds it)."));
+
 /** Transitions that keep their full time as a crossfade (duel.CrossfadeReactions). */
 bool CrossfadeOnly(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion To, const UAnimSequenceBase* Clip)
 {
@@ -85,7 +90,7 @@ bool CrossfadeOnly(const ACombatCharacter& Character, ECombatMotion From, EComba
 	switch (To)
 	{
 	case ECombatMotion::Groggy: return bFast || (Clip && Clip == Character.GroggyClip.Get()); // not the deflect-fail clips (paired)
-	case ECombatMotion::Hit:    return bFast;
+	case ECombatMotion::Hit:    return bFast && !(From == ECombatMotion::Dodge && CVarDuelDodgeHitBlend.GetValueOnGameThread() == 1);
 	case ECombatMotion::Guard:  return From == ECombatMotion::Hit;
 	case ECombatMotion::GuardHit: return From == ECombatMotion::Parry; // a blow on the guard during the parry swing (hand 1900-7000 m/s^2)
 	default:                    return false;
@@ -257,6 +262,8 @@ UAnimMontage* Play(ACombatCharacter& Character, ECombatMotion Kind, UAnimSequenc
 	// Changing walk direction (or walk <-> run) swapped loops from their first frame, so the feet jumped to the other step.
 	if (Start <= 0.f && Loops > 1 && CVarDuelLocoPhaseSync.GetValueOnGameThread() != 0 && Clip->GetPlayLength() > 0.f)
 		if (const float Phase = LoopPhase(*Instance); Phase >= 0.f) Start = Phase * Clip->GetPlayLength();
+	if (Kind == ECombatMotion::Hit && From == ECombatMotion::Dodge && CVarDuelDodgeHitBlend.GetValueOnGameThread() == 2)
+		if (UAnimMontage* Roll = Instance->GetCurrentActiveMontage()) Instance->Montage_SetPlayRate(Roll, FMath::Max(0.f, CVarDuelDodgeHitRollRate.GetValueOnGameThread()));
 	UAnimMontage* Montage = Instance->PlaySlotAnimationAsDynamicMontage_WithBlendSettings(Clip, TEXT("DefaultSlot"),
 		[&] { const float In = ChooseBlend(From, Kind, BlendIn); return Settings(In, !CrossfadeOnly(Character, From, Kind, Clip) && InertialFor(Character, In)); }(), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
 	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; StateOf(Character).PendingStop.Reset(); }

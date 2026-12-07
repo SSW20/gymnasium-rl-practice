@@ -116,7 +116,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.MotionBlendScale` / `MotionEndBlend` / `HitHold` | 1 / 0.35 / 0.3 | 전환 시간 배율 / 공격 끝에서 기본 자세로 넘어가는 시간(초) / 피격 모션이 이 시간 안에는 다시 처음부터 재생되지 않음 |
 | `duel.SettleSpeed` / `SettleMaxWait` | 250 / 0.35 | 전환 시점: 콤보 끊기·공격→공격 캔슬·후딜에서 걷기는 칼 쥔 손이 이 속도(cm/s) 아래로 느려질 때(휘두름이 끝났을 때) 시작, 타격 구간 중엔 안 끊고, 다음 타격 직전이나 이 시간(초)이 지나면 그냥 시작. 회피·가드·패링·피격은 즉시 |
 | `duel.Inertialize` | 1 | 1: 전환을 크로스페이드 대신 관성 블렌드로 (듀얼 AnimBP의 Inertialization 노드 필요) |
-| `duel.AnimBP` | 1 | 1: 번들 AnimBP 대신 사본 `/Game/DuelPlay/ABP_Duel_Katana` (관성 블렌드 노드 포함, 부모 `UDuelAnimInstance`) 사용 (생성 때 읽음); 2: Dead Blending 변형 `ABP_Duel_Katana_DB` 사용 (`duel.BuildAnimBP deadblend`로 생성, 없으면 1로 대체, 아직 A/B 미검증) |
+| `duel.AnimBP` | 2 | 2: Dead Blending 변형 `ABP_Duel_Katana_DB` 사용 (휘두르던 손이 끊길 때 딱 멈추지 않고 미끄러지듯 감속, 공격 끝 손 가속도 p50 1505→632; `duel.BuildAnimBP deadblend`로 생성, `ABP_Duel_Katana`를 다시 빌드하면 이것도 다시 생성 필요, 없으면 1로 대체); 1: 관성 블렌드 사본 `/Game/DuelPlay/ABP_Duel_Katana`; 0: 번들 AnimBP (생성 때 읽음) |
 | `duel.BuildAnimBP` | (명령, 에디터) | 번들 AnimBP를 `/Game/DuelPlay`로 복제해 Inertialization 노드·이동 블렌드 리스트·8방향 블렌드스페이스를 넣음 |
 | `duel.AnimLoco` / `LocoDirectionRate` | 0 / 540 | 1: 걷기·달리기·앉아 걷기를 몽타주 대신 AnimBP 블렌드스페이스로 (측정상 더 거칠어서 끔) / 방향 변화 속도(도/초) |
 | `duel.DeflectPair` | 1 | deflect 때 플레이어(수비)가 번들의 짝 클립(`RAttack_DeflectL90` / `LAttack_DeflectR90`, 옆으로 비켜서며 90° 회전)을 공격자의 실패 클립과 같은 속도로 함께 재생. 0이면 R2L 패리 (생성 때 읽음) |
@@ -139,6 +139,8 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ClashBounce` | 18 | 패링/가드 후 칼이 떨어질 때 튕겨 나가는 거리(cm). 공격자 손이 이만큼, 방어자 손이 40% 반대로 밀렸다 돌아옴. 디플렉트에는 없음. 0 = 끔 |
 | `duel.InertialOverlap` | 1 | 앞 관성 블렌드가 아직 진행 중일 때 새 동작이 오면 크로스페이드로 이어 붙임(관성 블렌드 두 개가 겹치면 2프레임 만에 자세가 튀었음). 0 = 항상 관성 블렌드 |
 | `duel.CrossfadeReactions` | 1 | 회피·패리·가드피격·피격 도중의 피격/붕괴, 피격 중 가드, 패리 스윙 도중의 가드 피격(0.12초), 붕괴 모션은 관성 블렌드 대신 크로스페이드(관성 블렌드는 이전 포즈가 빠르면 스스로 짧아져 2–3프레임에 스냅됨) |
+| `duel.DodgeHitBlend` | 2 | 회피 중 피격 전환: 2 구르기 동작을 멈춘 채 크로스페이드 (구르기가 계속 돌면 0.17초쯤 관절 회전 보간이 반대로 뒤집혀 손이 튐, 몸 1800-3200 → 229 이하); 1 관성(Dead Blending); 0 구르기 계속 재생하며 크로스페이드 |
+| `duel.DodgeHitRollRate` | 0 | `DodgeHitBlend 2`에서 페이드아웃되는 구르기의 재생 속도 (0 = 정지) |
 | `duel.HitBySwing` | 1 | 피격 리액션 방향을 공격자의 칼 궤적으로 정함(칼이 방어자 왼쪽으로 지나가면 오른쪽 피격, 반대면 왼쪽, 찌르기·내려베기는 정면). 0 = 공격자 위치 기준 |
 | `duel.HitSwingSide` | 0.55 | 칼끝 속도 중 옆 방향 비율이 이 이상이어야 측면 피격 |
 | `duel.BossTurnInPlace` | 1 | 보스가 서 있는 상태에서 플레이어와 각도가 크게 벌어지면 제자리 회전 애니메이션(Turn L/R 90·180)으로 발을 디디며 돎. 0 = 발 고정 회전 |
@@ -271,6 +273,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.GodPosture` | 1 | `duel.God`일 때 체간도 채움 (0이면 체력만: 체간 붕괴·deflect 시험용) |
 | `duel.ScenarioDodgeBreak` / `duel.ScenarioDodgeBlow` / `duel.ScenarioDodgeFromHit` | -1 / 0 / -1 | 시나리오 7 + `duel.DeathWho` 1 점검용: 플레이어가 뒤·왼쪽·오른쪽으로 번갈아 회피하고, 회피 클립 이 시간(초) 지점에서 체간이 무너짐(Blow 1: 대신 가벼운 피격). FromHit ≥ 0이면 먼저 맞고 그 피격 모션에서 이 시간 뒤 회피로 탈출 |
 | `duel.ScenarioHitStop` | 0 | 1: 점검 시나리오에서도 히트스톱 적용 |
+| `duel.ScenarioSnaps` | 1 | 0: 점검 시나리오가 스크린샷을 찍지 않음 (스크린샷마다 ~110ms 히치가 생기고 측정이 그 프레임을 건너뛰어 한 프레임짜리 튐을 놓침) |
 | `duel.MetricPostTick` | 1 | 전이 매끄러움 지표(body/hand 가속도)를 모든 액터 틱이 끝난 뒤(그 프레임 애니메이션 평가 후) 측정. 0이면 예전처럼 게임 모드 틱에서 재는데, 이때 포즈가 한 프레임 늦게 읽혀 프레임 히치(스크린샷 등)가 있으면 10000-20000 m/s²로 부풀려졌음 |
 | `duel.DumpAttacks` | (명령) | DuelPlay 공격 몽타주 길이·블렌드·타격 구간을 로그로 출력 |
 

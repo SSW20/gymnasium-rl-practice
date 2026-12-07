@@ -253,8 +253,8 @@ void Prepare(ACombatCharacter& Character)
 	}
 	Character.GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	// The duel's AnimBP copy (duel.BuildAnimBP): Inertialization before the output and locomotion in the base pose.
-	static IConsoleVariable* AnimBP = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimBP"), 1,
-		TEXT("1: fighters use /Game/DuelPlay/ABP_Duel_Katana (inertial transitions, blend-space locomotion) when it exists; 2: its Dead Blending variant ABP_Duel_Katana_DB (duel.BuildAnimBP deadblend; falls back to 1 when missing); 0: the bundle's AnimBP. Read at spawn."));
+	static IConsoleVariable* AnimBP = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimBP"), 2,
+		TEXT("1: fighters use /Game/DuelPlay/ABP_Duel_Katana (inertial transitions, blend-space locomotion) when it exists; 2 (default): its Dead Blending variant ABP_Duel_Katana_DB (duel.BuildAnimBP deadblend; a hand cut mid-swing coasts out instead of stopping dead, fast attack ends 1505 -> 654 m/s^2; falls back to 1 when missing; rebuild it after rebuilding ABP_Duel_Katana); 0: the bundle's AnimBP. Read at spawn."));
 	if (AnimBP->GetInt() != 0)
 	{
 		UClass* Class = AnimBP->GetInt() == 2 ? LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana_DB.ABP_Duel_Katana_DB_C")) : nullptr;
