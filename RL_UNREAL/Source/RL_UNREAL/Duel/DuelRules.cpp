@@ -254,10 +254,13 @@ void Prepare(ACombatCharacter& Character)
 	Character.GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	// The duel's AnimBP copy (duel.BuildAnimBP): Inertialization before the output and locomotion in the base pose.
 	static IConsoleVariable* AnimBP = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimBP"), 1,
-		TEXT("1: fighters use /Game/DuelPlay/ABP_Duel_Katana (inertial transitions, blend-space locomotion) when it exists; 0: the bundle's AnimBP. Read at spawn."));
+		TEXT("1: fighters use /Game/DuelPlay/ABP_Duel_Katana (inertial transitions, blend-space locomotion) when it exists; 2: its Dead Blending variant ABP_Duel_Katana_DB (duel.BuildAnimBP deadblend; falls back to 1 when missing); 0: the bundle's AnimBP. Read at spawn."));
 	if (AnimBP->GetInt() != 0)
-		if (UClass* Class = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana.ABP_Duel_Katana_C")))
-			if (Character.GetMesh()->GetAnimClass() != Class) Character.GetMesh()->SetAnimInstanceClass(Class);
+	{
+		UClass* Class = AnimBP->GetInt() == 2 ? LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana_DB.ABP_Duel_Katana_DB_C")) : nullptr;
+		if (!Class) Class = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana.ABP_Duel_Katana_C"));
+		if (Class && Character.GetMesh()->GetAnimClass() != Class) Character.GetMesh()->SetAnimInstanceClass(Class);
+	}
 	DuelMotion::Install(Character);
 	// Parried / guarded blows: the blades meet (arm IK) and the sparks fly where they touch.
 	Character.DefendContactHook = [](ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)

@@ -18,6 +18,7 @@
 #include "AnimGraphNode_Base.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_Inertialization.h"
+#include "AnimGraphNode_DeadBlending.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphSchema.h"
 #include "AssetToolsModule.h"
@@ -273,8 +274,71 @@ bool BuildClashIK(UEdGraph& Graph)
 	return bOk;
 }
 
+/**
+ * duel.BuildAnimBP deadblend [Field=Value ...]: copies ABP_Duel_Katana to ABP_Duel_Katana_DB with a Dead Blending node in place
+ * of the Inertialization node before the output (it extrapolates the outgoing pose with its velocity instead of holding it,
+ * so a hand cut mid-swing coasts out instead of stopping dead). The fields set FAnimNode_DeadBlending (ExtrapolationHalfLife,
+ * ExtrapolationHalfLifeMin, MaximumRotationVelocity, ...). Picked at spawn by duel.AnimBP 2.
+ */
+void BuildDeadBlend(const TArray<FString>& Args)
+{
+	const TCHAR* DbName = TEXT("ABP_Duel_Katana_DB");
+	UAnimBlueprint* Blueprint = LoadObject<UAnimBlueprint>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), CopyFolder, DbName, DbName));
+	if (!Blueprint)
+	{
+		UAnimBlueprint* Source = LoadObject<UAnimBlueprint>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), CopyFolder, CopyName, CopyName));
+		if (!Source) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: build %s first (duel.BuildAnimBP)"), CopyName); return; }
+		IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
+		Blueprint = Cast<UAnimBlueprint>(Tools.DuplicateAsset(DbName, CopyFolder, Source));
+		UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: duplicated %s -> %s (%s)"), CopyName, DbName, Blueprint ? TEXT("ok") : TEXT("FAILED"));
+		if (!Blueprint) return;
+	}
+	UEdGraph* AnimGraph = nullptr;
+	for (UEdGraph* Graph : Blueprint->FunctionGraphs)
+		if (Graph && Graph->GetFName() == TEXT("AnimGraph")) AnimGraph = Graph;
+	UAnimGraphNode_Root* Root = nullptr;
+	if (AnimGraph)
+		for (UEdGraphNode* Node : AnimGraph->Nodes)
+			if (UAnimGraphNode_Root* Candidate = Cast<UAnimGraphNode_Root>(Node)) Root = Candidate;
+	UEdGraphPin* RootIn = Root ? PosePin(Root, EGPD_Input) : nullptr;
+	if (!RootIn || RootIn->LinkedTo.Num() != 1) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: %s output pose not linked to exactly one node"), DbName); return; }
+	UEdGraphNode* Feeding = RootIn->LinkedTo[0]->GetOwningNode();
+	UAnimGraphNode_DeadBlending* Dead = Cast<UAnimGraphNode_DeadBlending>(Feeding);
+	if (!Dead)
+	{
+		UAnimGraphNode_Inertialization* Inertial = Cast<UAnimGraphNode_Inertialization>(Feeding);
+		UEdGraphPin* InertialIn = Inertial ? PosePin(Inertial, EGPD_Input) : nullptr;
+		if (!InertialIn || InertialIn->LinkedTo.Num() != 1) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: %s has no Inertialization node before the output"), DbName); return; }
+		UEdGraphPin* Upstream = InertialIn->LinkedTo[0];
+		FGraphNodeCreator<UAnimGraphNode_DeadBlending> Creator(*AnimGraph);
+		Dead = Creator.CreateNode();
+		Dead->NodePosX = Inertial->NodePosX;
+		Dead->NodePosY = Inertial->NodePosY;
+		Creator.Finalize();
+		Inertial->BreakAllNodeLinks();
+		AnimGraph->RemoveNode(Inertial);
+		const UEdGraphSchema* Schema = AnimGraph->GetSchema();
+		const bool bA = Schema->TryCreateConnection(Upstream, PosePin(Dead, EGPD_Input));
+		const bool bB = Schema->TryCreateConnection(PosePin(Dead, EGPD_Output), RootIn);
+		UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: Dead Blending in place of Inertialization (%d %d)"), bA, bB);
+		if (!bA || !bB) return;
+	}
+	for (int32 i = 1; i < Args.Num(); ++i)
+	{
+		FString Field, Value;
+		if (Args[i].Split(TEXT("="), &Field, &Value))
+			UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: dead blending %s=%s %s"), *Field, *Value, SetNodeField(Dead, *Field, *Value) ? TEXT("set") : TEXT("FAILED"));
+	}
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	DumpGraph(AnimGraph, 0);
+	UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: %s compiled status=%d"), DbName, int32(Blueprint->Status));
+	Save(Blueprint);
+}
+
 void Build(const TArray<FString>& Args)
 {
+	if (Args.Num() > 0 && Args[0] == TEXT("deadblend")) { BuildDeadBlend(Args); return; }
 	const bool bDumpOnly = Args.Num() > 0 && Args[0] == TEXT("dump");
 	UAnimBlueprint* Blueprint = bDumpOnly ? LoadObject<UAnimBlueprint>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), CopyFolder, CopyName, CopyName)) : LoadOrCopy();
 	if (!Blueprint && bDumpOnly) Blueprint = LoadObject<UAnimBlueprint>(nullptr, SourcePath);
@@ -331,7 +395,7 @@ void Build(const TArray<FString>& Args)
 }
 
 FAutoConsoleCommand BuildCommand(TEXT("duel.BuildAnimBP"),
-	TEXT("Editor: builds /Game/DuelPlay/ABP_Duel_Katana (copy of the bundle's AnimBP with an Inertialization node before the output). Arg 'dump' only lists the graph."),
+	TEXT("Editor: builds /Game/DuelPlay/ABP_Duel_Katana (copy of the bundle's AnimBP with an Inertialization node before the output). Arg 'dump' only lists the graph; 'deadblend [Field=Value ...]' builds the Dead Blending variant ABP_Duel_Katana_DB (duel.AnimBP 2)."),
 	FConsoleCommandWithArgsDelegate::CreateStatic(&Build));
 }
 
