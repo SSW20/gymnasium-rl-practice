@@ -9,6 +9,7 @@
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "NiagaraComponent.h"
+#include "Components/CapsuleComponent.h"
 
 static TAutoConsoleVariable<int32> CVarDuelMotionArbiter(TEXT("duel.MotionArbiter"), 1,
 	TEXT("1: every clip either fighter starts goes through the duel's motion arbiter (priorities, transition blends); 0: played directly as before. Read at spawn."));
@@ -26,6 +27,8 @@ static TAutoConsoleVariable<float> CVarDuelSettleMaxWait(TEXT("duel.SettleMaxWai
 	TEXT("Longest wait (montage seconds after a hit window closed) for the hand to settle before a queued cut runs anyway."));
 static TAutoConsoleVariable<int32> CVarDuelLocoPhaseSync(TEXT("duel.LocoPhaseSync"), 1,
 	TEXT("1: a new walk / run / guard-walk loop starts at the foot phase the previous loop had reached (normalized time) instead of its first frame."));
+static TAutoConsoleVariable<float> CVarDuelHitLowPelvis(TEXT("duel.HitLowPelvis"), 45.f,
+	TEXT("A fighter lying low in a dodge (pelvis under this many cm above the capsule's foot: the back roll ends flat on the ground) takes a blow without the standing hit reaction, which crossfaded in and sprang the body 70 cm up off the ground in 0.2 s (head 1600-2800 m/s^2); the damage, the hit stop and the shake stay. 0 = always react."));
 static TAutoConsoleVariable<float> CVarDuelHitHold(TEXT("duel.HitHold"), 0.3f,
 	TEXT("A hit reaction is not restarted by another hit during its first this-many seconds."));
 static TAutoConsoleVariable<float> CVarDuelRecoverTurnTime(TEXT("duel.RecoverTurnTime"), 0.3f,
@@ -171,6 +174,11 @@ bool Refuse(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion
 	// The stagger / deflect stays readable for the whole groggy time (a blow on a staggered fighter used to replace it).
 	if (From == ECombatMotion::Groggy && Character.bGroggy && To < ECombatMotion::Groggy) return true;
 	if (From == ECombatMotion::Hit && To == ECombatMotion::Hit && FromPosition < CVarDuelHitHold.GetValueOnGameThread()) return true;
+	if (From == ECombatMotion::Dodge && To == ECombatMotion::Hit && CVarDuelHitLowPelvis.GetValueOnGameThread() > 0.f && Character.GetMesh() && Character.GetCapsuleComponent())
+	{
+		const float Pelvis = float(Character.GetMesh()->GetSocketLocation(TEXT("pelvis")).Z - (Character.GetActorLocation().Z - Character.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
+		if (Pelvis < CVarDuelHitLowPelvis.GetValueOnGameThread()) return true;
+	}
 	return false;
 }
 
