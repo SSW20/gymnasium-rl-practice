@@ -119,6 +119,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.AnimBP` | 2 | 2: Dead Blending 변형 `ABP_Duel_Katana_DB` 사용 (휘두르던 손이 끊길 때 딱 멈추지 않고 미끄러지듯 감속, 공격 끝 손 가속도 p50 1505→632; `duel.BuildAnimBP deadblend`로 생성, `ABP_Duel_Katana`를 다시 빌드하면 이것도 다시 생성 필요, 없으면 1로 대체); 1: 관성 블렌드 사본 `/Game/DuelPlay/ABP_Duel_Katana`; 0: 번들 AnimBP (생성 때 읽음) |
 | `duel.BuildAnimBP` | (명령, 에디터) | 번들 AnimBP를 `/Game/DuelPlay`로 복제해 Inertialization 노드·이동 블렌드 리스트·8방향 블렌드스페이스를 넣음 |
 | `duel.AnimLoco` / `LocoDirectionRate` | 0 / 540 | 1: 걷기·달리기·앉아 걷기를 몽타주 대신 AnimBP 블렌드스페이스로 (측정상 더 거칠어서 끔) / 방향 변화 속도(도/초) |
+| `duel.RootMotionBlend` | 1 | 1: 루트모션을 모든 몽타주에서 가중치대로 블렌드 (크로스페이드 동안 몸 이동이 다리와 같이 섞임); 0: 엔진 기본 — 가장 최근 몽타주의 루트모션만 100% (걷기 시작 첫 프레임부터 전속력으로 몸이 나가고 다리는 아직 이전 자세라 발이 미끄러짐) (생성 때 읽음) |
 | `duel.DeflectPair` | 1 | deflect 때 플레이어(수비)가 번들의 짝 클립(`RAttack_DeflectL90` / `LAttack_DeflectR90`, 옆으로 비켜서며 90° 회전)을 공격자의 실패 클립과 같은 속도로 함께 재생. 0이면 R2L 패리 (생성 때 읽음) |
 | `duel.DeflectRootScale` / `DeflectPass` | 1 / 1.2 | deflect 실패 클립의 이동량 배율(예전엔 그로기의 0.15가 걸려 보스가 제자리에 멈춰 있었음) / 이 시간(초) 동안 두 캡슐이 서로 통과해 짝 동작의 이동이 그대로 나옴 |
 | `duel.DeflectSlowmo` / `DeflectSlowHold` / `DeflectSlowRamp` | 0.25 / 1.0 / 0.6 | deflect 순간 세계 속도 25%로 1초(실시간) 유지 후 0.6초에 걸쳐 원래 속도로 (칼이 튕겨 나가고 비켜서는 장면). 0 또는 1이면 끄고 패리 히트스톱 |
@@ -141,6 +142,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.CrossfadeReactions` | 1 | 회피·패리·가드피격·피격 도중의 피격/붕괴, 피격 중 가드, 패리 스윙 도중의 가드 피격(0.12초), 붕괴 모션은 관성 블렌드 대신 크로스페이드(관성 블렌드는 이전 포즈가 빠르면 스스로 짧아져 2–3프레임에 스냅됨) |
 | `duel.DodgeHitBlend` | 2 | 회피 중 피격 전환: 2 구르기 동작을 멈춘 채 크로스페이드 (구르기가 계속 돌면 0.17초쯤 관절 회전 보간이 반대로 뒤집혀 손이 튐, 몸 1800-3200 → 229 이하); 1 관성(Dead Blending); 0 구르기 계속 재생하며 크로스페이드 |
 | `duel.DodgeHitRollRate` | 0 | `DodgeHitBlend 2`에서 페이드아웃되는 구르기의 재생 속도 (0 = 정지) |
+| `duel.CrossfadeWalk` | 2 | 2: 걷기 루프로 들어가는 전환(방향 전환, 대기·공격·회피 후 걷기 시작, 가드 걷기 포함)은 크로스페이드; 1: 걷기→걷기만; 0: 관성 블렌드 (새 루프 루트모션이 즉시 전속력이라 발이 미끄러짐) |
 | `duel.HitBySwing` | 1 | 피격 리액션 방향을 공격자의 칼 궤적으로 정함(칼이 방어자 왼쪽으로 지나가면 오른쪽 피격, 반대면 왼쪽, 찌르기·내려베기는 정면). 0 = 공격자 위치 기준 |
 | `duel.HitSwingSide` | 0.55 | 칼끝 속도 중 옆 방향 비율이 이 이상이어야 측면 피격 |
 | `duel.BossTurnInPlace` | 1 | 보스가 서 있는 상태에서 플레이어와 각도가 크게 벌어지면 제자리 회전 애니메이션(Turn L/R 90·180)으로 발을 디디며 돎. 0 = 발 고정 회전 |

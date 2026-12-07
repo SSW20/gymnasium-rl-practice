@@ -81,9 +81,23 @@ static TAutoConsoleVariable<int32> CVarDuelDodgeHitBlend(TEXT("duel.DodgeHitBlen
 static TAutoConsoleVariable<float> CVarDuelDodgeHitRollRate(TEXT("duel.DodgeHitRollRate"), 0.f,
 	TEXT("duel.DodgeHitBlend 2: play rate of the roll while it fades out under the hit (0 holds it)."));
 
+static TAutoConsoleVariable<int32> CVarDuelCrossfadeWalk(TEXT("duel.CrossfadeWalk"), 2,
+	TEXT("1: a walk loop handing over to another walk loop (a new direction; guard walks too) crossfades. Inertial, the new loop's root motion took over at once while the legs still blended out of the old direction, so the planted foot slid (half the walked distance around direction changes). 2: also into a walk loop from anything else (idle, attacks, dodges)."));
+
 /** Transitions that keep their full time as a crossfade (duel.CrossfadeReactions). */
 bool CrossfadeOnly(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion To, const UAnimSequenceBase* Clip)
 {
+	if (CVarDuelCrossfadeWalk.GetValueOnGameThread() >= 2 && (To == ECombatMotion::Locomotion || To == ECombatMotion::Guard) && Clip && Clip->GetName().Contains(TEXT("_Walk_")))
+		return true;
+	if (CVarDuelCrossfadeWalk.GetValueOnGameThread() != 0 && From == To && (To == ECombatMotion::Locomotion || To == ECombatMotion::Guard)
+		&& Clip && Clip->GetName().Contains(TEXT("_Walk_")))
+	{
+		const UAnimInstance* Instance = AnimOf(Character);
+		const UAnimMontage* Now = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+		const UAnimSequenceBase* Old = Now && Now->SlotAnimTracks.Num() && Now->SlotAnimTracks[0].AnimTrack.AnimSegments.Num()
+			? Now->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference() : nullptr;
+		if (Old && Old->GetName().Contains(TEXT("_Walk_"))) return true;
+	}
 	if (CVarDuelCrossfadeReactions.GetValueOnGameThread() == 0) return false;
 	if (const UWorld* World = Character.GetWorld(); World && FMath::IsNearlyEqual(World->GetTimeSeconds(), StateOf(Character).CrossfadeStopAt, 1e-5)) return true;
 	const bool bFast = From == ECombatMotion::Dodge || From == ECombatMotion::Parry || From == ECombatMotion::GuardHit || From == ECombatMotion::Hit;

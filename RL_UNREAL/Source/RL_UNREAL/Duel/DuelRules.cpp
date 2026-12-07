@@ -277,9 +277,13 @@ void Prepare(ACombatCharacter& Character)
 		const ADuelGameMode* Gm = Defender.GetWorld() ? Defender.GetWorld()->GetAuthGameMode<ADuelGameMode>() : nullptr;
 		return Gm ? Gm->HitSector(Defender, Source) : -1;
 	};
-	// Locomotion in the base pose carries the fighter by its root motion, like the montages it replaces.
+	// Locomotion in the base pose carries the fighter by its root motion, like the montages it replaces. From montages only, the
+	// engine takes the newest montage's root motion at full weight: a walk loop moved the body at full speed from its first
+	// frame while the legs still blended out of the last pose, so the planted foot slid (duel.RootMotionBlend).
+	static IConsoleVariable* RootBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.RootMotionBlend"), 1,
+		TEXT("1: root motion from everything, blended by the montages' weights (a crossfade moves the body as much as it moves the legs); 0: the newest montage's root motion only (the engine default). Read at spawn."));
 	if (UAnimInstance* Instance = Anim(Character))
-		Instance->SetRootMotionMode(AnimLoco(Character) ? ERootMotionMode::RootMotionFromEverything : ERootMotionMode::RootMotionFromMontagesOnly);
+		Instance->SetRootMotionMode(AnimLoco(Character) || RootBlend->GetInt() != 0 ? ERootMotionMode::RootMotionFromEverything : ERootMotionMode::RootMotionFromMontagesOnly);
 	// Death: the bundle's Die clips (falls in about 2.5 s, then lies still) instead of an instant ragdoll.
 	static IConsoleVariable* Clips = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeathClips"), 1,
 		TEXT("1: a fighter killed in the duel plays a Die clip (front hit: falls backward, Die04/Die09; from behind: falls forward, Die05/Die06); 0: ragdoll. Read at spawn."));
