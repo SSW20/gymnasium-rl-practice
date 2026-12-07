@@ -292,6 +292,9 @@ void Prepare(ACombatCharacter& Character)
 	static IConsoleVariable* StaggerBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.GroggyBlend"), 0.3f,
 		TEXT("Blend (a crossfade, duel.CrossfadeReactions) into the guard-break stagger, except out of a walk or the guard (0.12 s). Read at spawn."));
 	Character.GroggyActionBlend = StaggerBlend->GetFloat();
+	static IConsoleVariable* StaggerEnds = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.GroggyEndsWithClip"), 1,
+		TEXT("1: a posture break ends when its stagger / deflect-fail clip starts blending out (the 2 s groggy time outlasted the 1.83 s stagger, so the fighter stood up and then ignored input for 0.25-0.42 s); 0: the fixed groggy time. Read at spawn."));
+	Character.bGroggyEndsWithClip = StaggerEnds->GetInt() != 0;
 	// Parry (duel.ParryMode 1): a parry drains the attacker's posture and its attack goes on; only the parry that empties the
 	// posture is a deflect — the attacker's deflect-fail clip (its sword knocked away, then the stumble) for its whole length
 	// instead of the stagger, the defender's big R2L parry. The defender's ordinary parry motion plays slower and cuts in sooner.

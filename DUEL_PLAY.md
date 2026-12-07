@@ -96,6 +96,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.DeathClips` | 1 | 사망 시 래그돌 대신 사망 모션(정면 피격: 뒤로, 등 뒤: 앞으로 쓰러짐) 후 누운 자세 유지 (생성 때 읽음) |
 | `duel.GroggyStagger` / `duel.GroggyRootScale` | 1 / 0.15 | 체간 붕괴(그로기) 때 가드 붕괴 모션 재생, 뒤로 밀리는 거리 배율 (학습처럼 응징 사거리 유지) |
 | `duel.GroggyBlend` | 0.3 | 가드 붕괴 모션으로 넘어가는 시간(걷기·가드 중이 아니면). 공격·피격·패리 도중 붕괴가 0.12–0.2초에 튀던 것 |
+| `duel.GroggyEndsWithClip` | 1 | 자세 붕괴가 붕괴 모션이 끝나는 순간 풀림. 0이면 예전처럼 2초 고정(모션은 1.6초에 끝나고 0.4초간 서서 입력이 안 먹던 것) |
 | `duel.HitStop` / `duel.ParryStop` | 0.06 / 0.08 | 공격이 맞는 순간 / 패리 순간 세계를 잠깐(실시간 초) 거의 멈춤 — 타격감 (0이면 끔) |
 | `duel.VictorySheath` | 1 | 승자가 상대 사망 1초 뒤 칼을 거두는 동작 (Unarm_1) |
 | `duel.CamDeathArm` / `CamDeathPitch` | 760 / -74 | 플레이어 사망 후 카메라가 올라가 쓰러진 몸을 내려다봄 |
