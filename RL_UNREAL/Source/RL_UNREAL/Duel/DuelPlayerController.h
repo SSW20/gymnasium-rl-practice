@@ -58,6 +58,9 @@ private:
 	bool bDeflectCam = false;
 	/** Lock-on framing (duel.CamFrameWidth): degrees the view is turned left of the line to the boss (eased). */
 	float CamFrameYaw = 0.f;
+	/** The boom's mount on the body (BP: 40 cm right, 70 up), kept on the view's side instead (duel.CamMountFollowsView). */
+	TWeakObjectPtr<class USpringArmComponent> MountBoom;
+	FVector BoomMount = FVector::ZeroVector;
 	FRotator DeflectCamFrom = FRotator::ZeroRotator;
 	ADuelGameMode* Mode() const;
 	bool CanAct(ACombatCharacter& Fighter) const;

@@ -58,6 +58,12 @@ static TAutoConsoleVariable<int32> CVarDuelSnapTransitions(TEXT("duel.SnapTransi
 static TAutoConsoleVariable<float> CVarDuelCamDeflectArm(TEXT("duel.CamDeflectArm"), 250.f, TEXT("Camera arm length during a deflect (normal duel.CamArm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeflectYaw(TEXT("duel.CamDeflectYaw"), 70.f, TEXT("Degrees the deflect camera swings around the clash (side-on view of both fighters)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeflectPitch(TEXT("duel.CamDeflectPitch"), -6.f, TEXT("Camera pitch during a deflect."));
+static TAutoConsoleVariable<int32> CVarDuelCamDeflectCentre(TEXT("duel.CamDeflectCentre"), 1,
+	TEXT("The deflect shot turns about the clash itself; it turned about the boom's own mount, 70 cm above it, so the camera looked over the fighters' heads and they sat at the bottom edge, feet out of the frame (0 = old)."));
+static TAutoConsoleVariable<int32> CVarDuelCamMountFollowsView(TEXT("duel.CamMountFollowsView"), 1,
+	TEXT("The camera boom is mounted 40 cm right of the body, so every turn of the body (a turn in place, a dodge, a hit) swung the whole view around it, up to 80 cm; the mount stays on the view's right instead (0 = on the body)."));
+static TAutoConsoleVariable<float> CVarDuelCamLagMax(TEXT("duel.CamLagMax"), 30.f,
+	TEXT("Most the camera trails the player (cm). Unlimited, a dodge toward the camera (about 9 m/s) brought it 90 cm closer and dropped the player to the bottom edge of the screen (0 = unlimited)."));
 static TAutoConsoleVariable<float> CVarDuelHitEscape(TEXT("duel.HitEscape"), 0.25f,
 	TEXT("Montage seconds of the player's hit reaction (about 1 s) after which a dodge or a guard cuts it, so a combo's next hit can be evaded (-1 = never)."));
 static TAutoConsoleVariable<float> CVarDuelDeflectMotionLock(TEXT("duel.DeflectMotionLock"), 0.7f,
@@ -993,7 +999,11 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		const FVector Shoulder(0.f, CVarDuelCamSide.GetValueOnGameThread(), CVarDuelCamHeight.GetValueOnGameThread());
 		Boom->SocketOffset = bDead ? FMath::VInterpTo(Boom->SocketOffset, FVector::ZeroVector, DeltaSeconds, 1.5f)
 			: FMath::Lerp(Shoulder, FVector(0.f, 0.f, 10.f), Cine);
-		if (!bDead) Boom->TargetOffset = (Gm->DeflectFocus() - Fighter->GetActorLocation()) * Cine;
+		if (!bDead) Boom->TargetOffset = (Gm->DeflectFocus() - (CVarDuelCamDeflectCentre.GetValueOnGameThread() != 0 ? Boom->GetComponentLocation() : Fighter->GetActorLocation())) * Cine;
+		Boom->CameraLagMaxDistance = FMath::Max(0.f, CVarDuelCamLagMax.GetValueOnGameThread());
+		if (MountBoom.Get() != Boom) { MountBoom = Boom; BoomMount = Boom->GetRelativeLocation(); }
+		const FRotator BodyYaw(0.f, Fighter->GetActorRotation().Yaw, 0.f), ViewYaw(0.f, GetControlRotation().Yaw, 0.f);
+		Boom->SetRelativeLocation(CVarDuelCamMountFollowsView.GetValueOnGameThread() != 0 ? BodyYaw.UnrotateVector(ViewYaw.RotateVector(BoomMount)) : BoomMount);
 		// A fast camera move smears the shot with motion blur: hold it down while the deflect camera moves.
 		if (UCameraComponent* View = Fighter->GetFollowCamera())
 		{

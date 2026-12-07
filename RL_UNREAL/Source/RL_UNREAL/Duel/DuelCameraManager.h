@@ -13,6 +13,13 @@ UCLASS()
 class ADuelCameraManager : public APlayerCameraManager
 {
 	GENERATED_BODY()
+public:
+	using APlayerCameraManager::StartCameraShake;
+	/** Every shake (the hit shakes of BP_CombatCharacter, the boss clips' notifies) is scaled by duel.ShakeScale and logged. */
+	virtual UCameraShakeBase* StartCameraShake(TSubclassOf<UCameraShakeBase> ShakeClass, const FAddCameraShakeParams& Params) override;
 protected:
 	virtual void UpdateViewTarget(FTViewTarget& OutVT, float DeltaTime) override;
+private:
+	/** Real time each kind of shake last started (duel.ShakeMerge). */
+	TMap<TObjectPtr<UClass>, double> LastShakeAt;
 };
