@@ -105,6 +105,9 @@ private:
 	FVector ClashApplied[2] = {FVector::ZeroVector, FVector::ZeroVector}; // world offset the hands got last frame
 	FVector ClashLocal[2] = {FVector::ZeroVector, FVector::ZeroVector}; // the clash offsets in each fighter's mesh space
 	bool bClashSolved = false;
+	TWeakObjectPtr<UAnimMontage> ClashMontages[2]; // what each fighter played when the release began
+	bool bClashReleaseSeen = false;
+	float ClashCutAt = -1.f; // real seconds into the clash when one of them switched to another motion (-1: not yet)
 	float ClashDelay = 0.f; // game seconds before the arms start to reach
 	/** Parry / guard: the contact fires when the blade touches the defender's body, the blades cross ~0.1 s later. The arms,
 	 *  the hit stop wait for that (natural gap stops shrinking), at most duel.ClashWaitMax game seconds. */

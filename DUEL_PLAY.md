@@ -132,6 +132,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossAssistSpeed` | 320 | 보스 공격 호밍의 최고 미끄러짐 속도(가속·감속이 들어가서 예전 등속 240과 비슷한 거리) |
 | `duel.Clash` | 1 | 패리·가드 때 두 칼이 실제로 맞닿도록 양팔 IK로 칼을 가장 가까운 지점까지 붙이고, 불꽃도 그 접점에서 남 (AnimBP 재빌드 `duel.BuildAnimBP` 필요) |
 | `duel.ClashIn` / `duel.ClashHold` / `duel.ClashHoldDeflect` / `duel.ClashOut` | 0.05 / 0.12 / 0.25 / 0.3 | 칼이 붙는 시간 / 붙어 있는 시간(가드·패리) / 디플렉트 때 붙어 있는 시간 / 떨어지는 시간 (실제 초) |
+| `duel.ClashCutFade` | 0.08 | 칼이 붙은 뒤 어느 한쪽이 다른 동작으로 넘어가면(콤보를 끊고 옆걸음 등) 이 시간(실제 초) 안에 칼 붙이기 IK를 빠르게 풂. 예전에는 손 기준 오프셋이 다른 자세로 휙 돌아가는 손에 얹혀 손이 프레임마다 30-75 cm씩 떨렸음. 0 = 원래 유지·떨어지는 시간대로 |
 | `duel.ClashReach` | 45 | 칼을 붙이려고 손을 옮기는 최대 거리(cm, 한 사람당) |
 | `duel.ClashShare` | 0.6 | 접점까지 거리 중 방어자가 움직이는 비율 (나머지는 공격자) |
 | `duel.ClashTrack` | 30 | 칼이 붙어 있는 동안 리액션 동작을 따라가는 속도(1/게임초). 0 = 처음 한 번만 맞춤 |

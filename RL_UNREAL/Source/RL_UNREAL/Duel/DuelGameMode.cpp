@@ -822,6 +822,8 @@ static TAutoConsoleVariable<float> CVarDuelClashIn(TEXT("duel.ClashIn"), 0.05f, 
 static TAutoConsoleVariable<float> CVarDuelClashHold(TEXT("duel.ClashHold"), 0.12f, TEXT("Real seconds the blades stay together on a guard or parry."));
 static TAutoConsoleVariable<float> CVarDuelClashHoldDeflect(TEXT("duel.ClashHoldDeflect"), 0.25f, TEXT("Real seconds the blades stay together on a deflect (slow motion), before the knock-up parts them."));
 static TAutoConsoleVariable<float> CVarDuelClashOut(TEXT("duel.ClashOut"), 0.3f, TEXT("Real seconds the sword arms take to let go."));
+static TAutoConsoleVariable<float> CVarDuelClashCutFade(TEXT("duel.ClashCutFade"), 0.08f,
+	TEXT("Real seconds the clash reach lets go once either fighter switches to another motion after the arms reached (a combo cut into a strafe, a cancel; 0 = the normal hold and duel.ClashOut): the reach, an offset in the hand's own space, rode on a hand swinging fast to a new pose and shook it 30-75 cm frame to frame."));
 static TAutoConsoleVariable<float> CVarDuelClashReach(TEXT("duel.ClashReach"), 45.f, TEXT("Most a sword hand is moved (cm) to make the blades meet."));
 static TAutoConsoleVariable<float> CVarDuelClashTrack(TEXT("duel.ClashTrack"), 30.f,
 	TEXT("While the blades are held together, how fast (1/game s) the reach follows the blades as the reaction clips move them; 0 = aimed once."));
@@ -983,6 +985,8 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 	EffectAt = Contact;
 	bClashParry = bParry;
 	bClashSolved = false; // the reach is worked out after this frame's poses (the reaction clips start now)
+	ClashCutAt = -1.f;
+	bClashReleaseSeen = false;
 	const bool bDeflect = bParry && Defender.bLastParryDeflected;
 	bClashDeflect = bDeflect;
 	ClashHoldFor = bDeflect ? CVarDuelClashHoldDeflect.GetValueOnGameThread() : CVarDuelClashHold.GetValueOnGameThread();
@@ -1084,10 +1088,30 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric clashsolve gap=%.0f move_def=%.0f move_att=%.0f"), Gap, Offset[0].Size(), Offset[1].Size());
 		}
 	}
+	// Either fighter leaving the motion it had once the arms had reached (a combo cut into a strafe, a cancel) lets go
+	// quickly (duel.ClashCutFade). The reaction clips start around the impact, so the watch starts after the reach.
+	const float CutFade = CVarDuelClashCutFade.GetValueOnGameThread();
+	if (!bDone && bClashSolved && CutFade > 0.f && ClashCutAt < 0.f && Since >= In)
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const UAnimInstance* Anim = Fighters[i]->GetMesh()->GetAnimInstance();
+			UAnimMontage* Now = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+			if (!bClashReleaseSeen) ClashMontages[i] = Now;
+			else if (Now != ClashMontages[i].Get())
+			{
+				ClashCutAt = Since;
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric clashcut who=%s at=%.2f out=%.2f game=%.2f"), i == 0 ? TEXT("defender") : TEXT("attacker"), Since,
+					Since - In - ClashHoldFor, World->GetTimeSeconds());
+				break;
+			}
+			if (i == 1) bClashReleaseSeen = true;
+		}
+	if (!bDone && ClashCutAt >= 0.f && Since - ClashCutAt >= CutFade) bDone = true;
 	float Weight = 0.f;
 	if (Since < In) Weight = FMath::SmoothStep(0.f, 1.f, Since / In);
 	else if (Since < In + ClashHoldFor) Weight = 1.f;
 	else Weight = 1.f - FMath::SmoothStep(0.f, 1.f, (Since - In - ClashHoldFor) / Out);
+	if (!bDone && ClashCutAt >= 0.f) Weight *= 1.f - FMath::SmoothStep(0.f, 1.f, (Since - ClashCutAt) / CutFade);
 	if (bDone) Weight = 0.f;
 	else if (Since >= In && Since < In + ClashHoldFor)
 	{
@@ -1105,6 +1129,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 		const float Part = (Since - In - ClashHoldFor) / Out;
 		Bounce = Part < 0.25f ? FMath::SmoothStep(0.f, 1.f, Part / 0.25f) : 1.f - FMath::SmoothStep(0.f, 1.f, (Part - 0.25f) / 0.75f);
 	}
+	if (ClashCutAt >= 0.f) Bounce *= 1.f - FMath::SmoothStep(0.f, 1.f, (Since - ClashCutAt) / FMath::Max(CutFade, 0.01f));
 	FVector Away[2] = {FVector::ZeroVector, FVector::ZeroVector};
 	if (Bounce > 0.f)
 	{
