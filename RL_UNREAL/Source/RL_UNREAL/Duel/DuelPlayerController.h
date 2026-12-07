@@ -61,6 +61,7 @@ private:
 	/** The boom's mount on the body (BP: 40 cm right, 70 up), kept on the view's side instead (duel.CamMountFollowsView). */
 	TWeakObjectPtr<class USpringArmComponent> MountBoom;
 	FVector BoomMount = FVector::ZeroVector;
+	double BoomSeenAt = -1.0;
 	FRotator DeflectCamFrom = FRotator::ZeroRotator;
 	ADuelGameMode* Mode() const;
 	bool CanAct(ACombatCharacter& Fighter) const;

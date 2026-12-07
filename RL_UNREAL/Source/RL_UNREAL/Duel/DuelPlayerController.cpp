@@ -991,8 +991,11 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	{
 		// Dead: the camera rises and backs off so the body, which falls under the shoulder camera, stays in view.
 		const float Arm = bDead ? CVarDuelCamDeathArm.GetValueOnGameThread() : CVarDuelCamArm.GetValueOnGameThread();
+		if (MountBoom.Get() != Boom) { MountBoom = Boom; BoomMount = Boom->GetRelativeLocation(); BoomSeenAt = GetWorld()->GetTimeSeconds(); }
 		// The swing to the side leads and the close-in follows (closing in first put the player's back across the frame).
+		// A new fighter's boom starts at the character's own 100 cm: placed at once, not zoomed out through the fade-in.
 		if (Cine > 0.f) Boom->TargetArmLength = FMath::Lerp(Arm, CVarDuelCamDeflectArm.GetValueOnGameThread(), Cine * Cine);
+		else if (GetWorld()->GetTimeSeconds() - BoomSeenAt < 0.5) Boom->TargetArmLength = Arm;
 		else Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, Arm, DeltaSeconds, bDead ? 1.5f : 6.f);
 		// The shoulder offset is in the camera's frame: looking down at the body it would push the body to the bottom edge
 		// (under the HUD), so it eases out when dead and the body is centred.
@@ -1001,7 +1004,6 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 			: FMath::Lerp(Shoulder, FVector(0.f, 0.f, 10.f), Cine);
 		if (!bDead) Boom->TargetOffset = (Gm->DeflectFocus() - (CVarDuelCamDeflectCentre.GetValueOnGameThread() != 0 ? Boom->GetComponentLocation() : Fighter->GetActorLocation())) * Cine;
 		Boom->CameraLagMaxDistance = FMath::Max(0.f, CVarDuelCamLagMax.GetValueOnGameThread());
-		if (MountBoom.Get() != Boom) { MountBoom = Boom; BoomMount = Boom->GetRelativeLocation(); }
 		const FRotator BodyYaw(0.f, Fighter->GetActorRotation().Yaw, 0.f), ViewYaw(0.f, GetControlRotation().Yaw, 0.f);
 		Boom->SetRelativeLocation(CVarDuelCamMountFollowsView.GetValueOnGameThread() != 0 ? BodyYaw.UnrotateVector(ViewYaw.RotateVector(BoomMount)) : BoomMount);
 		// A fast camera move smears the shot with motion blur: hold it down while the deflect camera moves.
