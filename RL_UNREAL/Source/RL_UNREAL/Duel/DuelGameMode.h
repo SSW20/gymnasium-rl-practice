@@ -164,6 +164,7 @@ private:
 		// over the 0.3 s after the active montage changes vs. every other frame (pops = unexplained jolts).
 		FVector Bones[3][2];
 		int32 BoneFrames = 0;
+		float BoneDelta = 0.f; // delta time between the two stored frames
 		TWeakObjectPtr<UAnimMontage> LastActive;
 		int32 LastLoco = 0; // base-pose locomotion mode (duel AnimBP)
 		bool bHadActive = false;

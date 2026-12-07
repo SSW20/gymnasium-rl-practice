@@ -105,6 +105,7 @@ private:
 	float RecentUse[23] = {};
 	/** duel.BossMaxRepeat: the last attack opened with and how many times in a row. */
 	int32 LastAttack = -1, LastAttackRun = 0;
+	double QuietSince = -1.0; // last attack by either fighter (duel.BossPatience)
 	int32 PendAttack = -1, PendMix = 0;
 	TWeakObjectPtr<UAnimMontage> PendMontage;
 	double PendAt = 0.0;

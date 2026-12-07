@@ -58,6 +58,8 @@ static TAutoConsoleVariable<float> CVarDuelBossRepeatPenalty(TEXT("duel.BossRepe
 	TEXT("Variety: an attack's value drops by this much per recent use (opening choice), so the boss does not open with the same attack again and again. 0 = off."));
 static TAutoConsoleVariable<float> CVarDuelBossRepeatDecay(TEXT("duel.BossRepeatDecay"), 0.6f,
 	TEXT("How much of an attack's recent use is kept after each boss attack (0.6: the last one counts 1, the one before 0.6, ...; an attack used every time weighs up to penalty / (1 - decay) less)."));
+static TAutoConsoleVariable<float> CVarDuelBossPatience(TEXT("duel.BossPatience"), 3.f,
+	TEXT("Seconds without an attack from either fighter after which the boss stops waiting / backing off (twice as long: circling too) and closes in or attacks; against a player standing still the table waited forever (0 = off)."));
 static TAutoConsoleVariable<int32> CVarDuelBossMaxRepeat(TEXT("duel.BossMaxRepeat"), 2,
 	TEXT("Variety: the boss opens with the same attack at most this many times in a row (then the table's next best is taken; 0 = no limit). The learned value could outgrow duel.BossRepeatPenalty: Attack02_6 52 of 100 attacks."));
 static TAutoConsoleVariable<int32> CVarDuelBossGuardDecides(TEXT("duel.BossGuardDecides"), 1,
@@ -229,6 +231,7 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	if (CVarDuelAdaptKeep.GetValueOnGameThread() == 0 || GAdapt.Model != Model) { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; }
 	FrozenUntil = GetWorld()->GetTimeSeconds() + StartFreezeSeconds;
 	NextDecision = FrozenUntil + 0.6;
+	QuietSince = FrozenUntil;
 	BuildTree();
 }
 
@@ -541,6 +544,7 @@ void ADuelBossController::Refresh()
 	UAnimInstance* PlayerAnim = Anim(P);
 	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
 	bPlayerAttack = Active && Active == Gm->PlayerLog.Attack.Get();
+	if (bPlayerAttack) QuietSince = Now;
 	PlayerPosition = bPlayerAttack ? PlayerAnim->Montage_GetPosition(Active) : 0.f;
 	PlayerOrdinal = 0;
 	PlayerHit = bPlayerAttack ? UpcomingHit(Active, PlayerPosition, &PlayerOrdinal) : 0.f;
@@ -858,6 +862,17 @@ void ADuelBossController::DoOpening()
 		if (Band <= 1) Mask[1] = false;
 		DenyStamina(GetWorld(), Gm->BossLog, TEXT("boss"), TEXT("attack"));
 	}
+	// Patience: the table answers a player who stands still at range with "wait" (it never met one in training), so nothing
+	// happened until the player moved. After duel.BossPatience seconds without an attack from either side the boss stops
+	// waiting and backing off; after twice that it stops circling too, so it closes in and strikes.
+	const float Patience = CVarDuelBossPatience.GetValueOnGameThread();
+	const float Quiet = QuietSince >= 0.0 ? float(Now - FMath::Max(QuietSince, FrozenUntil)) : 0.f;
+	if (Patience > 0.f && !bWinded && Quiet > Patience)
+	{
+		Mask[0] = Mask[2] = false;
+		if (Quiet > 2.f * Patience) Mask[3] = Mask[4] = false;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric patience quiet=%.1f band=%d"), Quiet, Band);
+	}
 	// Variety: not the same attack more than duel.BossMaxRepeat times in a row (when another attack is open).
 	if (const int32 MaxRepeat = CVarDuelBossMaxRepeat.GetValueOnGameThread(); MaxRepeat > 0 && LastAttack >= 5 && LastAttackRun >= MaxRepeat && Mask[LastAttack])
 	{
@@ -917,6 +932,7 @@ void ADuelBossController::DoOpening()
 		const float Decay = FMath::Clamp(CVarDuelBossRepeatDecay.GetValueOnGameThread(), 0.f, 0.95f);
 		for (float& Use : RecentUse) Use *= Decay;
 		RecentUse[Action] += 1.f;
+		QuietSince = Now;
 		LastAttackRun = Action == LastAttack ? LastAttackRun + 1 : 1;
 		LastAttack = Action;
 		if (StaminaOn(true)) { SpendStamina(GetWorld(), Gm->BossLog, AttackStaminaCost(Action, 1)); Gm->BossLog.StaminaCharged = 0; }

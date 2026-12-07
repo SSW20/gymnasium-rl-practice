@@ -736,11 +736,15 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 	for (int32 i = 0; i < 3; ++i)
 	{
 		const FVector P = Mesh->GetBoneLocation(Names[i], EBoneSpaces::ComponentSpace);
-		if (Track.BoneFrames >= 2) Accel[i] = float((P - 2.0 * Track.Bones[i][0] + Track.Bones[i][1]).Size() / (DeltaSeconds * DeltaSeconds) / 100.0);
+		// Uneven frame times: (P - 2 P1 + P2) / dt^2 read a body moving at 4 m/s through a 8 -> 16 ms frame as 500 m/s^2.
+		if (Track.BoneFrames >= 2 && Track.BoneDelta > 0.f)
+			Accel[i] = float(((P - Track.Bones[i][0]) / DeltaSeconds - (Track.Bones[i][0] - Track.Bones[i][1]) / Track.BoneDelta).Size()
+				/ (0.5 * (DeltaSeconds + Track.BoneDelta)) / 100.0);
 		Track.Bones[i][1] = Track.Bones[i][0];
 		Track.Bones[i][0] = P;
 	}
 	Track.BoneFrames = FMath::Min(Track.BoneFrames + 1, 2);
+	Track.BoneDelta = DeltaSeconds;
 	const float Body = FMath::Max(Accel[0], Accel[1]), Hand = Accel[2];
 	const double Now = GetWorld()->GetTimeSeconds();
 	UAnimMontage* Active = Instance->GetCurrentActiveMontage();
