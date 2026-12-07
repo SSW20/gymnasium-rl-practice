@@ -120,6 +120,12 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BuildAnimBP` | (명령, 에디터) | 번들 AnimBP를 `/Game/DuelPlay`로 복제해 Inertialization 노드·이동 블렌드 리스트·8방향 블렌드스페이스를 넣음 |
 | `duel.AnimLoco` / `LocoDirectionRate` | 0 / 540 | 1: 걷기·달리기·앉아 걷기를 몽타주 대신 AnimBP 블렌드스페이스로 (측정상 더 거칠어서 끔) / 방향 변화 속도(도/초) |
 | `duel.RootMotionBlend` | 1 | 1: 루트모션을 모든 몽타주에서 가중치대로 블렌드 (크로스페이드 동안 몸 이동이 다리와 같이 섞임); 0: 엔진 기본 — 가장 최근 몽타주의 루트모션만 100% (걷기 시작 첫 프레임부터 전속력으로 몸이 나가고 다리는 아직 이전 자세라 발이 미끄러짐) (생성 때 읽음) |
+| `duel.FootLock` | 1 | 1: 대기·걷기·가드 자세에서 디딘 발을 그 자리에 고정 (블렌드로 발이 미끄러지면 22cm 넘을 때 한 발씩 들어서 옮겨 딛음; 공격·피격·회피·패링은 클립 발놀림 그대로). 걷기 중 발 미끄러짐 플레이어 109→62%, 보스 83→42%. `duel.BuildAnimBP footlock`으로 AnimBP에 다리 IK가 있어야 동작; 0: 끔 |
+| `duel.FootLockHeight` / `duel.FootReleaseHeight` | 10.5 / 13 | 발목(애니메이션) 높이가 이 값(cm) 아래면 발을 고정, 위로 올라가면 놓음 |
+| `duel.FootMaxStretch` | 22 | 고정된 발과 애니메이션 발이 이만큼(cm) 벌어지면 그 발을 들어 옮겨 딛음 (한 번에 한 발) |
+| `duel.FootStepTime` / `duel.FootStepHeight` | 0.22 / 8 | 옮겨 딛는 걸음의 시간(초)·높이(cm) |
+| `duel.FootReleaseTime` | 0.15 | 발을 놓을 때 애니메이션 발로 돌아가는 시간(초) |
+| `duel.FootLockMaxSpeed` | 350 | 이동 속도가 이 값(cm/s)을 넘으면(돌진·회피·달리기) 고정 해제 |
 | `duel.DeflectPair` | 1 | deflect 때 플레이어(수비)가 번들의 짝 클립(`RAttack_DeflectL90` / `LAttack_DeflectR90`, 옆으로 비켜서며 90° 회전)을 공격자의 실패 클립과 같은 속도로 함께 재생. 0이면 R2L 패리 (생성 때 읽음) |
 | `duel.DeflectRootScale` / `DeflectPass` | 1 / 1.2 | deflect 실패 클립의 이동량 배율(예전엔 그로기의 0.15가 걸려 보스가 제자리에 멈춰 있었음) / 이 시간(초) 동안 두 캡슐이 서로 통과해 짝 동작의 이동이 그대로 나옴 |
 | `duel.DeflectSlowmo` / `DeflectSlowHold` / `DeflectSlowRamp` | 0.25 / 1.0 / 0.6 | deflect 순간 세계 속도 25%로 1초(실시간) 유지 후 0.6초에 걸쳐 원래 속도로 (칼이 튕겨 나가고 비켜서는 장면). 0 또는 1이면 끄고 패리 히트스톱 |

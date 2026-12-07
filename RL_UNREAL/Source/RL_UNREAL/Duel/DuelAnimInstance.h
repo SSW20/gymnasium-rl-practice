@@ -36,9 +36,29 @@ public:
 	/** Moves the sword hands by Offset (component space, cm) at weight Alpha 0..1. */
 	void SetClash(const FVector& ComponentOffset, float Alpha);
 
+	/** Foot lock (duel.FootLock): a foot the animation sets down (ik_foot below duel.FootLockHeight) stays where it landed in the
+	 *  world until the animation lifts it; if the animation slides it more than duel.FootMaxStretch away instead, it steps over in an arc. The
+	 *  legs' two-bone IK (duel.BuildAnimBP footlock) reads these; the ik_foot bones carry the animation's own feet. */
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") float FootAlphaL = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") float FootAlphaR = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") FVector FootTargetL = FVector::ZeroVector; // world
+	UPROPERTY(BlueprintReadOnly, Category = "Duel") FVector FootTargetR = FVector::ZeroVector; // world
+
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
 private:
+	void UpdateFootLock(float DeltaSeconds);
+	bool StanceClipPlaying();
+	TWeakObjectPtr<const class UAnimMontage> StanceMontage;
+	bool bStanceClip = false;
+	struct FFoot
+	{
+		enum EState { Free, Locked, Stepping } State = Free;
+		float Alpha = 0.f, Since = 0.f, Step = 0.f;
+		FVector Lock = FVector::ZeroVector, Target = FVector::ZeroVector, StepFrom = FVector::ZeroVector;
+	};
+	FFoot Feet[2];
+
 	int32 WantMode = 0;
 	float WantDirection = 0.f;
 	float WantRate = 1.f;
