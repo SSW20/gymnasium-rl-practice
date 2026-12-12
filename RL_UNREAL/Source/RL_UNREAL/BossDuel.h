@@ -133,6 +133,16 @@ private:
 	// its dodge) and the aggressor attacks twice as often, so each type punishes a different boss habit.
 	float OppPower = 0.f;
 	bool bTypedCounter = false;
+	// -GameCounter: the punisher (archetype 3) fights like the playable duel's counter-puncher autopilot (duel.AutoStyle 1):
+	// it guards 90% of the boss's attacks for as long as they last (5% back dodge, 5% eats it), drops the guard
+	// 0.02-0.1 s after an attack ends (or is cut) within 230 cm and answers at once with one of the player's combos
+	// (Attack01_4 / 02_6 / 03_5_ALL, full tempo, no need to close in to 150 cm first), and opens on its own only after 2 s
+	// without a boss attack. The old punisher (parries, no guard) never touched the boss's recovery.
+	bool bGameCounter = false;
+	bool bCounterPending = false;
+	bool bCounterGuard = false;
+	double CounterDueAt = -1.0;
+	int32 GameCounters = 0;
 	void PunishDodge(ACombatCharacter& Attacker);
 	int32 OpponentHabit() const;
 	int32 LastDefense = 0;
@@ -226,4 +236,13 @@ private:
 	bool bReaderCounter = false;
 	double ReaderBossSeenAt = 0.0;
 	void UpdateMix(double Now);
+	// -GameTempo: the boss's attack play rate follows the playable duel's tempo (duel.BossTempo 1 with its defaults: wind-up
+	// 0.95, swing 1.0 from 0.12 s before a hit window, recovery 1.0, a first hit no sooner than 0.5 s after the attack starts
+	// with the wind-up stretched down to 0.6 at most), so blows land when they do in the game. Without it every clip plays at
+	// 1.0 (a quick opener hit 0.25 s after it started, 0.35 s in the game).
+	void ApplyGameTempo(double Now, float DeltaSeconds);
+	bool bGameTempo = false;
+	int32 TempoInstance = -1;
+	double TempoStart = 0.0;
+	bool bTempoLogged = false;
 };

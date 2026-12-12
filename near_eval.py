@@ -12,9 +12,10 @@ import time
 
 import selfplay_pool as s
 
-PUNISH_ARG = sys.argv[-1] == "punish"  # trailing "punish": evaluate any chain's model with the -MixPunish boss reflex
-if PUNISH_ARG:
-    sys.argv.pop()
+PUNISH_ARG = "punish" in sys.argv[4:]  # trailing "punish": evaluate any chain's model with the -MixPunish boss reflex
+GAME_COUNTER_ARG = "gamecounter" in sys.argv[4:]  # trailing "gamecounter": the punisher type plays as the game's counter-puncher
+GAME_TEMPO_ARG = "gametempo" in sys.argv[4:]  # trailing "gametempo": the boss's attacks follow the game's tempo
+sys.argv[4:] = [a for a in sys.argv[4:] if a not in ("punish", "gamecounter", "gametempo")]
 prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
@@ -24,6 +25,10 @@ if prefix in ("mk", "pk"):
     s.READER = True  # the mk chain trains against the parry reader
 if PUNISH_ARG:
     s.PUNISH = True
+if GAME_COUNTER_ARG:
+    s.GAME_COUNTER = True
+if GAME_TEMPO_ARG:
+    s.GAME_TEMPO = True
 if prefix == "pk":
     s.PUNISH = True  # pk chain: the boss punishes a press during its delay / feint hold (models in models_pk)
     s.MODELS = s.TRAINING / "models_pk"

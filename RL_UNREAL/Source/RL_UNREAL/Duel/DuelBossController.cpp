@@ -120,8 +120,8 @@ static FAutoConsoleCommand CmdDuelAdaptReset(TEXT("duel.AdaptReset"), TEXT("Forg
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt reset"));
 }));
 
-static TAutoConsoleVariable<FString> CVarDuelBossLadder(TEXT("duel.BossLadder"), TEXT("untrained,mk0,mk6,mk12,tk23,mk31"),
-	TEXT("Brains key B steps through (Shift+B back): 'untrained' (all-zero Q tables) and generations of the boss's self-play lineage (mk0..mk31 is one line of checkpoints; tk23 is its generation 23). Tables from DuelAI/, else Saved/Training/models/."));
+static TAutoConsoleVariable<FString> CVarDuelBossLadder(TEXT("duel.BossLadder"), TEXT("untrained,mk0,mk6,mk12,tk23,mk31,pk32,pk33"),
+	TEXT("Brains key B steps through (Shift+B back): 'untrained' (all-zero Q tables) and generations of the boss's self-play lineage (mk0..mk31 is one line of checkpoints; tk23 is its generation 23; pk32, pk33 continue it with the punish of a bitten mix-up). Tables from DuelAI/, else Saved/Training/models/."));
 static TAutoConsoleVariable<int32> CVarDuelMixWithoutTable(TEXT("duel.MixWithoutTable"), 0,
 	TEXT("A model with no learned mix table (before the mk chain, generation 28 and earlier): 0 plays every blow plainly (it never learned delays / feints); 1 mixes by chance (duel.BossMixChance) as tk23 used to."));
 

@@ -140,6 +140,8 @@ void ABossDuel::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("DodgePunish="), DodgePunish);
 		FParse::Value(FCommandLine::Get(), TEXT("OppPower="), OppPower);
 		bTypedCounter = FParse::Param(FCommandLine::Get(), TEXT("TypedCounter"));
+		bGameCounter = FParse::Param(FCommandLine::Get(), TEXT("GameCounter"));
+		bGameTempo = FParse::Param(FCommandLine::Get(), TEXT("GameTempo"));
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
@@ -256,6 +258,10 @@ void ABossDuel::ResetRound()
 	int32 Seed = 1701 + Scenario;
 	OpponentArchetype = 0;
 	bBossWasAttacking = false;
+	bCounterPending = false;
+	bCounterGuard = false;
+	CounterDueAt = -1.0;
+	GameCounters = 0;
 	OpponentParryPressAt = -1.f;
 	OpponentDecidedOrdinal = -1;
 	OpponentParryAttempts = 0;
@@ -643,11 +649,46 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	// Counter-attackers punish the moment the boss finishes (or whiffs) an attack in range.
 	const auto* BossMontage = Animation(*Boss)->GetCurrentActiveMontage();
 	const bool bBossAttackingNow = BossMontage && BossMontage == BossAttack.Get();
+	const bool bGameCounterType = bGameCounter && bOpponentArchetypes && OpponentArchetype == 3;
 	if (bBossWasAttacking && !bBossAttackingNow && OpponentArchetype != 0 && Distance < 230.f)
-		NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + (bTypedCounter ? OpponentRandom.FRandRange(0.02f, 0.10f)
+	{
+		NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + (bTypedCounter || bGameCounterType ? OpponentRandom.FRandRange(0.02f, 0.10f)
 			: OpponentRandom.FRandRange(0.05f, 0.25f)));
+		if (bGameCounterType) { bCounterPending = true; CounterDueAt = -1.0; }
+	}
 	if (!bBossWasAttacking && bBossAttackingNow) OpponentDecidedOrdinal = -1;
 	bBossWasAttacking = bBossAttackingNow;
+	if (bGameCounterType)
+	{
+		// The game's counter-puncher keeps its guard up while the attack lasts and answers the moment it ends.
+		if (!bBossAttackingNow) bCounterGuard = false;
+		else if (bCounterGuard)
+		{
+			// Mashing the guard: it comes back as soon as a hit reaction lets it.
+			const UAnimMontage* Busy = Opponent->ActionMontage(Animation(*Opponent));
+			if (!Opponent->IsDefending() && !Opponent->bGroggy && (!Busy || Opponent->IsGuardMontage(Busy))) Opponent->PressGuardOnly();
+			GuardUntil = FMath::Max(GuardUntil, Now + 0.2);
+		}
+		if (bCounterPending && Now >= NextOpponentAttack)
+		{
+			// Like the autopilot it mashes the attack for up to 0.35 s (e.g. until a hit reaction ends).
+			if (CounterDueAt < 0.0) CounterDueAt = Now;
+			const UAnimMontage* Busy = Opponent->ActionMontage(Animation(*Opponent));
+			if (Now - CounterDueAt > 0.35 || Distance >= 230.f) { bCounterPending = false; CounterDueAt = -1.0; }
+			else if (!Opponent->bGroggy && Opponent->GetHealthForShowcase() > 0.f && (!Busy || Opponent->IsGuardMontage(Busy)))
+			{
+				bCounterPending = false;
+				CounterDueAt = -1.0;
+				Opponent->ReleaseDefense();
+				GuardUntil = -1;
+				static const TCHAR* PlayerCombos[] = {TEXT("Attack01_4_ALL"), TEXT("Attack02_6_ALL"), TEXT("Attack03_5_ALL")};
+				PlayAttack(*Opponent, PlayerCombos[OpponentRandom.RandRange(0, 2)]);
+				NextOpponentAttack = Now + StudyAttackDelay + 0.35;
+				++GameCounters;
+				return;
+			}
+		}
+	}
 	if (GuardUntil >= 0 && Now >= GuardUntil)
 	{
 		Opponent->ReleaseDefense();
@@ -821,6 +862,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			static const float Dodges[4] = {0.f, 0.f, 0.7f, 0.f};
 			GuardChance = Guards[OpponentArchetype];
 			DodgeChance = Dodges[OpponentArchetype];
+			if (bGameCounterType) { GuardChance = 0.9f; DodgeChance = 0.05f; }
 		}
 		const float Roll = OpponentRandom.FRand();
 		if (Roll < DodgeChance)
@@ -837,6 +879,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		{
 			Opponent->PressGuardOnly();
 			GuardUntil = Now + 0.72;
+			bCounterGuard = bGameCounterType;
 			return;
 		}
 	}
@@ -846,7 +889,8 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	{
 		MoveFighter(*Opponent, Toward, (bDefenseStudy || bSplitScenarios ? StudyChaseSpeed : 220.f) * DeltaSeconds);
 	}
-	else if (Now >= NextOpponentAttack && (!bReader || bReaderCounter || Now - ReaderBossSeenAt > 1.5))
+	else if (Now >= NextOpponentAttack && (!bReader || bReaderCounter || Now - ReaderBossSeenAt > 1.5)
+		&& (!bGameCounterType || Now - ReaderBossSeenAt > 2.0))
 	{
 		bReaderCounter = false;
 		static const TCHAR* RuleMoves[] = {TEXT("Attack04"), TEXT("Attack05"), TEXT("Attack06")};
@@ -915,6 +959,7 @@ void ABossDuel::Tick(float DeltaSeconds)
 			OpeningRecoverySeconds += DeltaSeconds;
 	}
 	UpdateMix(Now);
+	if (bGameTempo) ApplyGameTempo(Now, DeltaSeconds);
 	StepOpponent(DeltaSeconds, Distance, Now);
 	if (bChainDecisions && !Boss->bGroggy && ChainEnds.Num() > 1 && ChainNext < ChainEnds.Num() - 1)
 	{
@@ -1238,6 +1283,38 @@ void ABossDuel::RequestMixDecision()
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(OpponentCue, 0, 3), OpponentHabit(), FMath::Clamp(BossGroup, 0, 7)}, Mask, Result)) Stop(0);
 }
 
+void ABossDuel::ApplyGameTempo(double Now, float DeltaSeconds)
+{
+	// The same phase tempo as ADuelBossController (duel.BossTempo 1), with the game's default values.
+	UAnimInstance* BossAnim = Animation(*Boss);
+	UAnimMontage* Attack = BossAttack.Get();
+	if (!Attack || Boss->bGroggy || BossAnim->GetCurrentActiveMontage() != Attack) return;
+	const FAnimMontageInstance* Playing = BossAnim->GetActiveInstanceForMontage(Attack);
+	const int32 InstanceId = Playing ? Playing->GetInstanceID() : -1;
+	if (InstanceId != TempoInstance) { TempoInstance = InstanceId; TempoStart = Now; bTempoLogged = false; }
+	const float Position = BossAnim->Montage_GetPosition(Attack);
+	int32 Ordinal = 0;
+	const float Hit = UpcomingHit(Attack, Position, &Ordinal);
+	if (!bTempoLogged && Hit > 0.f && Ordinal == 0 && Position >= Hit)
+	{
+		bTempoLogged = true;
+		UE_LOG(LogTemp, Display, TEXT("BossTempo attack=%s firsthit=%.2f"), *Attack->GetName(), float(Now - TempoStart));
+	}
+	// A mix-up's hold, snap or pull-back sets its own rates (its approach to the cocked pose follows the tempo).
+	if (bMixPunishPending || (Mix != 0 && MixPhase >= 1 && MixPhase < 3)) return;
+	constexpr float Lead = 0.12f, Swing = 1.f, Windup = 0.95f, Recover = 1.f, MinReact = 0.5f, MinRate = 0.6f;
+	float Target = Hit <= 0.f ? Recover : Position < Hit - Lead ? Windup : Swing;
+	if (Hit > 0.f && Ordinal == 0 && Position < Hit - Lead)
+	{
+		// Stretch the wind-up so the first hit never lands sooner than MinReact after the attack started.
+		const float WindupLeft = Hit - Lead - Position;
+		const float TimeLeft = MinReact - Lead / Swing - float(Now - TempoStart);
+		if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, MinRate, Target);
+		BossAnim->Montage_SetPlayRate(Attack, Target);
+	}
+	else BossAnim->Montage_SetPlayRate(Attack, FMath::FInterpTo(BossAnim->Montage_GetPlayRate(Attack), Target, DeltaSeconds, 25.f));
+}
+
 void ABossDuel::UpdateMix(double Now)
 {
 	// When did the opponent last press defense (each press opens a parry window)?
@@ -1313,6 +1390,7 @@ void ABossDuel::FinishRound()
 	TerminalTransition = Outcome(Result);
 	UE_LOG(LogTemp, Display, TEXT("Duel round=%d result=%d boss=%.2f opponent=%.2f decisions=%d archetype=%d oppParryTries=%d oppParryHits=%d oppDodges=%d"),
 		Round + 1, Result, BossHP, OpponentHP, PreviousDecision, OpponentArchetype, OpponentParryAttempts, OpponentParryHits, OpponentDodges);
+	if (bGameCounter && OpponentArchetype == 3) UE_LOG(LogTemp, Display, TEXT("GameCounter round=%d counters=%d boss=%.2f"), Round + 1, GameCounters, BossHP);
 	if ((bRuleBoss || bTableBoss) && Round + 1 >= StudyEvaluationRounds)
 	{
 		bRoundEnded = true;

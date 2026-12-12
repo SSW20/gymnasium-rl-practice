@@ -11,7 +11,15 @@ The models go to Saved/Training/models_pk (Saved/Training/models is left untouch
 (the opponent pool), pk32.. are new. A new version that loses clearly to its predecessor is retrained with another seed
 (up to 3 attempts), as in the mk chain (boss side: within 15 of 144 against the old version, within 15 of 288 against
 the five scripted types).
-Usage: python run_pk.py [count=3]
+From pk34 on (argument 'gamecounter') the scripted punisher type is replaced by the playable duel's counter-puncher
+(-GameCounter): it guards 90% of the boss's attacks while they last and answers the moment an attack ends (or is cut)
+within 230 cm with one of the player's combos. In the game pk33 beat gen 12 clearly against the parry reader but ate
+that counter after its single strikes and combo cuts (8.7 hits a round vs gen 12's 0.8); the old punisher never
+punished a recovery, so training never saw it.
+Argument 'gametempo' (-GameTempo): the boss's attacks play at the game's tempo (wind-up 0.95, first hit no sooner than 0.5 s
+after the start): at 1.0 a quick opener hit 0.25 s after it started (0.35 s in the game), so its next attack always beat
+the counter in training.
+Usage: python run_pk.py [count=3] [gamecounter] [gametempo]
 """
 import json
 import re
@@ -23,7 +31,9 @@ import traceback
 
 import selfplay_pool as s
 
-COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+COUNT = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 3
+GAME_COUNTER = "gamecounter" in sys.argv[1:]
+GAME_TEMPO = "gametempo" in sys.argv[1:]
 s.PREFIX, s.SOURCE, s.BASE, s.SP_SCALE, s.RAMP, s.HABIT = "pk", "mk", 31, 1.3, True, True
 s.REPEAT_SCALE, s.COMBO_CAP, s.SCRIPTED_SHARE = 0.5, 2.0, 0.6
 s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
@@ -32,6 +42,8 @@ s.WORKERS, s.MID_EVERY = 4, 600
 s.MIX = True
 s.READER = True
 s.PUNISH = True
+s.GAME_COUNTER = GAME_COUNTER
+s.GAME_TEMPO = GAME_TEMPO
 SOURCE_MODELS = s.MODELS
 s.MODELS = s.TRAINING / "models_pk"
 s.LOG = s.TRAINING / "selfplay_pk_log.md"
@@ -44,14 +56,15 @@ for index in range(s.BASE + 1):
         if not target.exists():
             shutil.copy2(source, target)
 s.log(f"\n## pk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from mk31 + mix punish, 4 workers, 3600 rounds, power 1.8, "
-      "typed counters, scripted 0.6, GB3 DP4, patient parry reader, combo mix-ups, boss-side gate)")
+      "typed counters, scripted 0.6, GB3 DP4, patient parry reader, combo mix-ups, boss-side gate"
+      + (", punisher = the game's counter-puncher" if GAME_COUNTER else "") + (", game tempo" if GAME_TEMPO else "") + ")")
 scripted_cache = {}
 
 
 def scripted(version):
     """Boss vs the five scripted types (near_eval, 288 games, punish on): (wins, report text)."""
     if version not in scripted_cache:
-        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0"],
+        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0", *(["gamecounter"] if GAME_COUNTER else []), *(["gametempo"] if GAME_TEMPO else [])],
                              cwd=s.ROOT, capture_output=True, text=True).stdout
         scripted_cache[version] = (int(re.search(r"win (\d+)/", out).group(1)), out)
     return scripted_cache[version]
