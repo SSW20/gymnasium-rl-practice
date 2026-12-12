@@ -51,6 +51,9 @@ static TAutoConsoleVariable<float> CVarDuelMixHoldRate(TEXT("duel.MixHoldRate"),
 static TAutoConsoleVariable<float> CVarDuelDelayMin(TEXT("duel.DelayMin"), 0.35f, TEXT("Shortest hold of a delayed strike (s)."));
 static TAutoConsoleVariable<float> CVarDuelDelayMax(TEXT("duel.DelayMax"), 0.7f, TEXT("Longest hold of a delayed strike (s)."));
 static TAutoConsoleVariable<float> CVarDuelDelaySnapRate(TEXT("duel.DelaySnapRate"), 1.15f, TEXT("Play rate from the end of the hold to the hit window (the delayed blow snaps out)."));
+static TAutoConsoleVariable<int32> CVarDuelMixPunish(TEXT("duel.MixPunish"), 1,
+	TEXT("1: a defense press while the boss holds a delayed strike or a feint (or a combo pause / cut) bites: the boss keeps holding until that press's parry window has run out, at least duel.PunishReaction after the press, then snaps the held blow out (a feint becomes a strike). A guard held on from the press is up by then and blocks it; a parry tapped and let go is hit (the -MixPunish training environment). 0: mix-ups ignore presses."));
+static TAutoConsoleVariable<float> CVarDuelPunishReaction(TEXT("duel.PunishReaction"), 0.1f, TEXT("duel.MixPunish: the boss's reaction time to a press during its hold (s)."));
 static TAutoConsoleVariable<float> CVarDuelFeintHold(TEXT("duel.FeintHold"), 0.15f, TEXT("Hold before a feint pulls back (s)."));
 static TAutoConsoleVariable<float> CVarDuelFeintBackRate(TEXT("duel.FeintBackRate"), 0.8f, TEXT("Play rate (backward) of the feint's pull-back."));
 static TAutoConsoleVariable<float> CVarDuelFeintBackSeconds(TEXT("duel.FeintBackSeconds"), 0.3f, TEXT("How long the feint pulls back before letting the attack go (s)."));
@@ -401,6 +404,8 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		MixInstance = InstanceId;
 		if (Hit > 0.f && Ordinal == 0) ++MixAttacks;
 		MixPhase = 0;
+		bMixPunishPending = false;
+		MixHoldStart = -1.0;
 		Mix = 0;
 		MixOrdinal = 0;
 		MixFloor = 0.05f;
@@ -485,6 +490,31 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix attack=%s kind=%s blow=%d/%d holdat=%.2f"), *AttackName, bMixCharge ? TEXT("charge") : Kinds[Mix], MixOrdinal, Hits.Num(), MixHoldAt);
 	}
 	if (Mix == 0 || MixPhase >= 3) return false;
+	// duel.MixPunish: the player bit on the hold (pressed while the boss holds, or just before a first blow's hold; in a
+	// combo a press before the hold was aimed at the blow before): hold on until that parry window has run out, then strike.
+	if (CVarDuelMixPunish.GetValueOnGameThread() != 0 && !bMixCharge && Player.IsValid() && Ordinal == MixOrdinal)
+	{
+		if (!bMixPunishPending && MixHoldStart >= 0.0 && PlayerPressAt >= MixHoldStart - (MixOrdinal > 0 ? 0.0 : 0.2) && (MixPhase == 1 || (MixPhase == 2 && MixFeintLike())))
+		{
+			bMixPunishPending = true;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric mix bite attack=%s kind=%d pressed=%.2f"), *Attack.GetName(), Mix, Now - PlayerPressAt);
+		}
+		if (bMixPunishPending)
+		{
+			const float ToHit = FMath::Max(0.f, Hit - Position) / FMath::Max(0.1f, CVarDuelDelaySnapRate.GetValueOnGameThread());
+			const double ReleaseAt = FMath::Max(PlayerPressAt + CVarDuelPunishReaction.GetValueOnGameThread(),
+				PlayerPressAt + Player->GetParryWindow() + 0.03 - ToHit);
+			BossAnim.Montage_SetPlayRate(&Attack, CVarDuelMixHoldRate.GetValueOnGameThread());
+			if (Now < ReleaseAt) return true;
+			bMixPunishPending = false;
+			++MixPunishes;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric mix punish attack=%s kind=%d at=%.2f tohit=%.2f n=%d"), *Attack.GetName(), Mix, Position, ToHit, MixPunishes);
+			if (MixFeintLike()) Mix = Mix == 3 ? 4 : 1;
+			MixPhase = 2;
+			MixT0 = Now;
+			return true;
+		}
+	}
 	switch (MixPhase)
 	{
 	case 0: // normal tempo up to the cocked pose of the chosen blow
@@ -492,6 +522,7 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		if (Ordinal < MixOrdinal || Position < MixHoldAt) return false;
 		MixPhase = 1;
 		MixT0 = Now;
+		MixHoldStart = Now;
 		++MixPlayed;
 		if (PendAttack >= 0) PendMix = MixFeintLike() ? 2 : 1;
 		MixHold = bMixCharge ? FMath::FRandRange(CVarDuelSPChargeMin.GetValueOnGameThread(), CVarDuelSPChargeMax.GetValueOnGameThread())
@@ -681,6 +712,9 @@ void ADuelBossController::Refresh()
 	Distance = Delta.Size2D();
 	Toward = Delta.GetSafeNormal2D();
 	SampleReaction();
+	const bool bPlayerDefending = P.IsDefending();
+	if (bPlayerDefending && !bPlayerWasDefending) PlayerPressAt = Now;
+	bPlayerWasDefending = bPlayerDefending;
 
 	// The player's attack as the boss sees it (training harness: Tick, boss branch).
 	UAnimInstance* PlayerAnim = Anim(P);

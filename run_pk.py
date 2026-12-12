@@ -1,0 +1,96 @@
+"""Chain pk: mk31 plus the punish of a bitten mix-up (4 Unreal workers).
+
+Same environment as the mk chain (power 1.8, typed counters, scripted 0.6, GB3 DP4, mix table, patient parry reader).
+New: -MixPunish. When the opponent presses defense while the boss holds a delayed strike or a feint (or just before the
+hold), the boss keeps holding until that press's parry window has run out (and at least 0.1 s after the press), then
+snaps the held blow out; a feint becomes a strike. A guard held on from the press is up by then and blocks it; the parry
+reader, which drops its guard 0.15 s after parrying air, is hit. mk31 fooled the reader most of all generations in the
+playable duel, but its feints only pulled back, so it landed fewer hits than gen 12; the mix table now learns with the
+punish in place.
+The models go to Saved/Training/models_pk (Saved/Training/models is left untouched): pk0..pk31 are copies of mk0..mk31
+(the opponent pool), pk32.. are new. A new version that loses clearly to its predecessor is retrained with another seed
+(up to 3 attempts), as in the mk chain (boss side: within 15 of 144 against the old version, within 15 of 288 against
+the five scripted types).
+Usage: python run_pk.py [count=3]
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+
+import selfplay_pool as s
+
+COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+s.PREFIX, s.SOURCE, s.BASE, s.SP_SCALE, s.RAMP, s.HABIT = "pk", "mk", 31, 1.3, True, True
+s.REPEAT_SCALE, s.COMBO_CAP, s.SCRIPTED_SHARE = 0.5, 2.0, 0.6
+s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
+s.OPENING_ROUNDS = s.DEFENSE_ROUNDS = 3600
+s.WORKERS, s.MID_EVERY = 4, 600
+s.MIX = True
+s.READER = True
+s.PUNISH = True
+SOURCE_MODELS = s.MODELS
+s.MODELS = s.TRAINING / "models_pk"
+s.LOG = s.TRAINING / "selfplay_pk_log.md"
+
+# Seed the pool: copies of mk0..mk31 (every file of each model), never touching the originals.
+s.MODELS.mkdir(exist_ok=True)
+for index in range(s.BASE + 1):
+    for source in SOURCE_MODELS.glob(f"mk{index}_*"):
+        target = s.MODELS / ("pk" + source.name[len(f"mk"):])
+        if not target.exists():
+            shutil.copy2(source, target)
+s.log(f"\n## pk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from mk31 + mix punish, 4 workers, 3600 rounds, power 1.8, "
+      "typed counters, scripted 0.6, GB3 DP4, patient parry reader, combo mix-ups, boss-side gate)")
+scripted_cache = {}
+
+
+def scripted(version):
+    """Boss vs the five scripted types (near_eval, 288 games, punish on): (wins, report text)."""
+    if version not in scripted_cache:
+        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0"],
+                             cwd=s.ROOT, capture_output=True, text=True).stdout
+        scripted_cache[version] = (int(re.search(r"win (\d+)/", out).group(1)), out)
+    return scripted_cache[version]
+
+
+current = max(s.BASE, max(int(p.name.split("_")[0][2:]) for p in s.MODELS.glob("pk*_opening_q.npy")))
+for _ in range(COUNT):
+    new = current + 1
+    ok = False
+    for attempt in range(3):
+        try:
+            s.SEED_OFFSET = 1000 * attempt
+            pool = ",".join(f"pk{i}" for i in range(current + 1))
+            s.log(f"- training pk{new} from pk{current} (attempt {attempt + 1}) against pool pk0..pk{current}")
+            opening, defense = s.train_step(current, pool)
+            s.install(new, opening, defense, s.LAST_MIX)
+            mix = json.loads((s.LAST_MIX.parent / "results.json").read_text()).get("mix_choices", {})
+            s.log(f"  - pk{new} mix choices (normal/delay/feint): {json.dumps(mix)}")
+            result = s.head_to_head(new, current, f"pkeval{new}a{attempt}")
+            s.log(f"  - pk{new} vs pk{current} (attempt {attempt + 1}): {json.dumps(result)}")
+            boss_new, boss_old = result["as_boss"][0], result["as_opponent"][1]
+            ok_boss = boss_new >= boss_old - 15
+            s.log(f"  - boss side: pk{new} {boss_new} wins vs pk{current} {boss_old} wins ({'ok' if ok_boss else 'worse'})")
+            if ok_boss:
+                (sn, _), (so, _) = scripted(new), scripted(current)
+                s.log(f"  - vs scripted: pk{new} {sn}/288 vs pk{current} {so}/288 ({'ok' if sn >= so - 15 else 'worse'})")
+                if sn >= so - 15:
+                    ok = True
+                    break
+                scripted_cache.pop(new, None)
+            s.log(f"  - pk{new} clearly worse than pk{current}: discarded")
+            for p in s.MODELS.glob(f"pk{new}_*"):
+                p.unlink()
+        except Exception:
+            s.log(f"!! pk{new} attempt {attempt + 1} failed: {traceback.format_exc()[-500:]}")
+    if not ok:
+        s.log(f"!! pk{new}: all attempts were worse or failed; stopping")
+        break
+    s.log(f"  - pk{new} vs pk31 (= mk31): {json.dumps(s.head_to_head(new, 31, f'pkeval{new}x'))}")
+    s.log(f"  - pk{new} distribution vs scripted: " + scripted(new)[1].replace("\n", " | "))
+    current = new
+s.log(f"## pk chain finished {time.strftime('%Y-%m-%d %H:%M:%S')}")

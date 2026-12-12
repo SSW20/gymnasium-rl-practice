@@ -188,6 +188,12 @@ private:
 	float MixHoldAt = 0.f;
 	float MixHold = 0.f;
 	double MixT0 = 0.0;
+	/** duel.MixPunish: the player's last defense press (each opens a parry window) and the current hold's start. */
+	double MixHoldStart = -1.0;
+	bool bMixPunishPending = false;
+	bool bPlayerWasDefending = false;
+	double PlayerPressAt = -1.0;
+	int32 MixPunishes = 0;
 	/** Shapes the attack's play rate for its mix-up; true while it does (the tempo code then leaves the rate alone). */
 	bool UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attack, int32 InstanceId, float Position, float Hit, int32 Ordinal, float Lead);
 

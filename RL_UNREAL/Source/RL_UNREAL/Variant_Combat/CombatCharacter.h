@@ -379,6 +379,7 @@ public:
 	const UAnimMontage* ActionMontage(const UAnimInstance* Instance) const;
 	/** Playable duel: slower guard raise / lower. */
 	void SetParryWindow(float Seconds) { ParryWindowSeconds = Seconds; }
+	float GetParryWindow() const { return ParryWindowSeconds; }
 	float GuardBlendIn = 0.f;
 	float GuardBlendOut = 0.10f;
 	/** Playable duel: optional raise / lower transition clips played around the guard loop (purely visual; guard timing is unchanged). */

@@ -131,6 +131,8 @@ void ABossDuel::BeginPlay()
 	bOpponentHabit = FParse::Param(FCommandLine::Get(), TEXT("OpponentHabit"));
 	bMixDecisions = FParse::Param(FCommandLine::Get(), TEXT("MixDecisions"));
 	bParryReader = FParse::Param(FCommandLine::Get(), TEXT("ParryReader"));
+	bMixPunish = FParse::Param(FCommandLine::Get(), TEXT("MixPunish"));
+	FParse::Value(FCommandLine::Get(), TEXT("PunishReaction="), PunishReaction);
 	bRepeatRead = FParse::Param(FCommandLine::Get(), TEXT("RepeatRead"));
 	FParse::Value(FCommandLine::Get(), TEXT("RepeatScale="), RepeatScale);
 	FParse::Value(FCommandLine::Get(), TEXT("ComboTotalCap="), ComboTotalCap);
@@ -315,6 +317,10 @@ void ABossDuel::ResetRound()
 	Mix = 0;
 	MixPhase = 3;
 	bMixRequest = false;
+	bMixPunishPending = false;
+	bOppWasDefending = false;
+	OppPressAt = -1.0;
+	MixHoldStart = -1.0;
 	FParse::Value(FCommandLine::Get(), TEXT("OppScriptedShare="), OppScriptedShare);
 	bTableRound = bTableOpponent && !(bTrainingRound && OppScriptedShare > 0.f && OppTieRandom.FRand() < OppScriptedShare);
 	FParse::Value(FCommandLine::Get(), TEXT("OppEpsilon="), OppEpsilon);
@@ -437,6 +443,8 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			BossGroup = Group;
 			Mix = 0;
 			MixPhase = 3;
+			bMixPunishPending = false;
+			MixHoldStart = -1.0;
 			float FirstEnd = 0.f;
 			MixHit = UpcomingHit(Montage, 0.f, nullptr, &FirstEnd);
 			MixHoldAt = MixHit > 0.f ? MixHit - 0.2f : -1.f;
@@ -1232,17 +1240,43 @@ void ABossDuel::RequestMixDecision()
 
 void ABossDuel::UpdateMix(double Now)
 {
+	// When did the opponent last press defense (each press opens a parry window)?
+	const bool bOppDefending = Opponent && Opponent->IsDefending();
+	if (bOppDefending && !bOppWasDefending) OppPressAt = Now;
+	bOppWasDefending = bOppDefending;
 	if (Mix == 0 || MixPhase >= 3) return;
 	UAnimInstance* BossAnim = Animation(*Boss);
 	UAnimMontage* Playing = BossAttack.Get();
 	if (!Playing || Boss->bGroggy || !BossAnim->Montage_IsActive(Playing)) { MixPhase = 3; return; }
 	const float Position = BossAnim->Montage_GetPosition(Playing);
+	// -MixPunish: the opponent bit on the hold (pressed while the boss holds, or just before a first blow's hold; in a combo
+	// a press before the hold was aimed at the blow before): hold until its parry window has run out, then strike.
+	if (bMixPunish && !bMixSP && !bMixPunishPending && MixHoldStart >= 0.0 && OppPressAt >= MixHoldStart - (bMixCombo ? 0.0 : 0.2)
+		&& (MixPhase == 1 || (MixPhase == 2 && Mix == 2)))
+	{
+		bMixPunishPending = true;
+		UE_LOG(LogTemp, Display, TEXT("BossMix round=%d bite kind=%d pressed=%.2f"), Round + 1, Mix, Now - OppPressAt);
+	}
+	if (bMixPunishPending)
+	{
+		const float ToHit = FMath::Max(0.f, MixHit - Position) / 1.15f;
+		const double ReleaseAt = FMath::Max(OppPressAt + PunishReaction, OppPressAt + Opponent->GetParryWindow() + 0.03 - ToHit);
+		if (Now < ReleaseAt) { BossAnim->Montage_SetPlayRate(Playing, 0.06f); return; }
+		bMixPunishPending = false;
+		UE_LOG(LogTemp, Display, TEXT("BossMix round=%d punish kind=%d at=%.2f tohit=%.2f"), Round + 1, Mix, Position, ToHit);
+		Mix = 1;
+		MixPhase = 2;
+		MixT0 = Now;
+		BossAnim->Montage_SetPlayRate(Playing, 1.15f);
+		return;
+	}
 	switch (MixPhase)
 	{
 	case 0: // normal tempo up to the cocked pose
 		if (Position < MixHoldAt) return;
 		MixPhase = 1;
 		MixT0 = Now;
+		MixHoldStart = Now;
 		BossAnim->Montage_SetPlayRate(Playing, 0.06f);
 		return;
 	case 1: // holding the wind-up

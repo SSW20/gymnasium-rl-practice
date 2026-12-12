@@ -201,6 +201,16 @@ private:
 	float MixFloor = 0.05f;
 	float MixHold = 0.f;
 	double MixT0 = 0.0;
+	/** -MixPunish: a defense press while the boss holds a delay / feint bites. The boss keeps holding until that press's
+	 *  parry window has run out (and at least -PunishReaction after the press), then snaps the held blow out (a feint
+	 *  becomes a strike). A held guard is up GuardStartupSeconds after the press and still blocks it; a reader that
+	 *  parried air and dropped its guard is hit. */
+	bool bMixPunish = false;
+	float PunishReaction = 0.1f;
+	bool bMixPunishPending = false;
+	bool bOppWasDefending = false;
+	double OppPressAt = -1.0;
+	double MixHoldStart = -1.0;
 	int32 BossGroup = 0;
 	FRandomStream MixRandom;
 	void RequestMixDecision();
