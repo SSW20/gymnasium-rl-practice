@@ -107,37 +107,45 @@ void ADuelHUD::MindPanel(const ADuelBossController& Brain, float W)
 }
 
 static TAutoConsoleVariable<int32> CVarDuelShowBrain(TEXT("duel.ShowBrain"), 1,
-	TEXT("1: top-left BOSS BRAIN panel - what the untrained (empty Q-table) and the trained boss did this session, side by side (B switches the boss's brain)."));
+	TEXT("1: top-left BOSS BRAIN panel - one row per brain of duel.BossLadder (untrained, then training generations): Q values learned, and this session's share of its blows that hit / went into air, of your blows it stopped, rounds it won (B / Shift+B switch the boss's brain)."));
 
 void ADuelHUD::BrainPanel(const ADuelBossController& Brain, float W, float H)
 {
 	const bool bUntrained = ADuelBossController::IsUntrained();
 	if (CVarDuelShowBrain.GetValueOnGameThread() != 0)
 	{
-		const FDuelBrainStats* Stats[2] = {&ADuelBossController::BrainStats(true), &ADuelBossController::BrainStats(false)};
-		const float X = 20.f, Col[2] = {X + 170.f, X + 268.f}; // narrow: the boss's title starts at about 430 px on a 1280 px screen
-		float Y = 16.f;
-		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X - 8.f, Y - 6.f, 372.f, 140.f);
-		DrawText(TEXT("BOSS BRAIN  [B]"), FLinearColor(1.f, 0.85f, 0.4f), X, Y, nullptr, 1.05f);
-		const FLinearColor On(1.f, 1.f, 1.f), Off(0.55f, 0.55f, 0.55f);
-		DrawText(TEXT("UNTRAINED"), bUntrained ? FLinearColor(1.f, 0.45f, 0.4f) : Off, Col[0], Y, nullptr, 1.f);
-		DrawText(TEXT("TRAINED"), !bUntrained ? FLinearColor(0.45f, 1.f, 0.5f) : Off, Col[1], Y, nullptr, 1.f);
-		Y += 26.f;
-		const auto Share = [](int32 Part, int32 Of) { return Of > 0 ? FString::Printf(TEXT("%.0f%% (%d/%d)"), 100.f * Part / Of, Part, Of) : FString(TEXT("-")); };
-		struct FLine { const TCHAR* Label; TFunction<FString(const FDuelBrainStats&)> Value; };
-		const FLine Lines[] = {
-			{TEXT("its blows that hit"), [&](const FDuelBrainStats& S) { return Share(S.BossHits, S.BossBlows); }},
-			{TEXT("its blows into air"), [&](const FDuelBrainStats& S) { return Share(S.BossWhiffs, S.BossBlows); }},
-			{TEXT("your blows it stopped"), [&](const FDuelBrainStats& S) { return Share(S.PlayerStopped, S.PlayerBlows); }},
-			{TEXT("rounds it won"), [&](const FDuelBrainStats& S) { return S.Rounds ? FString::Printf(TEXT("%d / %d"), S.BossWins, S.Rounds) : FString(TEXT("-")); }}};
-		for (const FLine& Line : Lines)
+		// One row per brain of the ladder (untrained, then the generations): how much of its Q-table it learned and what it did
+		// this session. Narrow: the boss's title starts at about 430 px on a 1280 px screen.
+		TArray<FString> Steps = ADuelBossController::Ladder();
+		const FString Current = ADuelBossController::CurrentModel();
+		if (!Steps.Contains(Current)) Steps.Add(Current);
+		const float X = 20.f, Col[6] = {X, X + 82.f, X + 150.f, X + 200.f, X + 250.f, X + 314.f};
+		float Y = 14.f;
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X - 8.f, Y - 6.f, 372.f, 62.f + 19.f * Steps.Num());
+		DrawText(TEXT("BOSS BRAIN   [B] next  [Shift+B] back"), FLinearColor(1.f, 0.85f, 0.4f), X, Y, nullptr, 1.0f);
+		Y += 24.f;
+		const FLinearColor Head(0.65f, 0.65f, 0.65f);
+		const TCHAR* Heads[6] = {TEXT("brain"), TEXT("Q learned"), TEXT("hit"), TEXT("air"), TEXT("stopped"), TEXT("won")};
+		for (int32 K = 0; K < 6; ++K) DrawText(Heads[K], Head, Col[K], Y, nullptr, 0.8f);
+		Y += 18.f;
+		const auto Share = [](int32 Part, int32 Of) { return Of > 0 ? FString::Printf(TEXT("%.0f%%"), 100.f * Part / Of) : FString(TEXT("-")); };
+		for (const FString& Model : Steps)
 		{
-			DrawText(Line.Label, FLinearColor(0.8f, 0.8f, 0.8f), X, Y, nullptr, 0.85f);
-			for (int32 K = 0; K < 2; ++K)
-				DrawText(Line.Value(*Stats[K]), (K == 0) == bUntrained ? On : Off, Col[K], Y, nullptr, 0.85f);
-			Y += 22.f;
+			const bool bOn = Model == Current;
+			const FDuelBrainStats& S = ADuelBossController::BrainStats(Model);
+			const int32 Gen = ADuelBossController::Generation(Model);
+			const int32 Learned = ADuelBossController::LearnedCount(Model);
+			const FLinearColor Color = !bOn ? FLinearColor(0.6f, 0.6f, 0.6f) : Gen < 0 && Model == TEXT("untrained") ? FLinearColor(1.f, 0.5f, 0.45f) : FLinearColor(0.5f, 1.f, 0.55f);
+			const FString Name = Model == TEXT("untrained") ? FString(TEXT("untrained")) : Gen >= 0 ? FString::Printf(TEXT("gen %d"), Gen) : Model;
+			const FString Cells[6] = {FString(bOn ? TEXT("> ") : TEXT("  ")) + Name,
+				Learned >= 1000 ? FString::Printf(TEXT("%.1fk"), Learned / 1000.f) : FString::FromInt(Learned),
+				Share(S.BossHits, S.BossBlows), Share(S.BossWhiffs, S.BossBlows), Share(S.PlayerStopped, S.PlayerBlows),
+				S.Rounds ? FString::Printf(TEXT("%d/%d"), S.BossWins, S.Rounds) : FString(TEXT("-"))};
+			for (int32 K = 0; K < 6; ++K) DrawText(Cells[K], Color, Col[K], Y, nullptr, 0.85f);
+			Y += 19.f;
 		}
-		DrawText(FString::Printf(TEXT("Q-values learned: %d of %d"), Brain.LearnedValues, Brain.TotalValues), FLinearColor(0.7f, 0.8f, 1.f), X, Y + 2.f, nullptr, 0.85f);
+		DrawText(FString::Printf(TEXT("of %d Q-values | hit/air: its blows | stopped: yours"), ADuelBossController::TotalCount()),
+			FLinearColor(0.6f, 0.7f, 0.9f), X, Y + 2.f, nullptr, 0.75f);
 	}
 	// The switch banner: 2.5 s, then fades out over 1 s (real time, so a hit stop does not hold it).
 	const double Age = GetWorld()->GetRealTimeSeconds() - Brain.BrainBannerAt;
@@ -251,7 +259,7 @@ void ADuelHUD::DrawHUD()
 			DrawText(Label, Left > 0.f ? FLinearColor(1.f, 0.6f, 0.6f) : FLinearColor(0.9f, 0.95f, 1.f), X + 4.f, H - 102.f, nullptr, 0.85f);
 		}
 	}
-	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB combo (click on to continue) | G light | E special (SP) | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | B boss brain untrained/trained | Enter restart"),
+	DrawText(TEXT("WASD move (Shift run, Ctrl crouch) | LMB combo (click on to continue) | G light | E special (SP) | Q full combo | 1 2 3 starters | R F counter | RMB guard/parry | Space dodge | Tab lock-on | V 1st/3rd person | B boss brain (next generation) | Enter restart"),
 		FLinearColor(1.f, 1.f, 1.f, 0.75f), 30.f, H - 20.f, nullptr, 0.85f);
 	if (Controller && !Controller->LastActionText.IsEmpty() && !Gm->IsOver())
 		DrawText(FString(TEXT("You: ")) + Controller->LastActionText, FLinearColor(0.6f, 1.f, 0.6f), 30.f, H - 126.f, nullptr, 1.0f);

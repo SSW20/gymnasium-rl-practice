@@ -1004,8 +1004,8 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (!Fighter || !Gm) return;
 	FacingSpring.Observe(Fighter->GetActorRotation().Yaw, DeltaSeconds);
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
-	// B: the boss's brain, untrained (empty Q-table) <-> trained, in the middle of the fight (before / after learning).
-	if (WasInputKeyJustPressed(EKeys::B) && Gm->BossBrain) Gm->BossBrain->ToggleBrain();
+	// B / Shift+B: the boss's next / previous brain (untrained, then generations of its self-play training), mid-fight.
+	if (WasInputKeyJustPressed(EKeys::B) && Gm->BossBrain) Gm->BossBrain->StepBrain(IsInputKeyDown(EKeys::LeftShift) ? -1 : 1);
 	const int32 Scenario = CVarDuelScenario.GetValueOnGameThread();
 	bAuto = Scenario != 0 || CVarDuelAutoPlayer.GetValueOnGameThread() != 0;
 	if (Scenario != 0) RunScenario(*Fighter, Scenario);

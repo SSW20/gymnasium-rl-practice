@@ -21,8 +21,8 @@ struct FDuelAdaptMemory
 	FString Model;
 };
 
-/** Before / after learning (key B, duel.BossBrain): what each brain did this session, untrained [0] and trained [1]. Kept
- *  across restarts until the editor closes. */
+/** Before / after learning (key B, duel.BossBrain): what each brain (model) did this session. Kept across restarts until
+ *  the editor closes. */
 struct FDuelBrainStats
 {
 	int32 BossBlows = 0, BossHits = 0, BossWhiffs = 0, BossStopped = 0; // the boss's hit windows: landed / swung at air / parried, guarded or dodged
@@ -73,10 +73,18 @@ public:
 	/** Before / after learning: "untrained" plays all-zero Q tables (every decision random among the allowed actions, no
 	 *  mix-ups, no live learning); SwitchModel loads another model into the boss in the middle of a fight. */
 	static bool IsUntrained();
+	static FString CurrentModel();
 	void SwitchModel(const FString& Model);
-	/** B: untrained <-> the last trained model (mk31). */
-	void ToggleBrain();
-	static FDuelBrainStats& BrainStats(bool bUntrained);
+	/** B / Shift+B: the next / previous brain of duel.BossLadder (untrained, then generations of the self-play lineage). */
+	void StepBrain(int32 Direction);
+	static TArray<FString> Ladder();
+	/** Training generation of a model (the number at the end of its name: mk12 -> 12), -1 for untrained. */
+	static int32 Generation(const FString& Model);
+	/** Non-zero Q values of a model's tables (read once), and the tables' size. */
+	static int32 LearnedCount(const FString& Model);
+	static int32 TotalCount();
+	static FDuelBrainStats& BrainStats(const FString& Model);
+	static FDuelBrainStats& CurrentBrainStats();
 	/** Q values the loaded tables hold (not zero) and their total. */
 	int32 LearnedValues = 0, TotalValues = 0;
 	/** The switch's banner (HUD), real time it was shown. */

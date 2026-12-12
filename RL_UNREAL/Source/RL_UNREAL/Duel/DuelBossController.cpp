@@ -40,7 +40,7 @@ static TAutoConsoleVariable<int32> CVarDuelBossMixForce(TEXT("duel.BossMixForce"
 static TAutoConsoleVariable<int32> CVarDuelBossMixTable(TEXT("duel.BossMixTable"), 1, TEXT("1: when the boss model has a trained mix table (<model>_mix.bin, the mk chain), it picks normal / delay / feint for attacks with a wind-up to hold, and normal / combo pause / combo cut on the second blow of combos with a quick first blow, from that table (greedy, then duel.MixKeepDelay / MixKeepFeint) instead of by chance."));
 static TAutoConsoleVariable<float> CVarDuelMixTarget(TEXT("duel.MixTarget"), 0.28f, TEXT("With a mix table: share of all boss attacks that get a mix-up. A table pick is played only while the bout's share is below this (the table says where, this says how often)."));
 static TAutoConsoleVariable<float> CVarDuelMixFeintShare(TEXT("duel.MixFeintShare"), 0.4f, TEXT("With a mix table: chance that a played mix-up is a feint / combo cut, else a delay / combo pause (0.28 x 0.4: feint 11%, delay 17% of attacks)."));
-static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk31"), TEXT("Boss Q tables DuelAI/<name>_*.bin, read when the boss spawns (mk31: mix-ups and its own defense; mk30: mk29 defense; tk23: the previous boss; untrained: all-zero tables, random choices - key B / duel.BossBrain switch it live). -BossTable=<prefix> overrides."));
+static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk31"), TEXT("Boss Q tables DuelAI/<name>_*.bin (else Saved/Training/models/<name>), read when the boss spawns (mk31: mix-ups and its own defense; mk30: mk29 defense; tk23: the previous boss, generation 23; untrained: all-zero tables, random choices - key B / duel.BossBrain switch it live). -BossTable=<prefix> overrides."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeAt(TEXT("duel.SPChargeAt"), 0.55f, TEXT("Special attacks: a mix-up holds the still charging pose at this montage time (at most 0.4 s before the hit) instead of the cocked pose."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeMin(TEXT("duel.SPChargeMin"), 0.5f, TEXT("Special attacks: shortest extra charge of a mix-up (s)."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeMax(TEXT("duel.SPChargeMax"), 1.0f, TEXT("Special attacks: longest extra charge of a mix-up (s)."));
@@ -115,13 +115,27 @@ static FAutoConsoleCommand CmdDuelAdaptReset(TEXT("duel.AdaptReset"), TEXT("Forg
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt reset"));
 }));
 
+static TAutoConsoleVariable<FString> CVarDuelBossLadder(TEXT("duel.BossLadder"), TEXT("untrained,mk0,mk6,mk12,tk23,mk31"),
+	TEXT("Brains key B steps through (Shift+B back): 'untrained' (all-zero Q tables) and generations of the boss's self-play lineage (mk0..mk31 is one line of checkpoints; tk23 is its generation 23). Tables from DuelAI/, else Saved/Training/models/."));
+static TAutoConsoleVariable<int32> CVarDuelMixWithoutTable(TEXT("duel.MixWithoutTable"), 0,
+	TEXT("A model with no learned mix table (before the mk chain, generation 28 and earlier): 0 plays every blow plainly (it never learned delays / feints); 1 mixes by chance (duel.BossMixChance) as tk23 used to."));
+
 namespace
 {
 	FDuelAdaptMemory GAdapt;
 	TMap<FString, FDuelAdaptMemory> GAdaptStash; // what the boss learned under each model (B switches back and forth)
-	FDuelBrainStats GBrainStats[2];
+	TMap<FString, FDuelBrainStats> GBrainStats;  // what each brain did this session (BOSS BRAIN panel)
+	TMap<FString, int32> GLearnedCount;          // non-zero Q values of each model
 	FString GLastTrained = TEXT("mk31");
 	const TCHAR* UntrainedModel = TEXT("untrained");
+	constexpr int32 OpeningValues = 4 * 4 * 10 * 48 * 23, DefenseValues = 4 * 9 * 3 * 9 * 5, MixValues = 4 * 4 * 3 * 8 * 3;
+
+	/** Path prefix of a model's tables: DuelAI/<name> (shipped with the project), else the training checkpoints. */
+	FString ModelPrefix(const FString& Model)
+	{
+		const FString Shipped = FPaths::Combine(FPaths::ProjectDir(), TEXT("DuelAI"), Model);
+		return FPaths::FileExists(Shipped + TEXT("_opening.bin")) ? Shipped : FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Training"), TEXT("models"), Model);
+	}
 
 	/** The live-learning memory of Model (kept per model, so switching brains does not wipe what the trained one learned). */
 	void UseAdaptMemory(const FString& Model)
@@ -136,10 +150,45 @@ namespace
 const FDuelAdaptMemory& ADuelBossController::Adapt() { return GAdapt; }
 bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0 && !IsUntrained(); }
 bool ADuelBossController::IsUntrained() { return CVarDuelBossModel.GetValueOnGameThread() == UntrainedModel; }
-FDuelBrainStats& ADuelBossController::BrainStats(bool bUntrained) { return GBrainStats[bUntrained ? 0 : 1]; }
+FString ADuelBossController::CurrentModel() { return CVarDuelBossModel.GetValueOnGameThread(); }
+FDuelBrainStats& ADuelBossController::BrainStats(const FString& Model) { return GBrainStats.FindOrAdd(Model); }
+FDuelBrainStats& ADuelBossController::CurrentBrainStats() { return BrainStats(CurrentModel()); }
+
+TArray<FString> ADuelBossController::Ladder()
+{
+	TArray<FString> Models;
+	CVarDuelBossLadder.GetValueOnGameThread().ParseIntoArray(Models, TEXT(","));
+	for (FString& Model : Models) Model.TrimStartAndEndInline();
+	Models.RemoveAll([](const FString& Model) { return Model.IsEmpty(); });
+	return Models;
+}
+
+int32 ADuelBossController::Generation(const FString& Model)
+{
+	int32 Digits = Model.Len();
+	while (Digits > 0 && FChar::IsDigit(Model[Digits - 1])) --Digits;
+	return Model != UntrainedModel && Digits < Model.Len() ? FCString::Atoi(*Model.Mid(Digits)) : -1;
+}
+
+int32 ADuelBossController::LearnedCount(const FString& Model)
+{
+	if (Model == UntrainedModel) return 0;
+	if (const int32* Known = GLearnedCount.Find(Model)) return *Known;
+	int32 Count = 0;
+	for (const TCHAR* Part : {TEXT("_opening.bin"), TEXT("_defense.bin"), TEXT("_mix.bin")})
+	{
+		TArray<uint8> Bytes;
+		if (!FFileHelper::LoadFileToArray(Bytes, *(ModelPrefix(Model) + Part), FILEREAD_Silent)) continue;
+		const float* Values = reinterpret_cast<const float*>(Bytes.GetData());
+		for (int32 i = 0; i < Bytes.Num() / 4; ++i) Count += Values[i] != 0.f;
+	}
+	return GLearnedCount.Add(Model, Count);
+}
+
+int32 ADuelBossController::TotalCount() { return OpeningValues + DefenseValues + MixValues; }
 
 static FAutoConsoleCommand CmdDuelBossBrain(TEXT("duel.BossBrain"),
-	TEXT("Switches the boss's brain in the middle of a fight: 'untrained' (all-zero Q tables: random choices), 'trained' (the last trained model, mk31), a model name, or no argument to toggle (key B)."),
+	TEXT("Switches the boss's brain in the middle of a fight: no argument = the next brain of duel.BossLadder (key B), 'prev' = the one before (Shift+B), 'untrained' (all-zero Q tables: random choices), 'trained' (the last trained model, mk31) or a model name."),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 {
 	for (const FWorldContext& Context : GEngine->GetWorldContexts())
@@ -147,7 +196,8 @@ static FAutoConsoleCommand CmdDuelBossBrain(TEXT("duel.BossBrain"),
 		UWorld* World = Context.World();
 		ADuelGameMode* Gm = World && World->IsGameWorld() ? Cast<ADuelGameMode>(World->GetAuthGameMode()) : nullptr;
 		if (!Gm || !Gm->BossBrain) continue;
-		if (Args.Num() == 0) Gm->BossBrain->ToggleBrain();
+		if (Args.Num() == 0) Gm->BossBrain->StepBrain(1);
+		else if (Args[0] == TEXT("prev")) Gm->BossBrain->StepBrain(-1);
 		else Gm->BossBrain->SwitchModel(Args[0] == TEXT("trained") ? GLastTrained : Args[0]);
 	}
 }));
@@ -186,13 +236,13 @@ bool ADuelBossController::LoadTables()
 		Defense.Init(0.f, 4 * 9 * 3 * 9 * 5);
 		MixTable.Init(0.f, 4 * 4 * 3 * 8 * 3);
 		LearnedValues = 0;
-		TotalValues = Opening.Num() + Defense.Num() + MixTable.Num();
+		TotalValues = TotalCount();
 		UE_LOG(LogTemp, Display, TEXT("DuelBoss: untrained brain (all-zero Q tables, %d values)"), TotalValues);
 		return true;
 	}
 	FString Prefix;
 	if (!FParse::Value(FCommandLine::Get(), TEXT("BossTable="), Prefix))
-		Prefix = FPaths::Combine(FPaths::ProjectDir(), TEXT("DuelAI"), CVarDuelBossModel.GetValueOnGameThread());
+		Prefix = ModelPrefix(CVarDuelBossModel.GetValueOnGameThread());
 	FParse::Value(FCommandLine::Get(), TEXT("BossDelta="), TableDelta);
 	TArray<uint8> OpeningBytes, DefenseBytes;
 	if (!FFileHelper::LoadFileToArray(OpeningBytes, *(Prefix + TEXT("_opening.bin")))
@@ -214,11 +264,14 @@ bool ADuelBossController::LoadTables()
 		MixTable.SetNumUninitialized(MixBytes.Num() / 4);
 		FMemory::Memcpy(MixTable.GetData(), MixBytes.GetData(), MixBytes.Num());
 	}
+	else if (CVarDuelMixWithoutTable.GetValueOnGameThread() == 0)
+		MixTable.Init(0.f, MixValues); // never learned mix-ups: its ties keep every blow plain
 	LearnedValues = 0;
 	for (const TArray<float>* Table : {&Opening, &Defense, &MixTable})
 		for (float V : *Table) LearnedValues += V != 0.f;
-	TotalValues = Opening.Num() + Defense.Num() + MixTable.Num();
+	TotalValues = TotalCount();
 	GLastTrained = CVarDuelBossModel.GetValueOnGameThread();
+	GLearnedCount.Add(GLastTrained, LearnedValues);
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f, mix table %s, %d of %d values learned)"), *Prefix, TableDelta,
 		MixTable.Num() ? TEXT("yes") : TEXT("no"), LearnedValues, TotalValues);
 	return true;
@@ -239,16 +292,26 @@ void ADuelBossController::SwitchModel(const FString& Model)
 	MindTop.Reset();
 	MindChosen = -1;
 	const bool bUntrained = IsUntrained();
-	BrainBanner = bUntrained ? FString(TEXT("BOSS BRAIN: UNTRAINED")) : FString::Printf(TEXT("BOSS BRAIN: TRAINED (%s)"), *Model);
+	const TArray<FString> Steps = Ladder();
+	const int32 Gen = Generation(Model), Last = Steps.Num() ? Generation(Steps.Last()) : -1;
+	BrainBanner = bUntrained ? FString(TEXT("BOSS BRAIN: UNTRAINED"))
+		: Gen >= 0 && Last >= Gen ? FString::Printf(TEXT("BOSS BRAIN: GENERATION %d of %d"), Gen, Last)
+		: FString::Printf(TEXT("BOSS BRAIN: %s"), *Model);
 	BrainBannerSub = bUntrained ? FString::Printf(TEXT("empty Q-table (0 of %d values) - every decision is a coin flip"), TotalValues)
-		: FString::Printf(TEXT("%d of %d Q-values learned by self-play"), LearnedValues, TotalValues);
+		: FString::Printf(TEXT("%s: %d of %d Q-values learned by self-play%s"), *Model, LearnedValues, TotalValues,
+			MixTable.ContainsByPredicate([](float V) { return V != 0.f; }) ? TEXT(", mix-ups learned") : TEXT(""));
 	BrainBannerAt = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.0;
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric brain model=%s learned=%d/%d"), *Model, LearnedValues, TotalValues);
 }
 
-void ADuelBossController::ToggleBrain()
+void ADuelBossController::StepBrain(int32 Direction)
 {
-	SwitchModel(IsUntrained() ? GLastTrained : FString(UntrainedModel));
+	const TArray<FString> Steps = Ladder();
+	if (Steps.Num() == 0) { SwitchModel(IsUntrained() ? GLastTrained : FString(UntrainedModel)); return; }
+	const int32 At = Steps.IndexOfByKey(CurrentModel());
+	// Off the ladder: forward starts at its first brain (untrained), back at its last.
+	const int32 Next = At == INDEX_NONE ? (Direction > 0 ? 0 : Steps.Num() - 1) : (At + Direction + Steps.Num()) % Steps.Num();
+	SwitchModel(Steps[Next]);
 }
 
 void ADuelBossController::BuildTree()
