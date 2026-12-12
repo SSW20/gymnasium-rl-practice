@@ -100,6 +100,20 @@ private:
 	double AutoGuardUntil = -1.0;
 	double AutoMoveUntil = 0.0;
 	int32 AutoChoice = 0;
+	// duel.AutoStyle 1 / 2 (counter-puncher, parry reader)
+	bool bAutoBossWasAttacking = false;
+	double AutoBossSeenAt = 0.0;
+	double AutoCounterAt = -1.0;
+	double AutoCounterUntil = -1.0;
+	double AutoReaderPressAt = -1.0;
+	double AutoReaderCheckAt = -1.0;
+	double AutoReaderHoldUntil = -1.0;
+	double AutoReaderOpenUntil = 0.0;
+	int32 AutoDecidedOrdinal = -1;
+	int32 AutoReaderParries = 0;
+	int32 AutoReaderWhiffs = 0;
+	int32 AutoReaderCatches = 0;
+	int32 AutoCounters = 0;
 	TArray<FKey> AutoMoveKeys;
 	FRandomStream AutoRandom{1234};
 	bool Attack(ACombatCharacter& Fighter, int32 Action);

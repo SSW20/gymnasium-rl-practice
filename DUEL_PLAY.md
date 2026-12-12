@@ -281,6 +281,8 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ContactFx` | 1 | 패링·가드·피격 이펙트 구분: 패링은 파란 폭발(NS_Slash_PowerUp_Burst_01) + 불꽃, 가드는 작은 불꽃(NS_Damage), 피격은 맞은 자리에 비스듬한 짧은 베기 자국(NS_Slash_S, 좌우 번갈아 기울임. NS_Slash_Hit_L은 경기장 끝까지 날아가는 파동이라 바꿈). 스폰 때 읽음 |
 | `duel.FxParryScale` / `duel.FxGuardScale` / `duel.FxHitScale` | 0.6 / 0.6 / 0.4 | 위 이펙트 크기 |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
+| `duel.AutoStyle` | 0 | 자동 조작 플레이어의 성격. 0 반응형(보스 공격의 55% 가드, 30% 회피, 가끔 공격) · 1 반격형(공격의 90%를 가드하고 보스 공격이 끝나는 순간 0.02~0.1초 안에 반격, 보스가 2초 동안 공격하지 않을 때만 먼저 공격 — 학습의 수비형·반격형 상대) · 2 패링 리더(가드·회피 없이 보스 예비동작을 보고 원래 박자에 맞춰 한 번 패링, 패링하면 바로 반격, 딜레이·페인트에 속으면 0.4초 무방비, 반격하거나 보스가 1.5초 공격하지 않을 때만 공격 — 학습의 패링 리더) |
+| `duel.AutoReaderLead` | 0.13 | 패링 리더가 예비동작으로 읽은 타격 시점보다 몇 초 먼저 누르는지(±0.03초). 칼이 실제로 닿는 건 몽타주 타격 시점보다 약 0.07초 빠름 |
 | `duel.Scenario` / `duel.ScenarioSlomo` | 0 / 0.25 | 애니메이션 점검 시나리오 1~6 (5: 패리, 6: 사망 — `duel.DeathWho` 0 보스 / 1 플레이어 / 2 등 뒤 피격, 7: 체간 붕괴)와 슬로모 배율 (`Tools/duel_scenario.py`) |
 | `duel.God`, `duel.BossIdle`, `duel.BossCycle` | 0 | 테스트용: 무적 / 보스 정지 / 보스 공격 순서대로 |
 | `duel.GodPosture` | 1 | `duel.God`일 때 체간도 채움 (0이면 체력만: 체간 붕괴·deflect 시험용) |

@@ -27,6 +27,10 @@
 using namespace DuelRules;
 
 static TAutoConsoleVariable<int32> CVarDuelAutoPlayer(TEXT("duel.AutoPlayer"), 0, TEXT("1: a scripted test player drives the player's fighter in the playable duel."));
+static TAutoConsoleVariable<float> CVarDuelAutoReaderLead(TEXT("duel.AutoReaderLead"), 0.13f,
+	TEXT("Parry reader (duel.AutoStyle 2): presses this many seconds before the hit it reads from the wind-up (+-0.03 s). The blade meets ~0.07 s before the montage's hit time, and the player's parry window is duel.PlayerParryWindow (0.16 s)."));
+static TAutoConsoleVariable<int32> CVarDuelAutoStyle(TEXT("duel.AutoStyle"), 0,
+	TEXT("How the autopilot player (duel.AutoPlayer 1) fights: 0 reactive (guards 55% / dodges 30% of the boss's blows, attacks now and then); 1 counter-puncher (guards 90% of the blows and strikes 0.02-0.1 s after the boss's attack ends in range, attacks on its own only after 2 s without a boss attack - the training's turtle / punisher); 2 parry reader (no guard or dodge: once per blow it reads the wind-up and presses a parry timed to the clip's normal tempo, counters a parry at once; a delay or feint makes it parry air and leaves it open 0.4 s; attacks only to counter or after 1.5 s without a boss attack - the training's parry reader)."));
 static TAutoConsoleVariable<int32> CVarDuelScenario(TEXT("duel.Scenario"), 0, TEXT("Test scenario for the playable duel (see ADuelPlayerController::RunScenario)."));
 static TAutoConsoleVariable<float> CVarDuelScenarioSlomo(TEXT("duel.ScenarioSlomo"), 0.25f, TEXT("Time dilation while a test scenario runs (slow motion for frame-by-frame screenshots)."));
 static TAutoConsoleVariable<float> CVarDuelCamArm(TEXT("duel.CamArm"), 340.f, TEXT("Camera boom length (was 480; closer per the user)."));
@@ -605,32 +609,117 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 	const double Now = GetWorld()->GetTimeSeconds();
 	const float Distance = FVector::Dist2D(Boss->GetActorLocation(), Fighter.GetActorLocation());
 
+	const int32 Style = FMath::Clamp(CVarDuelAutoStyle.GetValueOnGameThread(), 0, 2);
 	// The boss's next hit, in seconds, like a player reading the wind-up.
 	float TimeToHit = 99.f, TimeToHitEnd = 0.f;
+	float ReaderTime = -1.f; // the parry reader's estimate: seconds to the next hit at the clip's normal tempo
+	int32 HitOrdinal = -1;
+	bool bBossAttacking = false;
 	if (UAnimInstance* BossAnim = Anim(*Boss))
 	{
 		const UAnimMontage* Active = BossAnim->GetCurrentActiveMontage();
 		if (Active && Active == Gm->BossLog.Attack.Get())
 		{
+			bBossAttacking = true;
 			const float Position = BossAnim->Montage_GetPosition(Active);
-			const float Rate = FMath::Max(0.05f, BossAnim->Montage_GetPlayRate(Active) * Active->RateScale);
+			const float PlayRate = BossAnim->Montage_GetPlayRate(Active);
+			const float Rate = FMath::Max(0.05f, PlayRate * Active->RateScale);
 			float HitEnd = 0.f;
-			const float Hit = UpcomingHit(Active, Position, nullptr, &HitEnd);
+			const float Hit = UpcomingHit(Active, Position, &HitOrdinal, &HitEnd);
 			if (Hit > 0.f)
 			{
 				TimeToHit = FMath::Max(0.f, Hit - Position) / Rate;
 				TimeToHitEnd = FMath::Max(0.f, HitEnd - Position) / Rate;
+				// A held wind-up (a delay or feint plays at ~0.06) still looks like the normal swing to the reader.
+				ReaderTime = FMath::Max(0.f, Hit - Position) / FMath::Max(0.05f, (PlayRate > 0.5f ? PlayRate : 1.f) * Active->RateScale);
 			}
 		}
 	}
+	if (bBossAttacking) AutoBossSeenAt = Now;
+	if (bBossAttacking && !bAutoBossWasAttacking) AutoDecidedOrdinal = -1;
+	// The counter-puncher strikes the moment the boss's attack ends (or is cut) in range.
+	if (Style == 1 && bAutoBossWasAttacking && !bBossAttacking && Distance < 230.f && AutoCounterAt < 0.0)
+		AutoCounterAt = Now + AutoRandom.FRandRange(0.02f, 0.10f);
+	bAutoBossWasAttacking = bBossAttacking;
 
-	if (TimeToHit < 0.5f && Distance < 300.f && Now >= AutoGuardUntil)
+	if (Style == 2)
+	{
+		// Parry reader: judge the last press (did it parry?), then commit to this blow's press from the wind-up.
+		if (AutoReaderCheckAt >= 0.0 && Now >= AutoReaderCheckAt)
+		{
+			AutoReaderCheckAt = -1.0;
+			if (Fighter.DuelParries == AutoReaderParries && !Fighter.IsDefending())
+			{
+				// The press never came out (still in a hit reaction or an attack): no parry, no whiff.
+				AutoReaderHoldUntil = -1.0;
+				UE_LOG(LogTemp, Display, TEXT("DuelAuto reader blocked"));
+			}
+			else if (Fighter.DuelParries == AutoReaderParries)
+			{
+				AutoReaderHoldUntil = -1.0;
+				AutoReaderOpenUntil = Now + 0.4;
+				++AutoReaderWhiffs;
+				UE_LOG(LogTemp, Display, TEXT("DuelAuto reader whiff=%d caught=%d"), AutoReaderWhiffs, AutoReaderCatches);
+			}
+			else
+			{
+				AutoReaderHoldUntil = -1.0;
+				AutoCounterAt = Now + 0.05;
+				++AutoReaderCatches;
+				UE_LOG(LogTemp, Display, TEXT("DuelAuto reader caught=%d whiff=%d"), AutoReaderCatches, AutoReaderWhiffs);
+			}
+		}
+		if (AutoReaderPressAt >= 0.0 && Now >= AutoReaderPressAt)
+		{
+			AutoReaderPressAt = -1.0;
+			if (Now >= AutoReaderOpenUntil)
+			{
+				// Pressed and held: the held guard comes out as soon as the fighter can act (or escape a hit reaction).
+				if (Fighter.IsDefending()) Fighter.ReleaseDefense();
+				AutoPressed.Add(EKeys::RightMouseButton);
+				AutoDown.Add(EKeys::RightMouseButton);
+				AutoReaderHoldUntil = Now + 0.45;
+				AutoReaderCheckAt = Now + 0.15;
+				AutoReaderParries = Fighter.DuelParries;
+				return;
+			}
+		}
+		if (bBossAttacking && Distance < 300.f && AutoReaderPressAt < 0.0 && AutoReaderCheckAt < 0.0 && Now >= AutoReaderOpenUntil
+			&& ReaderTime > 0.f && ReaderTime < 0.30f && HitOrdinal != AutoDecidedOrdinal)
+		{
+			AutoDecidedOrdinal = HitOrdinal;
+			AutoReaderPressAt = Now + FMath::Max(0.0, ReaderTime - CVarDuelAutoReaderLead.GetValueOnGameThread() + AutoRandom.FRandRange(-0.03f, 0.03f));
+			UE_LOG(LogTemp, Display, TEXT("DuelAuto reader commit in=%.2f real=%.2f dist=%.0f blow=%d canact=%d"), ReaderTime, TimeToHit, Distance, HitOrdinal, CanAct(Fighter));
+		}
+		if (Now < AutoReaderHoldUntil) { AutoDown.Add(EKeys::RightMouseButton); return; }
+	}
+
+	// A counter (after the boss's attack, or after a parry): mash the attack until it comes out (0.35 s at most).
+	if (AutoCounterAt >= 0.0 && Now >= AutoCounterAt)
+	{
+		AutoCounterAt = -1.0;
+		AutoCounterUntil = Now + 0.35;
+		AutoGuardUntil = -1.0;
+		AutoReaderHoldUntil = -1.0;
+		AutoMoveKeys.Reset();
+		++AutoCounters;
+		UE_LOG(LogTemp, Display, TEXT("DuelAuto counter style=%d n=%d dist=%.0f"), Style, AutoCounters, Distance);
+	}
+	if (Now < AutoCounterUntil)
+	{
+		const UAnimInstance* Own = Anim(Fighter);
+		if (Own && Own->GetCurrentActiveMontage() && Own->GetCurrentActiveMontage() == Gm->PlayerLog.Attack.Get()) AutoCounterUntil = -1.0;
+		else { AutoPressed.Add(EKeys::LeftMouseButton); return; }
+	}
+
+	if (Style != 2 && TimeToHit < 0.5f && Distance < 300.f && Now >= AutoGuardUntil)
 	{
 		if (AutoReactAt < 0.0)
 		{
 			AutoReactAt = Now + AutoRandom.FRandRange(0.10f, 0.22f);
 			const float Roll = AutoRandom.FRand();
-			AutoChoice = Roll < 0.55f ? 1 : Roll < 0.85f ? 2 : 0; // 1 guard, 2 dodge, 0 eat it
+			// 1 guard, 2 dodge, 0 eat it (the counter-puncher guards nearly everything and answers when it ends).
+			AutoChoice = Style == 1 ? (Roll < 0.9f ? 1 : Roll < 0.95f ? 2 : 0) : (Roll < 0.55f ? 1 : Roll < 0.85f ? 2 : 0);
 			UE_LOG(LogTemp, Display, TEXT("DuelAuto threat in %.2fs dist=%.0f choice=%d canact=%d"), TimeToHit, Distance, AutoChoice, CanAct(Fighter));
 		}
 		if (Now >= AutoReactAt && AutoChoice != 0)
@@ -656,6 +745,8 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 
 	// Left-click combo: usually click on to the next blow (about 70% of blows).
 	if (ClickCombo.IsValid() && !bClickComboNext && AutoRandom.FRand() < 0.05f) AutoPressed.Add(EKeys::LeftMouseButton);
+	// The parry reader is open (no guard, no attack) for a moment after parrying air.
+	if (Style == 2 && Now < AutoReaderOpenUntil) { for (const FKey& Key : AutoMoveKeys) AutoDown.Add(Key); return; }
 	if (Now < AutoGuardUntil)
 	{
 		AutoDown.Add(EKeys::RightMouseButton);
@@ -677,7 +768,8 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 			AutoMoveUntil = Now + 0.4;
 		}
 		else if (Distance < 110.f) { AutoMoveKeys = {EKeys::S}; AutoMoveUntil = Now + 0.4; }
-		else if (Roll < 0.42f && TimeToHit > 1.f)
+		// Counter-puncher and parry reader wait for the boss: they open only after 2 / 1.5 s without a boss attack.
+		else if (Roll < 0.42f && TimeToHit > 1.f && (Style == 0 || Now - AutoBossSeenAt > (Style == 1 ? 2.0 : 1.5)))
 		{
 			const float Pick = AutoRandom.FRand();
 			const FKey Key = Pick < 0.45f ? EKeys::LeftMouseButton : Pick < 0.7f ? EKeys::E : Pick < 0.8f ? EKeys::One
