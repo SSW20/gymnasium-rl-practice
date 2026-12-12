@@ -247,6 +247,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.ComboCutBack` | 0.35 | 콤보 끊기: 거둔 뒤 서 있는 자세로 섞이는 시간(초) |
 | `duel.DelayMin` / `DelayMax` / `DelaySnapRate` | 0.35 / 0.7 / 1.15 | 늦게 치기: 멈추는 시간(초, 이 사이 무작위) / 멈춘 뒤 내려칠 때 재생 속도 |
 | `duel.FeintHold` / `FeintBackRate` / `FeintBackSeconds` / `FeintBlendOut` | 0.15 / 0.8 / 0.3 / 0.3 | 페인트: 멈추는 시간 / 거꾸로 거두는 속도 / 거두는 시간 / 서 있는 자세로 섞이는 시간 |
+| `duel.MixKindFromTable` | 1 | 섞기 표가 있을 때 섞는 종류(딜레이/페인트, 콤보에서는 멈춤/끊기)를 표가 고른 대로 쓴다(학습과 같음; pk 세대는 대부분 상대에게 딜레이, 패링 리더에게 페인트를 배움). 0: `duel.MixFeintShare` 확률로 뽑음(이전 방식, mk31은 거의 다 페인트를 골랐기 때문). 얼마나 자주 섞을지는 여전히 `duel.MixTarget` |
 | `duel.MixPunish` | 1 | 보스가 딜레이·페인트(콤보 멈춤·끊기 포함)로 칼을 들고 멈춰 있을 때 플레이어가 방어 키를 누르면(멈추기 0.2초 전부터) 물었다고 본다. 그 패링 창이 끝날 때까지(누른 뒤 최소 `duel.PunishReaction` 초) 계속 들고 있다가 바로 내려친다(페인트도 공격으로 바뀜). 방어 키를 계속 누르고 있으면 그때쯤 가드가 올라와 막히고, 패링만 톡 누르고 떼면 맞는다. 0: 누름을 무시(이전 방식) |
 | `duel.PunishReaction` | 0.1 | `duel.MixPunish`: 멈춰 있는 동안 플레이어가 누른 것을 보스가 알아차리는 데 걸리는 시간(초) |
 | `duel.MixHoldLead` / `MixHoldRate` / `MixMinWindup` | 0.08 / 0.06 / 0.2 | 멈추는 지점(휘두르기 시작 이만큼 전, 몽타주 초) / 멈춰 있는 동안 재생 속도(0 = 완전 정지) / 이보다 빨리 멈춤 지점이 오는 공격(1 2 3 빠른 시작기)은 섞지 않음 |

@@ -39,6 +39,8 @@ static TAutoConsoleVariable<float> CVarDuelMixPauseWeight(TEXT("duel.MixPauseWei
 static TAutoConsoleVariable<int32> CVarDuelBossMixForce(TEXT("duel.BossMixForce"), -1, TEXT("Tests: -1 by the chance; 0 normal, 1 delay, 2 feint, 3 combo cut, 4 combo pause every time (normal where the attack can't); 5 cycle 0..4."));
 static TAutoConsoleVariable<int32> CVarDuelBossMixTable(TEXT("duel.BossMixTable"), 1, TEXT("1: when the boss model has a trained mix table (<model>_mix.bin, the mk chain), it picks normal / delay / feint for attacks with a wind-up to hold, and normal / combo pause / combo cut on the second blow of combos with a quick first blow, from that table (greedy, then duel.MixKeepDelay / MixKeepFeint) instead of by chance."));
 static TAutoConsoleVariable<float> CVarDuelMixTarget(TEXT("duel.MixTarget"), 0.28f, TEXT("With a mix table: share of all boss attacks that get a mix-up. A table pick is played only while the bout's share is below this (the table says where, this says how often)."));
+static TAutoConsoleVariable<int32> CVarDuelMixKindFromTable(TEXT("duel.MixKindFromTable"), 1,
+	TEXT("With a mix table: 1 a played mix-up is the kind the table picked (delay / feint; in a combo: pause / cut), as in training (the pk chain learned delays against most opponents and feints against the parry reader); 0 the kind is drawn by duel.MixFeintShare (mk31 picked a feint nearly everywhere). duel.MixTarget still says how often."));
 static TAutoConsoleVariable<float> CVarDuelMixFeintShare(TEXT("duel.MixFeintShare"), 0.4f, TEXT("With a mix table: chance that a played mix-up is a feint / combo cut, else a delay / combo pause (0.28 x 0.4: feint 11%, delay 17% of attacks)."));
 static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk31"), TEXT("Boss Q tables DuelAI/<name>_*.bin (else Saved/Training/models/<name>), read when the boss spawns (mk31: mix-ups and its own defense; mk30: mk29 defense; tk23: the previous boss, generation 23; untrained: all-zero tables, random choices - key B / duel.BossBrain switch it live). -BossTable=<prefix> overrides."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeAt(TEXT("duel.SPChargeAt"), 0.55f, TEXT("Special attacks: a mix-up holds the still charging pose at this montage time (at most 0.4 s before the hit) instead of the cocked pose."));
@@ -434,13 +436,15 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 			for (int32 K = 1; K < 3; ++K)
 				if (MixTable[Row + K] > MixTable[Row + Mix]) Mix = K;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixtable row=%d values=%.3f/%.3f/%.3f"), Row / 3, MixTable[Row], MixTable[Row + 1], MixTable[Row + 2]);
-			// The table says where a mix-up pays; duel.MixTarget / MixFeintShare say how often and which. Trained against a
+			// The table says where a mix-up pays and which (duel.MixKindFromTable; else drawn by MixFeintShare); duel.MixTarget
+			// says how often. Trained against a
 			// reader that always bites, it picks one on a third to a half of all attacks (depending on the opponent), mostly
 			// feints, so a pick is played only while the bout's share of mix-ups actually shown (counted when the hold starts;
 			// a combo cut short before its second blow shows none) is below the target.
 			const int32 Picked = Mix;
 			if (Mix != 0)
 				Mix = MixPlayed >= EffectiveMixTarget() * MixAttacks ? 0
+					: CVarDuelMixKindFromTable.GetValueOnGameThread() != 0 ? Picked
 					: FMath::FRand() < EffectiveFeintShare() ? 2 : 1;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixpick picked=%d played=%d share=%d/%d"), Picked, Mix, MixPlayed, MixAttacks);
 			if (!bOpener && Mix != 0) Mix = Mix == 1 ? 4 : 3;
