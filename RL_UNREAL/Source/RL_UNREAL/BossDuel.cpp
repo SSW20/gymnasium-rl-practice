@@ -142,6 +142,8 @@ void ABossDuel::BeginPlay()
 		bTypedCounter = FParse::Param(FCommandLine::Get(), TEXT("TypedCounter"));
 		bGameCounter = FParse::Param(FCommandLine::Get(), TEXT("GameCounter"));
 		bGameTempo = FParse::Param(FCommandLine::Get(), TEXT("GameTempo"));
+		bGameReader = FParse::Param(FCommandLine::Get(), TEXT("GameReader"));
+		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
@@ -262,6 +264,8 @@ void ABossDuel::ResetRound()
 	bCounterGuard = false;
 	CounterDueAt = -1.0;
 	GameCounters = 0;
+	CapAttacks = 0;
+	CapPlayed = 0;
 	OpponentParryPressAt = -1.f;
 	OpponentDecidedOrdinal = -1;
 	OpponentParryAttempts = 0;
@@ -749,17 +753,22 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			}
 			return;
 		}
-		if (bBossAttackingNow && Distance < 260.f && OpponentParryPressAt < 0.f && Now >= ReaderRecoverUntil)
+		if (bGameReader && Opponent->GetParryWindow() != 0.16f) Opponent->SetParryWindow(0.16f);
+		if (bBossAttackingNow && Distance < (bGameReader ? 300.f : 260.f) && OpponentParryPressAt < 0.f && Now >= ReaderRecoverUntil)
 		{
 			// Commit once per blow from the wind-up: the press is timed to the clip's normal tempo.
 			const float Position = Animation(*Boss)->Montage_GetPosition(Attack);
 			int32 Ordinal = 0;
 			const float Hit = UpcomingHit(Attack, Position, &Ordinal);
 			const float Remaining = Hit - Position;
-			if (Hit > 0.f && Remaining > 0.f && Remaining < 0.30f && Ordinal != OpponentDecidedOrdinal)
+			// The game's reader reads the clip at its visible play rate (the tempo), but a held wind-up (rate <= 0.5, a delay
+			// or feint hold) still reads as the normal tempo.
+			const float Rate = Animation(*Boss)->Montage_GetPlayRate(Attack);
+			const float ReadTime = bGameReader ? Remaining / FMath::Max(0.05f, (Rate > 0.5f ? Rate : 1.f) * Attack->RateScale) : Remaining;
+			if (Hit > 0.f && Remaining > 0.f && ReadTime < 0.30f && Ordinal != OpponentDecidedOrdinal)
 			{
 				OpponentDecidedOrdinal = Ordinal;
-				OpponentParryPressAt = Now + FMath::Max(0.f, Remaining - 0.05f + OpponentRandom.FRandRange(-0.03f, 0.03f));
+				OpponentParryPressAt = Now + FMath::Max(0.f, ReadTime - (bGameReader ? 0.13f : 0.05f) + OpponentRandom.FRandRange(-0.03f, 0.03f));
 			}
 		}
 	}
@@ -1209,6 +1218,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	{
 		bMixRequest = false;
 		Mix = FMath::Clamp(Action, 0, 2);
+		if (Mix != 0) ++CapPlayed;
 		MixPhase = Mix != 0 ? 0 : 3;
 		MixHold = Mix == 1 ? MixRandom.FRandRange(0.35f, 0.7f) : 0.15f;
 		if (bMixSP && Mix != 0)
@@ -1280,6 +1290,8 @@ void ABossDuel::RequestMixDecision()
 	ParryCount = 0;
 	TArray<bool> Mask;
 	Mask.Init(true, 3);
+	++CapAttacks;
+	if (MixCap > 0.f && CapPlayed >= MixCap * CapAttacks) Mask[1] = Mask[2] = false;
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(OpponentCue, 0, 3), OpponentHabit(), FMath::Clamp(BossGroup, 0, 7)}, Mask, Result)) Stop(0);
 }
 

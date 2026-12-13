@@ -15,7 +15,9 @@ import selfplay_pool as s
 PUNISH_ARG = "punish" in sys.argv[4:]  # trailing "punish": evaluate any chain's model with the -MixPunish boss reflex
 GAME_COUNTER_ARG = "gamecounter" in sys.argv[4:]  # trailing "gamecounter": the punisher type plays as the game's counter-puncher
 GAME_TEMPO_ARG = "gametempo" in sys.argv[4:]  # trailing "gametempo": the boss's attacks follow the game's tempo
-sys.argv[4:] = [a for a in sys.argv[4:] if a not in ("punish", "gamecounter", "gametempo")]
+GAME_READER_ARG = "gamereader" in sys.argv[4:]  # trailing "gamereader": the parry reader times its press like the game's
+MIX_CAP_ARG = "mixcap" in sys.argv[4:]  # trailing "mixcap": mix-ups only while the round's mixed share is below 0.4
+sys.argv[4:] = [a for a in sys.argv[4:] if a not in ("punish", "gamecounter", "gametempo", "gamereader", "mixcap")]
 prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
@@ -29,6 +31,10 @@ if GAME_COUNTER_ARG:
     s.GAME_COUNTER = True
 if GAME_TEMPO_ARG:
     s.GAME_TEMPO = True
+if GAME_READER_ARG:
+    s.GAME_READER = True
+if MIX_CAP_ARG:
+    s.MIX_CAP = 0.4
 if prefix == "pk":
     s.PUNISH = True  # pk chain: the boss punishes a press during its delay / feint hold (models in models_pk)
     s.MODELS = s.TRAINING / "models_pk"

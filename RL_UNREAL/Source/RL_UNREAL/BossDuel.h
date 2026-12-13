@@ -139,6 +139,20 @@ private:
 	// (Attack01_4 / 02_6 / 03_5_ALL, full tempo, no need to close in to 150 cm first), and opens on its own only after 2 s
 	// without a boss attack. The old punisher (parries, no guard) never touched the boss's recovery.
 	bool bGameCounter = false;
+	// -GameReader: the parry reader (archetype 4) times its press like the playable duel's autopilot reader (duel.AutoStyle 2):
+	// 0.13 s (duel.AutoReaderLead) before the hit read at the clip's visible play rate (a hold reads as the normal tempo,
+	// so the game tempo does not fool it, only a delay / feint does) instead of 0.05 s at 1.0, commits within 300 cm
+	// instead of 260, and parries with the player's window (duel.PlayerParryWindow 0.16 s instead of 0.10). The training
+	// reader pressed after the blade had already met (it lands ~0.07 s before the clip's hit time) and was much weaker than
+	// the game's: gen 36 beat it 57 / 57 in training and only 12 / 16 in the game.
+	bool bGameReader = false;
+	// -MixCap=<x>: like the playable duel (duel.MixTarget, lifted by live learning to ~0.3 against most players and ~0.55
+	// against a parry reader), a mix-up may only be picked while this round's share of mixed attacks is below x; above it
+	// the mix decision allows only a plain blow. Without it the table mixed nearly every attack in training (gen 36 feinted
+	// 357 of 395 attacks against the reader), which the game never lets it do.
+	float MixCap = 0.f;
+	int32 CapAttacks = 0;
+	int32 CapPlayed = 0;
 	bool bCounterPending = false;
 	bool bCounterGuard = false;
 	double CounterDueAt = -1.0;
