@@ -149,6 +149,7 @@ void ABossDuel::BeginPlay()
 		if (bGameParry) bParryCut = false;
 		bGameRange = FParse::Param(FCommandLine::Get(), TEXT("GameRange"));
 		bGameReach = FParse::Param(FCommandLine::Get(), TEXT("GameReach"));
+		bGameStats = FParse::Param(FCommandLine::Get(), TEXT("GameStats"));
 		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
 		FParse::Value(FCommandLine::Get(), TEXT("MixMinShare="), MixMinShare);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
@@ -382,6 +383,17 @@ void ABossDuel::ResetRound()
 	if (FParse::Value(FCommandLine::Get(), TEXT("DuelHP="), DuelHP) && DuelHP > 0.f)
 		for (ACombatCharacter* Character : {Boss.Get(), Opponent.Get()})
 			Character->SetDuelHP(DuelHP);
+	// -GameStats: the playable duel's health and posture (duel.BossStats 7.5 HP / 15 posture, duel.PlayerStats 4 / 8) instead of
+	// 5 / 10 for both, and rounds of up to 45 s (the game's rounds: median 24 s, 90% within 44 s; 22 s cut them short). The
+	// chain plays the opponent at the game's power with it (OppPower 1 instead of 1.8, run_pk 'gamestats'). With 5 HP each and
+	// the opponent at 1.8 the parry reader beat pk48 in 47 of 57 rounds; in the game the boss wins 27-32 of 32.
+	if (bGameStats)
+	{
+		Boss->SetDuelHP(7.5f);
+		Boss->MaxPosture = Boss->Posture = 15.f;
+		Opponent->SetDuelHP(4.f);
+		Opponent->MaxPosture = Opponent->Posture = 8.f;
+	}
 	if (bGameParry) Boss->bParryKeepsAttack = Opponent->bParryKeepsAttack = true;
 	Boss->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountBossParry);
 	Opponent->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountOpponentParry);
@@ -1020,7 +1032,7 @@ void ABossDuel::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!Boss || !Opponent || bWaiting || bRoundEnded) return;
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Boss->GetHealthForShowcase() <= 0 || Opponent->GetHealthForShowcase() <= 0 || Now - RoundStart >= RoundSeconds)
+	if (Boss->GetHealthForShowcase() <= 0 || Opponent->GetHealthForShowcase() <= 0 || Now - RoundStart >= (bGameStats ? 45.f : RoundSeconds))
 	{
 		FinishRound();
 		return;

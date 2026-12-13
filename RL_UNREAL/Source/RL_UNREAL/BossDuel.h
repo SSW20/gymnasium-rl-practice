@@ -333,6 +333,7 @@ private:
 	// so a step aside made a dash or a late blow miss where the game's boss reaches.
 	void ApplyGameReach(float DeltaSeconds, float Distance, const FVector& Toward);
 	bool bGameReach = false;
+	bool bGameStats = false; // -GameStats: the game's health / posture per side and 45 s rounds (see BeginPlay)
 	int32 ReachInstance = -1;
 	int32 ReachOrdinal = -1;
 	float ReachUsed = 0.f;
