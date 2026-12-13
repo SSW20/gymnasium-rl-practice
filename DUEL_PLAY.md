@@ -83,6 +83,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossChaseGroggy` | 1 | 플레이어가 그로기인데 3 m보다 멀면 그 자리에서 공격하지 않고 다가간다. 그로기 플레이어는 걸어오지 않아 그 거리의 공격은 27번 중 24번 허공을 쳤다 (0: 표대로) |
 | `duel.BossBackAttackRange` | 195 | 뒤로 뛰었다가 베는 Dodge_Attack_B는 이 거리(cm) 안에서만 쓴다. 2 m 넘는 곳에서 쓰면 131번 중 130번 허공을 쳤다 (0: 거리 제한 없음) |
 | `duel.BossForwardAttackMin` | 195 | 앞으로 약 7 m 달려들며 베는 Dodge_Attack_F는 이 거리(cm) 이상에서만 쓴다. 가까이서 쓰면 플레이어를 지나쳐 허공을 쳤다(36번 중 17번 빗나감, 근거리 7번은 한 번도 안 맞음) (0: 거리 제한 없음) |
+| `duel.BossBackAttackAnswer` | 1 | 1: 뒤로 약 5 m 뛰었다가 베는 Dodge_Attack_B는 플레이어가 공격을 준비하거나 휘두르는 중일 때만 쓴다(받아치기). 가만히 서 있는 플레이어에게 쓰면 가까이서도 16번 모두 허공을 쳤다 |
 | `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
 | `duel.PlayerSnapSmooth` | 0.18 | 공격·가드·회피 시작 때 판정은 즉시 보스를 향하고, 몸(메시)은 이 시간(초) 동안 따라 돎 (0이면 몸도 즉시) |
 | `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 340 / 35 / 60 / -24 | 3인칭 카메라 (예전 480 / -34: 더 멀고 높았음) |
