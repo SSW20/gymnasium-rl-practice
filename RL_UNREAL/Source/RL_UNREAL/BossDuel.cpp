@@ -144,6 +144,7 @@ void ABossDuel::BeginPlay()
 		bGameTempo = FParse::Param(FCommandLine::Get(), TEXT("GameTempo"));
 		bGameReader = FParse::Param(FCommandLine::Get(), TEXT("GameReader"));
 		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
+		FParse::Value(FCommandLine::Get(), TEXT("MixMinShare="), MixMinShare);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
@@ -1290,8 +1291,10 @@ void ABossDuel::RequestMixDecision()
 	ParryCount = 0;
 	TArray<bool> Mask;
 	Mask.Init(true, 3);
+	if (MixMinShare > 0.f && CapPlayed < MixMinShare * CapAttacks && MixRandom.FRand() < 0.5f) Mask[0] = false;
 	++CapAttacks;
 	if (MixCap > 0.f && CapPlayed >= MixCap * CapAttacks) Mask[1] = Mask[2] = false;
+	if (!Mask[0] && !Mask[1] && !Mask[2]) Mask[0] = true;
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(OpponentCue, 0, 3), OpponentHabit(), FMath::Clamp(BossGroup, 0, 7)}, Mask, Result)) Stop(0);
 }
 

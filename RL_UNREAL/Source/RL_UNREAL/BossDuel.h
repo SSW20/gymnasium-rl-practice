@@ -151,6 +151,10 @@ private:
 	// the mix decision allows only a plain blow. Without it the table mixed nearly every attack in training (gen 36 feinted
 	// 357 of 395 attacks against the reader), which the game never lets it do.
 	float MixCap = 0.f;
+	// -MixMinShare=<x>: the other side, like the game's duel.MixMinShare: while the round's share of mixed attacks is below
+	// x, half of the mix decisions allow only a delay or a feint (the table picks which). With the cap alone gen 37 learned
+	// to mix only against the parry reader (2 of ~245 attacks against each other type), below the boss's 20% mix target.
+	float MixMinShare = 0.f;
 	int32 CapAttacks = 0;
 	int32 CapPlayed = 0;
 	bool bCounterPending = false;

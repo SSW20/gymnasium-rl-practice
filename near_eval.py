@@ -17,7 +17,8 @@ GAME_COUNTER_ARG = "gamecounter" in sys.argv[4:]  # trailing "gamecounter": the 
 GAME_TEMPO_ARG = "gametempo" in sys.argv[4:]  # trailing "gametempo": the boss's attacks follow the game's tempo
 GAME_READER_ARG = "gamereader" in sys.argv[4:]  # trailing "gamereader": the parry reader times its press like the game's
 MIX_CAP_ARG = "mixcap" in sys.argv[4:]  # trailing "mixcap": mix-ups only while the round's mixed share is below 0.4
-sys.argv[4:] = [a for a in sys.argv[4:] if a not in ("punish", "gamecounter", "gametempo", "gamereader", "mixcap")]
+MIX_FLOOR_ARG = "mixfloor" in sys.argv[4:]  # trailing "mixfloor": below a 0.2 mixed share half the decisions must mix
+sys.argv[4:] = [a for a in sys.argv[4:] if a not in ("punish", "gamecounter", "gametempo", "gamereader", "mixcap", "mixfloor")]
 prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
@@ -35,6 +36,8 @@ if GAME_READER_ARG:
     s.GAME_READER = True
 if MIX_CAP_ARG:
     s.MIX_CAP = 0.4
+if MIX_FLOOR_ARG:
+    s.MIX_MIN = 0.2
 if prefix == "pk":
     s.PUNISH = True  # pk chain: the boss punishes a press during its delay / feint hold (models in models_pk)
     s.MODELS = s.TRAINING / "models_pk"

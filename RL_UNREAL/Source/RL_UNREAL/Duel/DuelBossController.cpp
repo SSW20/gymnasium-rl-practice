@@ -39,6 +39,7 @@ static TAutoConsoleVariable<float> CVarDuelMixPauseWeight(TEXT("duel.MixPauseWei
 static TAutoConsoleVariable<int32> CVarDuelBossMixForce(TEXT("duel.BossMixForce"), -1, TEXT("Tests: -1 by the chance; 0 normal, 1 delay, 2 feint, 3 combo cut, 4 combo pause every time (normal where the attack can't); 5 cycle 0..4."));
 static TAutoConsoleVariable<int32> CVarDuelBossMixTable(TEXT("duel.BossMixTable"), 1, TEXT("1: when the boss model has a trained mix table (<model>_mix.bin, the mk chain), it picks normal / delay / feint for attacks with a wind-up to hold, and normal / combo pause / combo cut on the second blow of combos with a quick first blow, from that table (greedy, then duel.MixKeepDelay / MixKeepFeint) instead of by chance."));
 static TAutoConsoleVariable<float> CVarDuelMixTarget(TEXT("duel.MixTarget"), 0.28f, TEXT("With a mix table: share of all boss attacks that get a mix-up. A table pick is played only while the bout's share is below this (the table says where, this says how often)."));
+static TAutoConsoleVariable<float> CVarDuelMixMinShare(TEXT("duel.MixMinShare"), 0.2f, TEXT("With a mix table: while the bout's share of boss attacks given a mix-up is below this, half of the table's plain picks become its better mix-up (delay or feint), so a table that learned to mix only against parry readers still mixes. 0: off."));
 static TAutoConsoleVariable<int32> CVarDuelMixKindFromTable(TEXT("duel.MixKindFromTable"), 1,
 	TEXT("With a mix table: 1 a played mix-up is the kind the table picked (delay / feint; in a combo: pause / cut), as in training (the pk chain learned delays against most opponents and feints against the parry reader); 0 the kind is drawn by duel.MixFeintShare (mk31 picked a feint nearly everywhere). duel.MixTarget still says how often."));
 static TAutoConsoleVariable<float> CVarDuelMixFeintShare(TEXT("duel.MixFeintShare"), 0.4f, TEXT("With a mix table: chance that a played mix-up is a feint / combo cut, else a delay / combo pause (0.28 x 0.4: feint 11%, delay 17% of attacks)."));
@@ -445,6 +446,10 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 			if (Mix != 0)
 				Mix = MixPlayed >= EffectiveMixTarget() * MixAttacks ? 0
 					: CVarDuelMixKindFromTable.GetValueOnGameThread() != 0 ? Picked
+					: FMath::FRand() < EffectiveFeintShare() ? 2 : 1;
+			// duel.MixMinShare: below the floor (attacks before this one), half of the plain picks become a mix-up.
+			else if (MixPlayed < CVarDuelMixMinShare.GetValueOnGameThread() * (MixAttacks - 1) && FMath::FRand() < 0.5f)
+				Mix = CVarDuelMixKindFromTable.GetValueOnGameThread() != 0 ? (MixTable[Row + 2] > MixTable[Row + 1] ? 2 : 1)
 					: FMath::FRand() < EffectiveFeintShare() ? 2 : 1;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixpick picked=%d played=%d share=%d/%d"), Picked, Mix, MixPlayed, MixAttacks);
 			if (!bOpener && Mix != 0) Mix = Mix == 1 ? 4 : 3;
