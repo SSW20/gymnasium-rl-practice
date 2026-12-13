@@ -30,7 +30,11 @@ cuts a hit reaction past 0.25 s or the own combo between its hit windows; the re
 commits while busy), so the reader is fooled on a combo's later blows as in the game.
 Argument 'gameparry' (-GameParry, replaces -ParryCut): an ordinary parry costs posture but leaves the attack running, as
 the game's duel.ParryMode 1 does; with -ParryCut a parried boss combo was cut, so its later blows' mix-ups rarely played.
-Usage: python run_pk.py [count=3] [gamecounter] [gametempo] [gamereader] [mixcap] [mixfloor] [gamedefense] [gameparry]
+Argument 'liveadapt' (-LiveAdapt): the game's live learning (duel.Adapt 1, kept across rounds per opponent type) judges each
+boss attack, move and defense and adds what it learned to the table's values when choosing, and lifts the mix cap from the
+game's 0.28 as duel.MixTarget is lifted. In the game a parry reader is beaten by what live learning finds within the bout
+(mk31 settles on Attack07 with feints: 31 / 32 won), which tables trained without it could not learn.
+Usage: python run_pk.py [count=3] [gamecounter] [gametempo] [gamereader] [mixcap] [mixfloor] [gamedefense] [gameparry] [liveadapt]
 """
 import json
 import re
@@ -50,6 +54,7 @@ MIX_CAP = 0.4 if "mixcap" in sys.argv[1:] else 0.0
 MIX_MIN = 0.2 if "mixfloor" in sys.argv[1:] else 0.0
 GAME_DEFENSE = "gamedefense" in sys.argv[1:]
 GAME_PARRY = "gameparry" in sys.argv[1:]
+LIVE_ADAPT = "liveadapt" in sys.argv[1:]
 s.PREFIX, s.SOURCE, s.BASE, s.SP_SCALE, s.RAMP, s.HABIT = "pk", "mk", 31, 1.3, True, True
 s.REPEAT_SCALE, s.COMBO_CAP, s.SCRIPTED_SHARE = 0.5, 2.0, 0.6
 s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
@@ -65,6 +70,7 @@ s.MIX_CAP = MIX_CAP
 s.MIX_MIN = MIX_MIN
 s.GAME_DEFENSE = GAME_DEFENSE
 s.GAME_PARRY = GAME_PARRY
+s.LIVE_ADAPT = LIVE_ADAPT
 SOURCE_MODELS = s.MODELS
 s.MODELS = s.TRAINING / "models_pk"
 s.LOG = s.TRAINING / "selfplay_pk_log.md"
@@ -78,14 +84,14 @@ for index in range(s.BASE + 1):
             shutil.copy2(source, target)
 s.log(f"\n## pk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from mk31 + mix punish, 4 workers, 3600 rounds, power 1.8, "
       "typed counters, scripted 0.6, GB3 DP4, patient parry reader, combo mix-ups, boss-side gate"
-      + (", punisher = the game's counter-puncher" if GAME_COUNTER else "") + (", game tempo" if GAME_TEMPO else "") + (", game reader" if GAME_READER else "") + (f", mix cap {MIX_CAP}" if MIX_CAP else "") + (f", mix floor {MIX_MIN}" if MIX_MIN else "") + (", game defense" if GAME_DEFENSE else "") + (", game parry" if GAME_PARRY else "") + ")")
+      + (", punisher = the game's counter-puncher" if GAME_COUNTER else "") + (", game tempo" if GAME_TEMPO else "") + (", game reader" if GAME_READER else "") + (f", mix cap {MIX_CAP}" if MIX_CAP else "") + (f", mix floor {MIX_MIN}" if MIX_MIN else "") + (", game defense" if GAME_DEFENSE else "") + (", game parry" if GAME_PARRY else "") + (", live learning" if LIVE_ADAPT else "") + ")")
 scripted_cache = {}
 
 
 def scripted(version):
     """Boss vs the five scripted types (near_eval, 288 games, punish on): (wins, report text)."""
     if version not in scripted_cache:
-        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0", *(["gamecounter"] if GAME_COUNTER else []), *(["gametempo"] if GAME_TEMPO else []), *(["gamereader"] if GAME_READER else []), *(["mixcap"] if MIX_CAP else []), *(["mixfloor"] if MIX_MIN else []), *(["gamedefense"] if GAME_DEFENSE else []), *(["gameparry"] if GAME_PARRY else [])],
+        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0", *(["gamecounter"] if GAME_COUNTER else []), *(["gametempo"] if GAME_TEMPO else []), *(["gamereader"] if GAME_READER else []), *(["mixcap"] if MIX_CAP else []), *(["mixfloor"] if MIX_MIN else []), *(["gamedefense"] if GAME_DEFENSE else []), *(["gameparry"] if GAME_PARRY else []), *(["liveadapt"] if LIVE_ADAPT else [])],
                              cwd=s.ROOT, capture_output=True, text=True).stdout
         scripted_cache[version] = (int(re.search(r"win (\d+)/", out).group(1)), out)
     return scripted_cache[version]

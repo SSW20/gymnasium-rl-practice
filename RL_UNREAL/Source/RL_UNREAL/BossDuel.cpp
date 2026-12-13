@@ -1,5 +1,6 @@
 #include "BossDuel.h"
 
+#include "Algo/Sort.h"
 #include "Animation/AnimMontage.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "BossLockstepComponent.h"
@@ -149,6 +150,10 @@ void ABossDuel::BeginPlay()
 		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
 		FParse::Value(FCommandLine::Get(), TEXT("MixMinShare="), MixMinShare);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
+	bLiveAdapt = FParse::Param(FCommandLine::Get(), TEXT("LiveAdapt"));
+	FParse::Value(FCommandLine::Get(), TEXT("AdaptRate="), AdaptRate);
+	FParse::Value(FCommandLine::Get(), TEXT("AdaptDecay="), AdaptDecay);
+	FParse::Value(FCommandLine::Get(), TEXT("MixTarget="), MixTargetBase);
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
 	FParse::Value(FCommandLine::Get(), TEXT("RuleDodge="), RuleDodge);
@@ -270,6 +275,8 @@ void ABossDuel::ResetRound()
 	GameCounters = 0;
 	CapAttacks = 0;
 	CapPlayed = 0;
+	PendAttack = PendMove = PendDefense = -1;
+	OppDodgeAt = -1.0;
 	OpponentParryPressAt = -1.f;
 	OpponentDecidedOrdinal = -1;
 	OpponentParryAttempts = 0;
@@ -1010,6 +1017,16 @@ void ABossDuel::Tick(float DeltaSeconds)
 		FinishRound();
 		return;
 	}
+	if (bLiveAdapt)
+	{
+		// As the game: an attack is judged when its montage is over (recovery included), a defense 0.9 s on.
+		if (PendAttack >= 0)
+		{
+			const UAnimInstance* BossAnim = Animation(*Boss);
+			if (!PendMontage.IsValid() || !BossAnim || !BossAnim->Montage_IsPlaying(PendMontage.Get()) || Now - PendAt > 6.0) ResolveAdaptAttack();
+		}
+		if (PendDefense >= 0 && Now - PendDefenseAt > 0.9) ResolveAdaptDefense();
+	}
 	const FVector Delta = Opponent->GetActorLocation() - Boss->GetActorLocation();
 	const float Distance = Delta.Size2D();
 	const FVector Toward = Delta.GetSafeNormal2D();
@@ -1166,13 +1183,16 @@ void ABossDuel::TableDecide(bool bDefense, bool bChain, int32 Band, int32 Sector
 	const int32 Base = bDefense
 		? ((((Band * 9 + DefenseHitStep) * 3 + DefenseTimeBucket) * 9 + (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense) * 5)
 		: ((((Band * 4 + Sector) * 10 + Phase) * 48 + Low) * 23);
+	// -LiveAdapt: the learned values are added as in the game (not to chain decisions, which the game does not have).
+	const float* Learned = bLiveAdapt && !bChain ? (bDefense ? Adapt().Defense : Adapt().Opening) : nullptr;
+	auto Value = [&](int32 A) { return Table[Base + A] + (Learned ? Learned[A] : 0.f); };
 	float Best = -FLT_MAX;
 	for (int32 A = 0; A < Count; ++A)
-		if (Mask[A]) Best = FMath::Max(Best, Table[Base + A]);
+		if (Mask[A]) Best = FMath::Max(Best, Value(A));
 	const float Threshold = bDefense ? Best : Best - TableDelta;
 	TArray<int32, TInlineAllocator<23>> Ties;
 	for (int32 A = 0; A < Count; ++A)
-		if (Mask[A] && Table[Base + A] >= Threshold) Ties.Add(A);
+		if (Mask[A] && Value(A) >= Threshold) Ties.Add(A);
 	const int32 Action = Ties.Num() ? Ties[BossTieRandom.RandRange(0, Ties.Num() - 1)] : 0;
 	BossHpAtDecision = Boss->GetHealthForShowcase();
 	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
@@ -1181,6 +1201,7 @@ void ABossDuel::TableDecide(bool bDefense, bool bChain, int32 Band, int32 Sector
 
 void ABossDuel::PunishDodge(ACombatCharacter& Attacker)
 {
+	if (&Attacker == Boss.Get()) OppDodgeAt = GetWorld()->GetTimeSeconds(); // -LiveAdapt: the boss attack was dodged
 	// The attacker overextended into a dodge: it loses posture, more for a multi-hit attack.
 	if (DodgePunish <= 0.f) return;
 	// Dodging a feint is the defender's mistake, not the attacker's.
@@ -1226,6 +1247,7 @@ void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLand
 void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 {
 	if (bRuleBoss) { RuleDecide(bDefense, false, Distance, false); return; }
+	if (bLiveAdapt && !bDefense && PendMove >= 0) ResolveAdaptMove();
 	bWaiting = true;
 	bChainRequest = false;
 	bDefenseRequest = bDefense;
@@ -1254,9 +1276,10 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 		TableDecide(bDefense, false, Band, FMath::Clamp(Sector, 0, 3), Phase, Low, Mask);
 		return;
 	}
+	const FString Sent = bLiveAdapt ? Result + AdaptToken(bDefense) : Result;
 	const bool bSent = bDefense && bDefenseV2
-		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense}, Mask, Result)
-		: Link->RequestDuelAction({Band, Sector, Phase, Low}, Mask, Result);
+		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense}, Mask, Sent)
+		: Link->RequestDuelAction({Band, Sector, Phase, Low}, Mask, Sent);
 	if (!bSent) Stop(0);
 }
 
@@ -1282,6 +1305,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 			MixHoldAt = FMath::Min(0.55f, MixHit - 0.4f);
 			MixHold = MixRandom.FRandRange(0.5f, 1.0f);
 		}
+		if (bLiveAdapt && PendAttack >= 0) PendMix = Mix;
 		return;
 	}
 	if (bChainRequest)
@@ -1309,6 +1333,15 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	}
 	if (bDefenseRequest)
 	{
+		if (bLiveAdapt)
+		{
+			if (PendDefense >= 0) ResolveAdaptDefense();
+			PendDefense = Action;
+			PendDefenseAt = GetWorld()->GetTimeSeconds();
+			PendDefenseDamage = Boss->DuelDamageTaken;
+			PendDefensePosture = Boss->DuelPostureTaken;
+			bPendDefenseParried = false;
+		}
 		BossCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // how the boss answered the opponent's attack
 		LastDefense = Action == 1 ? 1 : Action >= 2 ? 2 : 0;
 		if (Action == 1) Boss->PressDefense();
@@ -1319,10 +1352,26 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 			if (Boss->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path))) PunishDodge(*Opponent);
 		}
 	}
-	else if (Action < 5) Move = Action;
+	else if (Action < 5)
+	{
+		Move = Action;
+		if (bLiveAdapt) { PendMove = Action; PendMoveDamage = Boss->DuelDamageTaken; }
+	}
 	else if (OpeningAttacks[Action])
 	{
 		PlayAttack(*Boss, OpeningAttacks[Action]);
+		if (bLiveAdapt && BossAttack.IsValid() && Animation(*Boss)->Montage_IsPlaying(BossAttack.Get()))
+		{
+			if (PendAttack >= 0) ResolveAdaptAttack();
+			PendAttack = Action;
+			PendMix = 0;
+			PendMontage = BossAttack;
+			PendAt = GetWorld()->GetTimeSeconds();
+			PendOppDamage = Opponent->DuelDamageTaken;
+			PendOppPosture = Opponent->DuelPostureTaken;
+			PendBossDamage = Boss->DuelDamageTaken;
+			bPendParried = false;
+		}
 		if (bMixDecisions && !bRuleBoss && !bTableBoss && BossAttack.IsValid() && MixHoldAt >= 0.2f && !bMixDodge) RequestMixDecision();
 	}
 }
@@ -1346,7 +1395,7 @@ void ABossDuel::RequestMixDecision()
 	Mask.Init(true, 3);
 	if (MixMinShare > 0.f && CapPlayed < MixMinShare * CapAttacks && MixRandom.FRand() < 0.5f) Mask[0] = false;
 	++CapAttacks;
-	if (MixCap > 0.f && CapPlayed >= MixCap * CapAttacks) Mask[1] = Mask[2] = false;
+	if (MixCap > 0.f && CapPlayed >= EffectiveMixCap() * CapAttacks) Mask[1] = Mask[2] = false;
 	if (!Mask[0] && !Mask[1] && !Mask[2]) Mask[0] = true;
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(OpponentCue, 0, 3), OpponentHabit(), FMath::Clamp(BossGroup, 0, 7)}, Mask, Result)) Stop(0);
 }
@@ -1483,6 +1532,21 @@ void ABossDuel::UpdateMix(double Now)
 
 void ABossDuel::FinishRound()
 {
+	if (bLiveAdapt)
+	{
+		// The fighters are respawned next round: judge what is still pending now.
+		if (PendAttack >= 0) ResolveAdaptAttack();
+		if (PendMove >= 0) ResolveAdaptMove();
+		if (PendDefense >= 0) ResolveAdaptDefense();
+		const FAdaptMemory& M = Adapt();
+		int32 Order[23];
+		for (int32 A = 0; A < 23; ++A) Order[A] = A;
+		Algo::Sort(Order, [&M](int32 X, int32 Y) { return M.Opening[X] > M.Opening[Y]; });
+		UE_LOG(LogTemp, Display, TEXT("BossAdapt round=%d archetype=%d judged=%d/%d/%d cap=%.2f mix=%.2f/%.2f/%.2f top=%d:%.2f,%d:%.2f,%d:%.2f low=%d:%.2f"),
+			Round + 1, OpponentArchetype, AdaptJudged[0], AdaptJudged[1], AdaptJudged[2], EffectiveMixCap(), M.Mix[0], M.Mix[1], M.Mix[2],
+			Order[0], M.Opening[Order[0]], Order[1], M.Opening[Order[1]], Order[2], M.Opening[Order[2]], Order[22], M.Opening[Order[22]]);
+		AdaptJudged[0] = AdaptJudged[1] = AdaptJudged[2] = 0;
+	}
 	const float BossHP = Boss->GetHealthForShowcase();
 	const float OpponentHP = Opponent->GetHealthForShowcase();
 	const int32 Result = BossHP > 0 && OpponentHP <= 0 ? 1 : BossHP <= 0 && OpponentHP > 0 ? 0 : 2;
@@ -1511,6 +1575,7 @@ FString ABossDuel::Outcome(int32 Result) const
 void ABossDuel::CountBossParry(AActor* Attacker)
 {
 	++ParryCount;
+	if (PendDefense >= 0) bPendDefenseParried = true;
 	if (bParryCut && Opponent && Animation(*Opponent))
 	{
 		// The boss parried the opponent: cut the opponent's combo and stagger it.
@@ -1523,12 +1588,79 @@ void ABossDuel::CountBossParry(AActor* Attacker)
 void ABossDuel::CountOpponentParry(AActor* Attacker)
 {
 	++OpponentParryHits;
+	if (PendAttack >= 0) bPendParried = true;
 	if (bParryCut && Boss && Animation(*Boss))
 	{
 		// The opponent parried the boss: cut the boss combo, then block its next decision for a stagger.
 		Animation(*Boss)->Montage_Stop(0.10f, BossAttack.Get());
 		NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
 	}
+}
+
+float ABossDuel::EffectiveMixCap()
+{
+	// -LiveAdapt: the game's EffectiveMixTarget (duel.MixTarget lifted by the mix-ups' learned values, duel.AdaptMixGain 0.15).
+	if (!bLiveAdapt) return MixCap;
+	const FAdaptMemory& M = Adapt();
+	return FMath::Clamp(MixTargetBase + 0.15f * (0.5f * (M.Mix[1] + M.Mix[2]) - M.Mix[0]), 0.15f, 0.55f);
+}
+
+FString ABossDuel::AdaptToken(bool bDefense)
+{
+	// " b=<action>:<value>,..." for the learned values that are not ~0 (the Python learner adds them to the table's).
+	const FAdaptMemory& M = Adapt();
+	const float* Values = bDefense ? M.Defense : M.Opening;
+	FString Token;
+	for (int32 A = 0, Count = bDefense ? 5 : 23; A < Count; ++A)
+		if (FMath::Abs(Values[A]) >= 0.005f) Token += FString::Printf(TEXT("%s%d:%.2f"), Token.IsEmpty() ? TEXT(" b=") : TEXT(","), A, Values[A]);
+	return Token;
+}
+
+void ABossDuel::ResolveAdaptAttack()
+{
+	// ADuelBossController::ResolveAttack: +1 hit, +0.3 guarded, -1 parried, -1 punished, else -0.4 dodged / -0.2 missed.
+	const int32 Action = PendAttack;
+	PendAttack = -1;
+	if (Action < 5 || !Boss || !Opponent) return;
+	const bool bHit = Opponent->DuelDamageTaken - PendOppDamage > 0.01f;
+	const bool bGuarded = Opponent->DuelPostureTaken - PendOppPosture > 0.01f;
+	const bool bPunished = Boss->DuelDamageTaken - PendBossDamage > 0.01f;
+	float Outcome = bHit ? 1.f : bGuarded ? 0.3f : 0.f;
+	if (bPendParried) Outcome -= 1.f;
+	if (bPunished) Outcome -= 1.f;
+	if (!bHit && !bGuarded && !bPendParried && !bPunished) Outcome = OppDodgeAt >= PendAt ? -0.4f : -0.2f;
+	Outcome = FMath::Clamp(Outcome, -1.5f, 1.f);
+	FAdaptMemory& M = Adapt();
+	for (float& V : M.Opening) V *= AdaptDecay;
+	for (float& V : M.Mix) V *= AdaptDecay;
+	M.Opening[Action] = FMath::Clamp(M.Opening[Action] + AdaptRate * Outcome, -AdaptMax, AdaptMax);
+	M.Mix[FMath::Clamp(PendMix, 0, 2)] = FMath::Clamp(M.Mix[FMath::Clamp(PendMix, 0, 2)] + AdaptRate * Outcome, -AdaptMax, AdaptMax);
+	++AdaptJudged[0];
+}
+
+void ABossDuel::ResolveAdaptMove()
+{
+	// ADuelBossController::ResolveMove: a move the boss was hit during loses AdaptRate.
+	const int32 Action = PendMove;
+	PendMove = -1;
+	if (!Boss || Action < 0 || Action >= 5 || Boss->DuelDamageTaken - PendMoveDamage <= 0.01f) return;
+	Adapt().Opening[Action] = FMath::Clamp(Adapt().Opening[Action] - AdaptRate, -AdaptMax, AdaptMax);
+	++AdaptJudged[1];
+}
+
+void ABossDuel::ResolveAdaptDefense()
+{
+	// ADuelBossController::ResolveDefense: +1 parried, -1 hit, -0.3 guard worn, +0.2 safe.
+	const int32 Action = PendDefense;
+	PendDefense = -1;
+	if (!Boss || Action < 0 || Action >= 5) return;
+	const bool bHit = Boss->DuelDamageTaken - PendDefenseDamage > 0.01f;
+	const bool bWorn = Boss->DuelPostureTaken - PendDefensePosture > 0.01f;
+	const float Outcome = bPendDefenseParried ? 1.f : bHit ? -1.f : bWorn ? -0.3f : 0.2f;
+	FAdaptMemory& M = Adapt();
+	for (float& V : M.Defense) V *= AdaptDecay;
+	M.Defense[Action] = FMath::Clamp(M.Defense[Action] + AdaptRate * Outcome, -AdaptMax, AdaptMax);
+	++AdaptJudged[2];
 }
 
 void ABossDuel::Stop(int32 DecisionId)

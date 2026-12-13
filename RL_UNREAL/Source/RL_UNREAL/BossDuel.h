@@ -174,6 +174,38 @@ private:
 	float MixMinShare = 0.f;
 	int32 CapAttacks = 0;
 	int32 CapPlayed = 0;
+	// -LiveAdapt: the playable duel's live learning (duel.Adapt 1, duel.AdaptKeep 1) in training. Each finished boss
+	// attack is judged as in ADuelBossController::ResolveAttack (+1 hit, +0.3 guarded, -1 parried, -1 punished, -0.4
+	// dodged, -0.2 missed; all values decay by -AdaptDecay= each judgement), a move the boss was hit during loses
+	// -AdaptRate=, a defense is judged 0.9 s on (+1 parried, -1 hit, -0.3 guard worn, +0.2 safe). The learned values are
+	// added to the table's when choosing (sent to the Python learner with each request, used by the table boss here), and
+	// the mix-ups' values lift the mix cap as the game's duel.MixTarget (base -MixTarget=, 0.28) is lifted. One memory per
+	// opponent archetype, kept across rounds like the same player coming back. In the game a parry reader is beaten by what
+	// live learning finds within the bout (mk31 settles on Attack07 with feints), which training tables could not learn
+	// since they cannot tell the reader apart.
+	bool bLiveAdapt = false;
+	float AdaptRate = 0.3f, AdaptDecay = 0.97f, AdaptMax = 1.5f, MixTargetBase = 0.28f;
+	struct FAdaptMemory { float Opening[23] = {}; float Defense[5] = {}; float Mix[3] = {}; };
+	FAdaptMemory AdaptMemory[8];
+	FAdaptMemory& Adapt() { return AdaptMemory[FMath::Clamp(OpponentArchetype, 0, 7)]; }
+	float EffectiveMixCap();
+	FString AdaptToken(bool bDefense);
+	int32 PendAttack = -1, PendMix = 0;
+	TWeakObjectPtr<UAnimMontage> PendMontage;
+	double PendAt = 0.0;
+	float PendOppDamage = 0.f, PendOppPosture = 0.f, PendBossDamage = 0.f;
+	bool bPendParried = false;
+	int32 PendMove = -1;
+	float PendMoveDamage = 0.f;
+	int32 PendDefense = -1;
+	double PendDefenseAt = 0.0;
+	float PendDefenseDamage = 0.f, PendDefensePosture = 0.f;
+	bool bPendDefenseParried = false;
+	double OppDodgeAt = -1.0;
+	int32 AdaptJudged[3] = {};
+	void ResolveAdaptAttack();
+	void ResolveAdaptMove();
+	void ResolveAdaptDefense();
 	bool bCounterPending = false;
 	bool bCounterGuard = false;
 	double CounterDueAt = -1.0;
