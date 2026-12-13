@@ -1237,6 +1237,15 @@ void ADuelBossController::ResolveAttack()
 		const int32 Style = GAdapt.RecentCount < 10 ? GAdapt.Style : Share >= 0.45f ? 1 : Share <= 0.3f ? 0 : GAdapt.Style;
 		if (CVarDuelAdaptByStyle.GetValueOnGameThread() != 0 && Style != GAdapt.Style)
 		{
+			// The first time a style shows, it starts from what was learned so far (the first 10 attacks are judged before the
+			// style is known, and they were lost with the switch).
+			if (!(GAdapt.StylesSeen & (1 << Style)))
+			{
+				FMemory::Memcpy(GAdapt.OtherOpening, GAdapt.Opening, sizeof(GAdapt.Opening));
+				FMemory::Memcpy(GAdapt.OtherMix, GAdapt.Mix, sizeof(GAdapt.Mix));
+				FMemory::Memcpy(GAdapt.OtherDefense, GAdapt.Defense, sizeof(GAdapt.Defense));
+				GAdapt.StylesSeen |= 1 << Style;
+			}
 			for (int32 A = 0; A < 23; ++A) Swap(GAdapt.Opening[A], GAdapt.OtherOpening[A]);
 			for (int32 A = 0; A < 3; ++A) Swap(GAdapt.Mix[A], GAdapt.OtherMix[A]);
 			for (int32 A = 0; A < 5; ++A) Swap(GAdapt.Defense[A], GAdapt.OtherDefense[A]);

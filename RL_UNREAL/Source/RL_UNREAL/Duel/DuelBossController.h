@@ -23,6 +23,7 @@ struct FDuelAdaptMemory
 	// not (0); the other style's values wait here (not fading) until the player switches back.
 	float OtherOpening[23] = {}, OtherMix[3] = {}, OtherDefense[5] = {};
 	int32 Style = 0;
+	uint8 StylesSeen = 1;    // bit per style: its values were used (a first switch starts from a copy of the current ones)
 	uint32 RecentParried = 0;  // the last attacks that met the player: bit set = parried (newest in bit 0)
 	int32 RecentCount = 0;
 };
