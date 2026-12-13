@@ -36,7 +36,10 @@ game's 0.28 as duel.MixTarget is lifted. In the game a parry reader is beaten by
 (mk31 settles on Attack07 with feints: 31 / 32 won), which tables trained without it could not learn.
 Argument 'gamerange' (-GameRange): the game's distance rules for openings - Dodge_Attack_B (jumps back) only within
 195 cm, Dodge_Attack_F (dashes ~7 m in) only from 195 cm, a groggy opponent more than 3 m away is approached.
-Usage: python run_pk.py [count=3] [gamecounter] [gametempo] [gamereader] [mixcap] [mixfloor] [gamedefense] [gameparry] [liveadapt] [gamerange]
+Argument 'gamereach' (-GameReach): the game's reach assist (from 0.35 s before each hit window the boss turns toward the
+opponent and slides up to 80 cm) and dash tracking (the SP attacks and Dodge_Attack_F keep facing the opponent until the
+dash starts); training's boss turned only between attacks.
+Usage: python run_pk.py [count=3] [gamecounter] [gametempo] [gamereader] [mixcap] [mixfloor] [gamedefense] [gameparry] [liveadapt] [gamerange] [gamereach]
 """
 import json
 import re
@@ -58,6 +61,7 @@ GAME_DEFENSE = "gamedefense" in sys.argv[1:]
 GAME_PARRY = "gameparry" in sys.argv[1:]
 LIVE_ADAPT = "liveadapt" in sys.argv[1:]
 GAME_RANGE = "gamerange" in sys.argv[1:]
+GAME_REACH = "gamereach" in sys.argv[1:]
 s.PREFIX, s.SOURCE, s.BASE, s.SP_SCALE, s.RAMP, s.HABIT = "pk", "mk", 31, 1.3, True, True
 s.REPEAT_SCALE, s.COMBO_CAP, s.SCRIPTED_SHARE = 0.5, 2.0, 0.6
 s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
@@ -75,6 +79,7 @@ s.GAME_DEFENSE = GAME_DEFENSE
 s.GAME_PARRY = GAME_PARRY
 s.LIVE_ADAPT = LIVE_ADAPT
 s.GAME_RANGE = GAME_RANGE
+s.GAME_REACH = GAME_REACH
 SOURCE_MODELS = s.MODELS
 s.MODELS = s.TRAINING / "models_pk"
 s.LOG = s.TRAINING / "selfplay_pk_log.md"
@@ -88,14 +93,14 @@ for index in range(s.BASE + 1):
             shutil.copy2(source, target)
 s.log(f"\n## pk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from mk31 + mix punish, 4 workers, 3600 rounds, power 1.8, "
       "typed counters, scripted 0.6, GB3 DP4, patient parry reader, combo mix-ups, boss-side gate"
-      + (", punisher = the game's counter-puncher" if GAME_COUNTER else "") + (", game tempo" if GAME_TEMPO else "") + (", game reader" if GAME_READER else "") + (f", mix cap {MIX_CAP}" if MIX_CAP else "") + (f", mix floor {MIX_MIN}" if MIX_MIN else "") + (", game defense" if GAME_DEFENSE else "") + (", game parry" if GAME_PARRY else "") + (", live learning" if LIVE_ADAPT else "") + (", game range" if GAME_RANGE else "") + ")")
+      + (", punisher = the game's counter-puncher" if GAME_COUNTER else "") + (", game tempo" if GAME_TEMPO else "") + (", game reader" if GAME_READER else "") + (f", mix cap {MIX_CAP}" if MIX_CAP else "") + (f", mix floor {MIX_MIN}" if MIX_MIN else "") + (", game defense" if GAME_DEFENSE else "") + (", game parry" if GAME_PARRY else "") + (", live learning" if LIVE_ADAPT else "") + (", game range" if GAME_RANGE else "") + (", game reach" if GAME_REACH else "") + ")")
 scripted_cache = {}
 
 
 def scripted(version):
     """Boss vs the five scripted types (near_eval, 288 games, punish on): (wins, report text)."""
     if version not in scripted_cache:
-        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0", *(["gamecounter"] if GAME_COUNTER else []), *(["gametempo"] if GAME_TEMPO else []), *(["gamereader"] if GAME_READER else []), *(["mixcap"] if MIX_CAP else []), *(["mixfloor"] if MIX_MIN else []), *(["gamedefense"] if GAME_DEFENSE else []), *(["gameparry"] if GAME_PARRY else []), *(["liveadapt"] if LIVE_ADAPT else []), *(["gamerange"] if GAME_RANGE else [])],
+        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0", *(["gamecounter"] if GAME_COUNTER else []), *(["gametempo"] if GAME_TEMPO else []), *(["gamereader"] if GAME_READER else []), *(["mixcap"] if MIX_CAP else []), *(["mixfloor"] if MIX_MIN else []), *(["gamedefense"] if GAME_DEFENSE else []), *(["gameparry"] if GAME_PARRY else []), *(["liveadapt"] if LIVE_ADAPT else []), *(["gamerange"] if GAME_RANGE else []), *(["gamereach"] if GAME_REACH else [])],
                              cwd=s.ROOT, capture_output=True, text=True).stdout
         scripted_cache[version] = (int(re.search(r"win (\d+)/", out).group(1)), out)
     return scripted_cache[version]

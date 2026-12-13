@@ -148,6 +148,7 @@ void ABossDuel::BeginPlay()
 		bGameParry = FParse::Param(FCommandLine::Get(), TEXT("GameParry"));
 		if (bGameParry) bParryCut = false;
 		bGameRange = FParse::Param(FCommandLine::Get(), TEXT("GameRange"));
+		bGameReach = FParse::Param(FCommandLine::Get(), TEXT("GameReach"));
 		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
 		FParse::Value(FCommandLine::Get(), TEXT("MixMinShare="), MixMinShare);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
@@ -1047,6 +1048,7 @@ void ABossDuel::Tick(float DeltaSeconds)
 	}
 	UpdateMix(Now);
 	if (bGameTempo) ApplyGameTempo(Now, DeltaSeconds);
+	if (bGameReach) ApplyGameReach(DeltaSeconds, Distance, Toward);
 	StepOpponent(DeltaSeconds, Distance, Now);
 	if (bChainDecisions && !Boss->bGroggy && ChainEnds.Num() > 1 && ChainNext < ChainEnds.Num() - 1)
 	{
@@ -1693,6 +1695,40 @@ void ABossDuel::ResolveAdaptDefense()
 	for (float& V : M.Defense) V *= AdaptDecay;
 	M.Defense[Action] = FMath::Clamp(M.Defense[Action] + AdaptRate * Outcome, -AdaptMax, AdaptMax);
 	++AdaptJudged[2];
+}
+
+void ABossDuel::ApplyGameReach(float DeltaSeconds, float Distance, const FVector& Toward)
+{
+	// The same reach assist and dash tracking as ADuelBossController, with the game's default values.
+	UAnimInstance* BossAnim = Animation(*Boss);
+	UAnimMontage* Attack = BossAttack.Get();
+	if (!Attack || Boss->bGroggy || Toward.IsNearlyZero() || BossAnim->GetCurrentActiveMontage() != Attack) return;
+	const FAnimMontageInstance* Playing = BossAnim->GetActiveInstanceForMontage(Attack);
+	const int32 InstanceId = Playing ? Playing->GetInstanceID() : -1;
+	const float Position = BossAnim->Montage_GetPosition(Attack);
+	int32 Ordinal = 0;
+	const float Hit = UpcomingHit(Attack, Position, &Ordinal);
+	if (Hit <= 0.f) return;
+	const float Yaw = Boss->GetActorRotation().Yaw;
+	const auto TurnToward = [&](float DegreesPerSecond)
+	{
+		const float Error = FRotator::NormalizeAxis(Toward.Rotation().Yaw - Yaw);
+		Boss->SetActorRotation(FRotator(0.f, Yaw + FMath::Clamp(Error, -DegreesPerSecond * DeltaSeconds, DegreesPerSecond * DeltaSeconds), 0.f));
+	};
+	constexpr float Lead = 0.35f;
+	if (Position >= Hit - Lead)
+	{
+		if (Mix == 2 && MixPhase < 3 && Ordinal >= (bMixCombo ? 1 : 0)) return; // a feint or cut blow does not close in
+		if (Ordinal != ReachOrdinal || InstanceId != ReachInstance) { ReachOrdinal = Ordinal; ReachInstance = InstanceId; ReachUsed = 0.f; }
+		const float MontageDelta = DeltaSeconds * BossAnim->Montage_GetPlayRate(Attack) * Attack->RateScale;
+		const float Ease = FMath::SmoothStep(Hit - Lead, Hit - Lead * 0.5f, Position);
+		const float Step = FMath::Min3(320.f * MontageDelta * Ease, (Distance - 160.f) * (1.f - FMath::Exp(-12.f * MontageDelta)), 80.f - ReachUsed);
+		if (Step > 0.f) { Boss->SetActorLocation(Boss->GetActorLocation() + Toward * Step, true); ReachUsed += Step; }
+		if (Position < Hit) TurnToward(360.f);
+	}
+	else if (Ordinal == 0 && (Attack->GetName().Contains(TEXT("SPAttack")) || Attack->GetName().Contains(TEXT("Dodge_Attack_F")))
+		&& Attack->ExtractRootMotionFromTrackRange(Position, Position + 0.1f).GetTranslation().Size2D() < 25.f)
+		TurnToward(360.f);
 }
 
 void ABossDuel::Stop(int32 DecisionId)

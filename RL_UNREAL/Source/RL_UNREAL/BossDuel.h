@@ -326,4 +326,14 @@ private:
 	int32 TempoInstance = -1;
 	double TempoStart = 0.0;
 	bool bTempoLogged = false;
+	// -GameReach: the playable duel's reach assist (duel.BossReachAssist 1 with its defaults: from 0.35 s before each hit
+	// window the boss turns toward the opponent at 360 deg/s and slides up to 80 cm, closing toward 160 cm; not on a feint's
+	// blow) and dash tracking (duel.BossDashTrack 360: the SP attacks and Dodge_Attack_F keep turning toward the opponent
+	// through the wind-up and a charge hold until the dash starts). Without it a training attack turned only between attacks,
+	// so a step aside made a dash or a late blow miss where the game's boss reaches.
+	void ApplyGameReach(float DeltaSeconds, float Distance, const FVector& Toward);
+	bool bGameReach = false;
+	int32 ReachInstance = -1;
+	int32 ReachOrdinal = -1;
+	float ReachUsed = 0.f;
 };
