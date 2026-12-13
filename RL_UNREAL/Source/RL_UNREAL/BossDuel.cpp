@@ -147,6 +147,7 @@ void ABossDuel::BeginPlay()
 		bGameDefense = FParse::Param(FCommandLine::Get(), TEXT("GameDefense"));
 		bGameParry = FParse::Param(FCommandLine::Get(), TEXT("GameParry"));
 		if (bGameParry) bParryCut = false;
+		bGameRange = FParse::Param(FCommandLine::Get(), TEXT("GameRange"));
 		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
 		FParse::Value(FCommandLine::Get(), TEXT("MixMinShare="), MixMinShare);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
@@ -1282,6 +1283,13 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 		bool bOther = false;
 		for (int32 A = 5; A < 23; ++A) bOther |= A != LastAttackAction && Mask[A];
 		if (bOther) Mask[LastAttackAction] = false;
+	}
+	if (bGameRange && !bDefense)
+	{
+		if (Distance > 195.f) Mask[18] = false;	// Dodge_Attack_B jumps back first
+		if (Distance < 195.f) Mask[19] = false;	// Dodge_Attack_F dashes ~7 m in
+		if (Band == 3 && Phase == 9)
+			for (int32 A = 0; A < 23; ++A) Mask[A] = A == 1;
 	}
 	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + (bRepeatRead ? 6 * LastGroup[0] : 0);
 	if (bTableBoss)

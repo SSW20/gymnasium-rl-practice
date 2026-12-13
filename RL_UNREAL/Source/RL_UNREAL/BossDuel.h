@@ -160,6 +160,10 @@ private:
 	// and its next decision held 0.7 s, so mix-ups on a combo's later blows were rarely played against the parry reader
 	// (gen 36: 30 of 73 mix-up decisions), while in the game the parried boss keeps attacking.
 	bool bGameParry = false;
+	// -GameRange: the game's distance rules for openings - Dodge_Attack_B only within 195 cm (duel.BossBackAttackRange),
+	// Dodge_Attack_F only from 195 cm (duel.BossForwardAttackMin), a groggy opponent more than 3 m away is approached
+	// (duel.BossChaseGroggy).
+	bool bGameRange = false;
 	double ReaderHoldUntil = -1.0;
 	/** -GameDefense: may the opponent guard now? Cuts an escapable hit reaction or a cancellable own attack. */
 	bool FreeOpponentToDefend();

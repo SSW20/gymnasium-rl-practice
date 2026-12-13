@@ -20,8 +20,9 @@ MIX_CAP_ARG = "mixcap" in sys.argv[4:]  # trailing "mixcap": mix-ups only while 
 MIX_FLOOR_ARG = "mixfloor" in sys.argv[4:]  # trailing "mixfloor": below a 0.2 mixed share half the decisions must mix
 GAME_DEFENSE_ARG = "gamedefense" in sys.argv[4:]  # trailing "gamedefense": counter-puncher / reader guard by the game's input rules
 GAME_PARRY_ARG = "gameparry" in sys.argv[4:]  # trailing "gameparry": a parry leaves the attack running, as in the game
+GAME_RANGE_ARG = "gamerange" in sys.argv[4:]  # trailing "gamerange": the game's distance rules for openings
 LIVE_ADAPT_ARG = "liveadapt" in sys.argv[4:]  # trailing "liveadapt": the game's live learning adds to the table's values
-sys.argv[4:] = [a for a in sys.argv[4:] if a not in ("punish", "gamecounter", "gametempo", "gamereader", "mixcap", "mixfloor", "gamedefense", "gameparry", "liveadapt")]
+sys.argv[4:] = [a for a in sys.argv[4:] if a not in ("punish", "gamecounter", "gametempo", "gamereader", "mixcap", "mixfloor", "gamedefense", "gameparry", "liveadapt", "gamerange")]
 prefix, version, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 deltas = [float(t) for t in sys.argv[4:]]
 s.PREFIX, s.SP_SCALE, s.RAMP, s.HABIT = prefix, 1.3, True, True
@@ -45,6 +46,8 @@ if GAME_DEFENSE_ARG:
     s.GAME_DEFENSE = True
 if GAME_PARRY_ARG:
     s.GAME_PARRY = True
+if GAME_RANGE_ARG:
+    s.GAME_RANGE = True
 if LIVE_ADAPT_ARG:
     s.LIVE_ADAPT = True
 if prefix == "pk":
@@ -62,7 +65,7 @@ if mode == "scripted":
     s.EVAL_ROUNDS = 288  # more games: per-type shares are noisy at 144
 ARCH = ("aggressor", "turtle", "dodger", "punisher", "reader")[:5 if s.READER else 4]
 for d in deltas:
-    name = f"pp-near{d}-{mode}-{prefix}{version}" + ("-live" if s.LIVE_ADAPT else "")
+    name = f"pp-near{d}-{mode}-{prefix}{version}" + ("-live" if s.LIVE_ADAPT else "") + ("-range" if s.GAME_RANGE else "")
     port = s.next_port()
     run = s.TRAINING / "runs" / f"duel-{name}-{time.strftime('%Y%m%d-%H%M%S')}"
     learner = [run, s.MODELS / f"{prefix}{version}_defense_q.npy", "--play", s.MODELS / f"{prefix}{version}_opening_q.npy",
