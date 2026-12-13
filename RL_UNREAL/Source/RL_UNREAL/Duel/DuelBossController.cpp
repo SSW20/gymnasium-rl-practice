@@ -1031,6 +1031,7 @@ void ADuelBossController::DoOpening()
 	Refresh();
 	ADuelGameMode* Gm = Mode();
 	if (!bValid || !Gm || !bTablesLoaded) return;
+	if (PendMove >= 0) ResolveMove();
 	Boss->ReleaseDefense();
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
 	TArray<bool> Mask;
@@ -1115,7 +1116,11 @@ void ADuelBossController::DoOpening()
 	LastDecision = FString::Printf(TEXT("opening: %s%s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action], bWinded ? TEXT("  (catching breath)") : TEXT(""));
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=0 action=%d (%s) band=%d cue=%d phase=%d low=%d"), Action, *LastDecision, Band, OpponentCue, Phase, BossLow());
 	MindChosen = Action;
-	if (Action < 5) Move = Action;
+	if (Action < 5)
+	{
+		Move = Action;
+		if (AdaptOn()) { PendMove = Action; PendMoveDamage = Boss->DuelDamageTaken; }
+	}
 	else if (PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate))
 	{
 		const float Decay = FMath::Clamp(CVarDuelBossRepeatDecay.GetValueOnGameThread(), 0.f, 0.95f);
@@ -1228,6 +1233,22 @@ void ADuelBossController::ResolveDefense()
 	const TCHAR* Why = bPendDefenseParried ? TEXT("parried you") : bHit ? TEXT("got hit") : bWorn ? TEXT("guard worn") : TEXT("safe");
 	if (Outcome != 0.2f) AddLesson(FString::Printf(TEXT("defense %s: %s  %+.2f"), Names[Action], Why, Rate * Outcome), Rate * Outcome);
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=defense action=%d why=%s outcome=%.2f value=%.2f"), Action, Why, Outcome, GAdapt.Defense[Action]);
+}
+
+void ADuelBossController::ResolveMove()
+{
+	// A move is judged at the next decision: -1 if the player hit the boss meanwhile, else nothing. Only attacks were judged,
+	// so against a player who parries most blows every attack sank below the moves and the boss circled while the player hit
+	// it (pk39 against the parry reader, live learning kept: 541 strafes and 170 attacks in 16 rounds, won 3).
+	const int32 Action = PendMove;
+	PendMove = -1;
+	if (!Boss.IsValid() || Action < 0 || Action >= 5 || Boss->DuelDamageTaken - PendMoveDamage <= 0.01f) return;
+	const float Rate = CVarDuelAdaptRate.GetValueOnGameThread(), Max = CVarDuelAdaptMax.GetValueOnGameThread();
+	const float Before = GAdapt.Opening[Action];
+	GAdapt.Opening[Action] = FMath::Clamp(Before - Rate, -Max, Max);
+	static const TCHAR* Moves[] = {TEXT("wait"), TEXT("approach"), TEXT("retreat"), TEXT("strafe left"), TEXT("strafe right")};
+	AddLesson(FString::Printf(TEXT("%s: hit while moving  %+.2f"), Moves[Action], GAdapt.Opening[Action] - Before), GAdapt.Opening[Action] - Before);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=move action=%d why=hit while moving value=%.2f"), Action, GAdapt.Opening[Action]);
 }
 
 void ADuelBossController::UpdateLocomotion()

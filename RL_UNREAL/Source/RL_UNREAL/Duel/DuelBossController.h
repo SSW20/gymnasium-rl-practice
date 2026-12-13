@@ -130,6 +130,7 @@ private:
 	void UpdateAdapt();
 	void ResolveAttack();
 	void ResolveDefense();
+	void ResolveMove();
 	void AddLesson(const FString& Text, float Delta);
 	/** duel.BossRepeatPenalty: how often each attack was used lately (decays by duel.BossRepeatDecay per attack). */
 	float RecentUse[23] = {};
@@ -141,6 +142,8 @@ private:
 	double PendAt = 0.0;
 	float PendPlayerDamage = 0.f, PendPlayerPosture = 0.f, PendBossDamage = 0.f;
 	bool bPendParried = false;
+	int32 PendMove = -1;        // live learning: the last move (wait / approach / retreat / strafe), judged at the next decision
+	float PendMoveDamage = 0.f;
 	int32 PendDefense = -1;
 	double PendDefenseAt = 0.0;
 	float PendDefenseDamage = 0.f, PendDefensePosture = 0.f;
