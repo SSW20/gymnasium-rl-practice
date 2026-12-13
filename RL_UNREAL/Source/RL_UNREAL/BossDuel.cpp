@@ -143,6 +143,9 @@ void ABossDuel::BeginPlay()
 		bGameCounter = FParse::Param(FCommandLine::Get(), TEXT("GameCounter"));
 		bGameTempo = FParse::Param(FCommandLine::Get(), TEXT("GameTempo"));
 		bGameReader = FParse::Param(FCommandLine::Get(), TEXT("GameReader"));
+		bGameDefense = FParse::Param(FCommandLine::Get(), TEXT("GameDefense"));
+		bGameParry = FParse::Param(FCommandLine::Get(), TEXT("GameParry"));
+		if (bGameParry) bParryCut = false;
 		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
 		FParse::Value(FCommandLine::Get(), TEXT("MixMinShare="), MixMinShare);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
@@ -275,6 +278,7 @@ void ABossDuel::ResetRound()
 	OpponentCue = 0;
 	ReaderCheckAt = -1.0;
 	ReaderRecoverUntil = 0.0;
+	ReaderHoldUntil = -1.0;
 	bReaderCounter = false;
 	ReaderBossSeenAt = 0.0;
 	ReaderWhiffs = 0;
@@ -363,6 +367,7 @@ void ABossDuel::ResetRound()
 	if (FParse::Value(FCommandLine::Get(), TEXT("DuelHP="), DuelHP) && DuelHP > 0.f)
 		for (ACombatCharacter* Character : {Boss.Get(), Opponent.Get()})
 			Character->SetDuelHP(DuelHP);
+	if (bGameParry) Boss->bParryKeepsAttack = Opponent->bParryKeepsAttack = true;
 	Boss->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountBossParry);
 	Opponent->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountOpponentParry);
 	// -ArmorBoth: both fighters keep attacking when hit (hit reaction only when groggy), like the boss.
@@ -671,7 +676,8 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		{
 			// Mashing the guard: it comes back as soon as a hit reaction lets it.
 			const UAnimMontage* Busy = Opponent->ActionMontage(Animation(*Opponent));
-			if (!Opponent->IsDefending() && !Opponent->bGroggy && (!Busy || Opponent->IsGuardMontage(Busy))) Opponent->PressGuardOnly();
+			if (!Opponent->IsDefending() && !Opponent->bGroggy && (bGameDefense ? FreeOpponentToDefend() : !Busy || Opponent->IsGuardMontage(Busy)))
+				Opponent->PressGuardOnly();
 			GuardUntil = FMath::Max(GuardUntil, Now + 0.2);
 		}
 		if (bCounterPending && Now >= NextOpponentAttack)
@@ -704,7 +710,12 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	if (bReader && ReaderCheckAt >= 0.0 && Now >= ReaderCheckAt)
 	{
 		ReaderCheckAt = -1.0;
-		if (OpponentParryHits == ReaderHitsAtPress)
+		ReaderHoldUntil = -1.0;
+		if (bGameDefense && OpponentParryHits == ReaderHitsAtPress && !Opponent->IsDefending())
+		{
+			// The press never came out (still in a hit reaction or an attack): no parry, no whiff.
+		}
+		else if (OpponentParryHits == ReaderHitsAtPress)
 		{
 			// The parry caught nothing (a delayed or feinted blow): the guard drops and it cannot defend for a moment.
 			Opponent->ReleaseDefense();
@@ -718,6 +729,47 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		{
 			NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + 0.05); // parried: counter at once
 			bReaderCounter = true;
+		}
+	}
+	if (bReader && bGameDefense)
+	{
+		// Like the autopilot reader: the press is held for 0.45 s and its guard comes out as soon as the fighter may guard.
+		if (Opponent->GetParryWindow() != 0.16f) Opponent->SetParryWindow(0.16f);
+		if (OpponentParryPressAt >= 0.f && Now >= OpponentParryPressAt)
+		{
+			OpponentParryPressAt = -1.f;
+			if (Now >= ReaderRecoverUntil)
+			{
+				if (Opponent->IsDefending()) Opponent->ReleaseDefense();
+				ReaderHoldUntil = Now + 0.45;
+				ReaderCheckAt = Now + 0.15;
+				ReaderHitsAtPress = OpponentParryHits;
+			}
+		}
+		if (Now < ReaderHoldUntil)
+		{
+			if (!Opponent->IsDefending() && FreeOpponentToDefend() && Opponent->PressDefense())
+			{
+				++OpponentParryAttempts;
+				OpponentCue = 1;
+				++OppReaction[1];
+			}
+			GuardUntil = FMath::Max(GuardUntil, ReaderHoldUntil);
+			return;
+		}
+		UAnimMontage* ReadMontage = Animation(*Boss)->GetCurrentActiveMontage();
+		if (bBossAttackingNow && ReadMontage && Distance < 300.f && OpponentParryPressAt < 0.f && ReaderCheckAt < 0.0 && Now >= ReaderRecoverUntil)
+		{
+			const float Position = Animation(*Boss)->Montage_GetPosition(ReadMontage);
+			int32 Ordinal = 0;
+			const float Hit = UpcomingHit(ReadMontage, Position, &Ordinal);
+			const float Rate = Animation(*Boss)->Montage_GetPlayRate(ReadMontage);
+			const float ReadTime = (Hit - Position) / FMath::Max(0.05f, (Rate > 0.5f ? Rate : 1.f) * ReadMontage->RateScale);
+			if (Hit > 0.f && Hit > Position && ReadTime < 0.30f && Ordinal != OpponentDecidedOrdinal)
+			{
+				OpponentDecidedOrdinal = Ordinal;
+				OpponentParryPressAt = Now + FMath::Max(0.f, ReadTime - 0.13f + OpponentRandom.FRandRange(-0.03f, 0.03f));
+			}
 		}
 	}
 	if (Opponent->bGroggy || Animation(*Opponent)->GetCurrentActiveMontage()) return;
@@ -737,7 +789,8 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		return;
 	}
 	auto* Attack = Animation(*Boss)->GetCurrentActiveMontage();
-	if (bReader)
+	if (bReader && bGameDefense) {}
+	else if (bReader)
 	{
 		if (OpponentParryPressAt >= 0.f && Now >= OpponentParryPressAt)
 		{
@@ -1296,6 +1349,37 @@ void ABossDuel::RequestMixDecision()
 	if (MixCap > 0.f && CapPlayed >= MixCap * CapAttacks) Mask[1] = Mask[2] = false;
 	if (!Mask[0] && !Mask[1] && !Mask[2]) Mask[0] = true;
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(OpponentCue, 0, 3), OpponentHabit(), FMath::Clamp(BossGroup, 0, 7)}, Mask, Result)) Stop(0);
+}
+
+bool ABossDuel::FreeOpponentToDefend()
+{
+	// The playable duel's guard input (ADuelPlayerController::Guard: CanAct, CanCancel, EscapeHit) with its default values.
+	if (Opponent->bGroggy || Opponent->GetHealthForShowcase() <= 0.f) return false;
+	UAnimInstance* Anim = Animation(*Opponent);
+	UAnimMontage* Busy = const_cast<UAnimMontage*>(Opponent->ActionMontage(Anim));
+	if (!Busy || Opponent->IsGuardMontage(Busy) || Opponent->IsParryReaction(Busy)) return true;
+	const float Position = Anim->Montage_GetPosition(Busy);
+	if (Opponent->IsHitReaction(Busy))
+	{
+		if (Position < 0.25f) return false; // duel.HitEscape
+		Anim->Montage_Stop(0.12f, Busy);
+		return true;
+	}
+	if (Busy != OpponentAttack.Get()) return false;
+	float FirstEnd = 0.f, LastEnd = 0.f;
+	int32 Count = 0;
+	for (float From = 0.f; Count < 16; ++Count)
+	{
+		float End = 0.f;
+		if (UpcomingHit(Busy, From, nullptr, &End) <= 0.f && End <= 0.f) break;
+		if (Count == 0) FirstEnd = End;
+		LastEnd = End;
+		From = End + 0.001f;
+	}
+	// Between the first and the last hit window of a combo, or 0.35 s past the last (duel.PlayerRecoveryCancel).
+	if (Count == 0 || !((Count >= 2 && Position >= FirstEnd && Position < LastEnd) || Position >= LastEnd + 0.35f)) return false;
+	Anim->Montage_Stop(0.2f, Busy);
+	return true;
 }
 
 void ABossDuel::ApplyGameTempo(double Now, float DeltaSeconds)

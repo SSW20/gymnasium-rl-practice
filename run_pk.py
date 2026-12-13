@@ -25,7 +25,12 @@ Argument 'mixcap' (-MixCap=0.4): a mix-up only while the round's mixed share is 
 0.28 lifted by live learning to ~0.55 against the reader); without it gen 36 mixed nearly every attack in training.
 Argument 'mixfloor' (-MixMinShare=0.2): while the round's mixed share is below 0.2, half the mix decisions must mix (the
 game's duel.MixMinShare); with the cap alone gen 37 mixed only against the parry reader.
-Usage: python run_pk.py [count=3] [gamecounter] [gametempo] [gamereader] [mixcap] [mixfloor]
+Argument 'gamedefense' (-GameDefense): the counter-puncher and the reader guard through the game's input rules (a guard
+cuts a hit reaction past 0.25 s or the own combo between its hit windows; the reader holds its press for 0.45 s and
+commits while busy), so the reader is fooled on a combo's later blows as in the game.
+Argument 'gameparry' (-GameParry, replaces -ParryCut): an ordinary parry costs posture but leaves the attack running, as
+the game's duel.ParryMode 1 does; with -ParryCut a parried boss combo was cut, so its later blows' mix-ups rarely played.
+Usage: python run_pk.py [count=3] [gamecounter] [gametempo] [gamereader] [mixcap] [mixfloor] [gamedefense] [gameparry]
 """
 import json
 import re
@@ -43,6 +48,8 @@ GAME_TEMPO = "gametempo" in sys.argv[1:]
 GAME_READER = "gamereader" in sys.argv[1:]
 MIX_CAP = 0.4 if "mixcap" in sys.argv[1:] else 0.0
 MIX_MIN = 0.2 if "mixfloor" in sys.argv[1:] else 0.0
+GAME_DEFENSE = "gamedefense" in sys.argv[1:]
+GAME_PARRY = "gameparry" in sys.argv[1:]
 s.PREFIX, s.SOURCE, s.BASE, s.SP_SCALE, s.RAMP, s.HABIT = "pk", "mk", 31, 1.3, True, True
 s.REPEAT_SCALE, s.COMBO_CAP, s.SCRIPTED_SHARE = 0.5, 2.0, 0.6
 s.GUARD_BREAK, s.DODGE_PUNISH, s.OPP_POWER, s.TYPED = 3.0, 4.0, 1.8, True
@@ -56,6 +63,8 @@ s.GAME_TEMPO = GAME_TEMPO
 s.GAME_READER = GAME_READER
 s.MIX_CAP = MIX_CAP
 s.MIX_MIN = MIX_MIN
+s.GAME_DEFENSE = GAME_DEFENSE
+s.GAME_PARRY = GAME_PARRY
 SOURCE_MODELS = s.MODELS
 s.MODELS = s.TRAINING / "models_pk"
 s.LOG = s.TRAINING / "selfplay_pk_log.md"
@@ -69,14 +78,14 @@ for index in range(s.BASE + 1):
             shutil.copy2(source, target)
 s.log(f"\n## pk chain started {time.strftime('%Y-%m-%d %H:%M:%S')} (from mk31 + mix punish, 4 workers, 3600 rounds, power 1.8, "
       "typed counters, scripted 0.6, GB3 DP4, patient parry reader, combo mix-ups, boss-side gate"
-      + (", punisher = the game's counter-puncher" if GAME_COUNTER else "") + (", game tempo" if GAME_TEMPO else "") + (", game reader" if GAME_READER else "") + (f", mix cap {MIX_CAP}" if MIX_CAP else "") + (f", mix floor {MIX_MIN}" if MIX_MIN else "") + ")")
+      + (", punisher = the game's counter-puncher" if GAME_COUNTER else "") + (", game tempo" if GAME_TEMPO else "") + (", game reader" if GAME_READER else "") + (f", mix cap {MIX_CAP}" if MIX_CAP else "") + (f", mix floor {MIX_MIN}" if MIX_MIN else "") + (", game defense" if GAME_DEFENSE else "") + (", game parry" if GAME_PARRY else "") + ")")
 scripted_cache = {}
 
 
 def scripted(version):
     """Boss vs the five scripted types (near_eval, 288 games, punish on): (wins, report text)."""
     if version not in scripted_cache:
-        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0", *(["gamecounter"] if GAME_COUNTER else []), *(["gametempo"] if GAME_TEMPO else []), *(["gamereader"] if GAME_READER else []), *(["mixcap"] if MIX_CAP else []), *(["mixfloor"] if MIX_MIN else [])],
+        out = subprocess.run([sys.executable, "-B", "near_eval.py", "pk", str(version), "scripted", "0", *(["gamecounter"] if GAME_COUNTER else []), *(["gametempo"] if GAME_TEMPO else []), *(["gamereader"] if GAME_READER else []), *(["mixcap"] if MIX_CAP else []), *(["mixfloor"] if MIX_MIN else []), *(["gamedefense"] if GAME_DEFENSE else []), *(["gameparry"] if GAME_PARRY else [])],
                              cwd=s.ROOT, capture_output=True, text=True).stdout
         scripted_cache[version] = (int(re.search(r"win (\d+)/", out).group(1)), out)
     return scripted_cache[version]

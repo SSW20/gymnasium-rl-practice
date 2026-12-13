@@ -146,6 +146,23 @@ private:
 	// reader pressed after the blade had already met (it lands ~0.07 s before the clip's hit time) and was much weaker than
 	// the game's: gen 36 beat it 57 / 57 in training and only 12 / 16 in the game.
 	bool bGameReader = false;
+	// -GameDefense: the counter-puncher and the parry reader defend through the playable duel's input rules
+	// (ADuelPlayerController::Guard): a guard may cut a hit reaction past duel.HitEscape (0.25 s) and the fighter's own
+	// combo between its first and last hit windows or 0.35 s past its last (duel.PlayerRecoveryCancel); and the reader, like
+	// the autopilot reader, commits to a blow even while busy (its own counter, a hit reaction) and holds the button for
+	// 0.45 s, so the guard comes out as soon as it may; a press that never came out by the 0.15 s check is no whiff. Before,
+	// a press while busy was lost: the training reader was never fooled on a combo's later blow (8 bites in 57 rounds) while
+	// the game's reader whiffed 90 times against gen 36's mix-ups in 17 rounds.
+	bool bGameDefense = false;
+	// -GameParry: parries follow the playable duel's duel.ParryMode 1 instead of -ParryCut: an ordinary parry costs the
+	// attacker posture but leaves its attack running (a combo's later blows still come; the posture break ends it), and the
+	// defender's parry reaction may be re-pressed at once for the next blow. With -ParryCut a parried boss combo was cut
+	// and its next decision held 0.7 s, so mix-ups on a combo's later blows were rarely played against the parry reader
+	// (gen 36: 30 of 73 mix-up decisions), while in the game the parried boss keeps attacking.
+	bool bGameParry = false;
+	double ReaderHoldUntil = -1.0;
+	/** -GameDefense: may the opponent guard now? Cuts an escapable hit reaction or a cancellable own attack. */
+	bool FreeOpponentToDefend();
 	// -MixCap=<x>: like the playable duel (duel.MixTarget, lifted by live learning to ~0.3 against most players and ~0.55
 	// against a parry reader), a mix-up may only be picked while this round's share of mixed attacks is below x; above it
 	// the mix decision allows only a plain blow. Without it the table mixed nearly every attack in training (gen 36 feinted
