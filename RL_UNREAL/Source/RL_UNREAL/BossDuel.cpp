@@ -1286,7 +1286,7 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	}
 	if (bGameRange && !bDefense)
 	{
-		if (Distance > 195.f) Mask[18] = false;	// Dodge_Attack_B jumps back first
+		if (Distance > 195.f || (Phase != 5 && Phase != 6)) Mask[18] = false;	// Dodge_Attack_B jumps back first: only close, answering an attack
 		if (Distance < 195.f) Mask[19] = false;	// Dodge_Attack_F dashes ~7 m in
 		if (Band == 3 && Phase == 9)
 			for (int32 A = 0; A < 23; ++A) Mask[A] = A == 1;

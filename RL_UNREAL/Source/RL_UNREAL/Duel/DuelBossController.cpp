@@ -95,6 +95,8 @@ static TAutoConsoleVariable<int32> CVarDuelBossReachAssist(TEXT("duel.BossReachA
 static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160.f, TEXT("Distance (cm) the reach assist closes in to."));
 static TAutoConsoleVariable<float> CVarDuelBossBackAttackRange(TEXT("duel.BossBackAttackRange"), 195.f,
 	TEXT("Dodge_Attack_B (jumps back, then strikes; reach 110 cm) is only opened with within this distance (cm); 0: anywhere. From farther 130 of 131 missed."));
+static TAutoConsoleVariable<int32> CVarDuelBossBackAttackAnswer(TEXT("duel.BossBackAttackAnswer"), 1,
+	TEXT("1: Dodge_Attack_B (jumps ~5 m back by its first hit at ~1.1 s) only answers a player who is winding up or swinging. Opened against a player standing close it missed 16 of 16; against a wind-up it hit 4, was parried 2, dodged 3, missed 4 of 13."));
 static TAutoConsoleVariable<float> CVarDuelBossForwardAttackMin(TEXT("duel.BossForwardAttackMin"), 195.f,
 	TEXT("Dodge_Attack_F (dashes ~7 m forward, strikes at ~1.2 s) is only opened from this distance (cm) or farther; 0: anywhere. From closer it overshot the player: 17 of 36 missed, none of the 7 from close range hit."));
 static TAutoConsoleVariable<int32> CVarDuelBossChaseGroggy(TEXT("duel.BossChaseGroggy"), 1,
@@ -1075,6 +1077,9 @@ void ADuelBossController::DoOpening()
 	// Dodge_Attack_F is the mirror: a ~7 m dash-in, so from close / mid range it flew past the player and struck the air
 	// (mindist 210-350 cm on its misses). A gap closer: only from far.
 	if (const float FwdMin = CVarDuelBossForwardAttackMin.GetValueOnGameThread(); FwdMin > 0.f && Distance < FwdMin) Mask[19] = false;
+	// Dodge_Attack_B leaps away and strikes where the player was: only as an answer to a player's attack (wind-up / swing),
+	// whose step carries them after it.
+	if (CVarDuelBossBackAttackAnswer.GetValueOnGameThread() != 0 && Phase != 5 && Phase != 6) Mask[18] = false;
 	// A groggy player in the very far band: every attack from there cut the air (24 of 27 in the mk31 / pk39 parry-reader runs;
 	// the player does not walk in while groggy, so even the reach assist cannot close the gap, and these table rows were
 	// barely trained: their best was often Dodge_Attack_B, which jumps back first). Close in to punish instead.
