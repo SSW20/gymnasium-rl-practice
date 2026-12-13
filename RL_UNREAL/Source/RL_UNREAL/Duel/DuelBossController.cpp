@@ -119,6 +119,8 @@ static TAutoConsoleVariable<int32> CVarDuelAdapt(TEXT("duel.Adapt"), 1, TEXT("1:
 static TAutoConsoleVariable<float> CVarDuelAdaptRate(TEXT("duel.AdaptRate"), 0.3f, TEXT("Live learning: value change per judged move (outcome -1..+1 times this; the trained tables' best and second best differ by about 0.15-0.7)."));
 static TAutoConsoleVariable<float> CVarDuelAdaptMax(TEXT("duel.AdaptMax"), 1.5f, TEXT("Live learning: largest learned value up or down."));
 static TAutoConsoleVariable<float> CVarDuelAdaptDecay(TEXT("duel.AdaptDecay"), 0.97f, TEXT("Live learning: every judged move, all learned values shrink by this factor (old lessons fade, so a changed habit is relearned)."));
+static TAutoConsoleVariable<int32> CVarDuelAdaptByStyle(TEXT("duel.AdaptByStyle"), 1,
+	TEXT("Live learning: 1 keeps two memories - for a player who parries many attacks (45%+ of the last 20 that met the player) and for one who does not (30% or less) - and uses the one that fits now. With one memory, two parried tries erased what beat a parrying player, and when that player came back the boss had not found it again 12 rounds later."));
 static TAutoConsoleVariable<float> CVarDuelAdaptMixGain(TEXT("duel.AdaptMixGain"), 0.15f, TEXT("Live learning: how far delays / feints that work (vs normal attacks) move duel.MixTarget and MixFeintShare."));
 static TAutoConsoleVariable<int32> CVarDuelAdaptKeep(TEXT("duel.AdaptKeep"), 1, TEXT("1: what the boss learned carries over restarts (until the editor closes); 0: every bout starts fresh."));
 static FAutoConsoleCommand CmdDuelAdaptReset(TEXT("duel.AdaptReset"), TEXT("Forget what the boss learned about the player."), FConsoleCommandDelegate::CreateLambda([]()
@@ -1113,8 +1115,9 @@ void ADuelBossController::DoOpening()
 		static const TCHAR* Cues[] = {TEXT("-"), TEXT("guarded"), TEXT("dodged"), TEXT("took it")};
 		static const TCHAR* Phases[] = {TEXT("idle"), TEXT("idle, far"), TEXT("-"), TEXT("-"), TEXT("guarding"), TEXT("winding up"),
 			TEXT("swinging"), TEXT("recovering"), TEXT("-"), TEXT("groggy")};
-		MindState = FString::Printf(TEXT("you: %s, %s | last answer: %s%s"), Bands[Band], Phases[FMath::Clamp(Phase, 0, 9)],
-			Cues[FMath::Clamp(OpponentCue, 0, 3)], BossLow() % 2 ? TEXT(" | my posture low") : TEXT(""));
+		MindState = FString::Printf(TEXT("you: %s, %s | last answer: %s%s%s"), Bands[Band], Phases[FMath::Clamp(Phase, 0, 9)],
+			Cues[FMath::Clamp(OpponentCue, 0, 3)], BossLow() % 2 ? TEXT(" | my posture low") : TEXT(""),
+			AdaptOn() && CVarDuelAdaptByStyle.GetValueOnGameThread() != 0 && GAdapt.Style ? TEXT(" | you parry a lot") : TEXT(""));
 	}
 	if (!Cooling.IsEmpty())
 	{
@@ -1220,6 +1223,28 @@ void ADuelBossController::ResolveAttack()
 	FString Why = bPendParried ? (bHit ? TEXT("hit, then parried") : TEXT("parried")) : bPunished ? (bHit ? TEXT("traded hits") : TEXT("punished")) : bHit ? TEXT("hit you") : bGuarded ? TEXT("guarded") : TEXT("");
 	if (Outcome == 0.f && Why.IsEmpty()) { Outcome = bDodged ? -0.4f : -0.2f; Why = bDodged ? TEXT("dodged") : TEXT("missed"); }
 	Outcome = FMath::Clamp(Outcome, -1.5f, 1.f);
+	// Which kind of player is this now? The share of the last 20 attacks that met the player which it parried: the parry
+	// reader 0.58-0.61 (no 20-attack window below 0.35, even once the boss had found what beats it), the counter-puncher
+	// 0.26 (median window 0.20). Over 12 attacks the reader's share dipped to 0.33 and the boss dropped what it had found;
+	// presses (parry tries) do not tell them apart: 0.87 and 0.66 (the counter-puncher holds its guard).
+	const bool bPressed = bPendParried || PlayerPressAt >= PendAt;
+	if (Why != TEXT("missed"))
+	{
+		constexpr int32 Window = 20;
+		GAdapt.RecentParried = ((GAdapt.RecentParried << 1) | uint32(bPendParried)) & ((1u << Window) - 1);
+		GAdapt.RecentCount = FMath::Min(GAdapt.RecentCount + 1, Window);
+		const float Share = float(FMath::CountBits(uint64(GAdapt.RecentParried))) / float(GAdapt.RecentCount);
+		const int32 Style = GAdapt.RecentCount < 10 ? GAdapt.Style : Share >= 0.45f ? 1 : Share <= 0.3f ? 0 : GAdapt.Style;
+		if (CVarDuelAdaptByStyle.GetValueOnGameThread() != 0 && Style != GAdapt.Style)
+		{
+			for (int32 A = 0; A < 23; ++A) Swap(GAdapt.Opening[A], GAdapt.OtherOpening[A]);
+			for (int32 A = 0; A < 3; ++A) Swap(GAdapt.Mix[A], GAdapt.OtherMix[A]);
+			for (int32 A = 0; A < 5; ++A) Swap(GAdapt.Defense[A], GAdapt.OtherDefense[A]);
+			GAdapt.Style = Style;
+			AddLesson(Style ? TEXT("you parry a lot now: back to what worked then") : TEXT("you stopped parrying: back to what worked then"), 0.f);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric adaptstyle style=%d parried=%.2f"), Style, Share);
+		}
+	}
 	const float Rate = CVarDuelAdaptRate.GetValueOnGameThread(), Max = CVarDuelAdaptMax.GetValueOnGameThread();
 	const float Decay = CVarDuelAdaptDecay.GetValueOnGameThread();
 	for (float& V : GAdapt.Opening) V *= Decay;
@@ -1233,8 +1258,8 @@ void ADuelBossController::ResolveAttack()
 	Name.ReplaceInline(TEXT("_ALL"), TEXT(""));
 	const float Delta = GAdapt.Opening[Action] - Before * Decay;
 	AddLesson(FString::Printf(TEXT("%s%s %s  %+.2f"), *Name, Kinds[PendMix], *Why, Delta), Delta);
-	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=attack action=%d mix=%d why=%s outcome=%.2f value=%.2f target=%.2f feint=%.2f"),
-		Action, PendMix, *Why, Outcome, GAdapt.Opening[Action], EffectiveMixTarget(), EffectiveFeintShare());
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=attack action=%d mix=%d why=%s outcome=%.2f value=%.2f target=%.2f feint=%.2f pressed=%d style=%d"),
+		Action, PendMix, *Why, Outcome, GAdapt.Opening[Action], EffectiveMixTarget(), EffectiveFeintShare(), int32(bPressed), GAdapt.Style);
 }
 
 void ADuelBossController::ResolveDefense()

@@ -19,6 +19,12 @@ struct FDuelAdaptMemory
 	float Defense[5] = {};   // added to the defense table's value of take it / guard / dodge B L R
 	int32 Lessons = 0;
 	FString Model;
+	// duel.AdaptByStyle: the values above are for the player's current style - parries many of the boss's attacks (1) or
+	// not (0); the other style's values wait here (not fading) until the player switches back.
+	float OtherOpening[23] = {}, OtherMix[3] = {}, OtherDefense[5] = {};
+	int32 Style = 0;
+	uint32 RecentParried = 0;  // the last attacks that met the player: bit set = parried (newest in bit 0)
+	int32 RecentCount = 0;
 };
 
 /** Before / after learning (key B, duel.BossBrain): what each brain (model) did this session. Kept across restarts until
