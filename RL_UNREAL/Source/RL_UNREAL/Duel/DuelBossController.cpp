@@ -93,6 +93,8 @@ static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLea
 // like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.
 static TAutoConsoleVariable<int32> CVarDuelBossReachAssist(TEXT("duel.BossReachAssist"), 1, TEXT("1: boss attacks track the player before each hit window."));
 static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160.f, TEXT("Distance (cm) the reach assist closes in to."));
+static TAutoConsoleVariable<int32> CVarDuelBossChaseGroggy(TEXT("duel.BossChaseGroggy"), 1,
+	TEXT("1: a groggy player more than 3 m away is chased (approach) instead of attacked from there (24 of 27 such attacks missed)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 320.f, TEXT("Reach assist top slide speed (cm per second of montage time; eased in, so it travels about as far as the old constant 240)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
@@ -1060,6 +1062,14 @@ void ADuelBossController::DoOpening()
 		Mask[0] = Mask[2] = false;
 		if (Quiet > 2.f * Patience) Mask[3] = Mask[4] = false;
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric patience quiet=%.1f band=%d"), Quiet, Band);
+	}
+	// A groggy player in the very far band: every attack from there cut the air (24 of 27 in the mk31 / pk39 parry-reader runs;
+	// the player does not walk in while groggy, so even the reach assist cannot close the gap, and these table rows were
+	// barely trained: their best was often Dodge_Attack_B, which jumps back first). Close in to punish instead.
+	if (CVarDuelBossChaseGroggy.GetValueOnGameThread() != 0 && Band == 3 && Phase == 9 && !bWinded)
+	{
+		for (int32 A = 0; A < 23; ++A) Mask[A] = A == 1;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric chasegroggy distance=%.0f"), Distance);
 	}
 	// Variety: not the same attack more than duel.BossMaxRepeat times in a row (when another attack is open).
 	if (const int32 MaxRepeat = CVarDuelBossMaxRepeat.GetValueOnGameThread(); MaxRepeat > 0 && LastAttack >= 5 && LastAttackRun >= MaxRepeat && Mask[LastAttack])
