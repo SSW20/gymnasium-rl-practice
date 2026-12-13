@@ -93,6 +93,8 @@ static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLea
 // like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.
 static TAutoConsoleVariable<int32> CVarDuelBossReachAssist(TEXT("duel.BossReachAssist"), 1, TEXT("1: boss attacks track the player before each hit window."));
 static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160.f, TEXT("Distance (cm) the reach assist closes in to."));
+static TAutoConsoleVariable<float> CVarDuelBossBackAttackRange(TEXT("duel.BossBackAttackRange"), 195.f,
+	TEXT("Dodge_Attack_B (jumps back, then strikes; reach 110 cm) is only opened with within this distance (cm); 0: anywhere. From farther 130 of 131 missed."));
 static TAutoConsoleVariable<int32> CVarDuelBossChaseGroggy(TEXT("duel.BossChaseGroggy"), 1,
 	TEXT("1: a groggy player more than 3 m away is chased (approach) instead of attacked from there (24 of 27 such attacks missed)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 320.f, TEXT("Reach assist top slide speed (cm per second of montage time; eased in, so it travels about as far as the old constant 240)."));
@@ -1063,6 +1065,9 @@ void ADuelBossController::DoOpening()
 		if (Quiet > 2.f * Patience) Mask[3] = Mask[4] = false;
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric patience quiet=%.1f band=%d"), Quiet, Band);
 	}
+	// Dodge_Attack_B jumps back before it strikes: opened from 2 m or more it missed 130 of 131 times (the table picked it
+	// mostly in the very far band, rows trained little). Only from close / mid range.
+	if (const float BackRange = CVarDuelBossBackAttackRange.GetValueOnGameThread(); BackRange > 0.f && Distance > BackRange) Mask[18] = false;
 	// A groggy player in the very far band: every attack from there cut the air (24 of 27 in the mk31 / pk39 parry-reader runs;
 	// the player does not walk in while groggy, so even the reach assist cannot close the gap, and these table rows were
 	// barely trained: their best was often Dodge_Attack_B, which jumps back first). Close in to punish instead.
