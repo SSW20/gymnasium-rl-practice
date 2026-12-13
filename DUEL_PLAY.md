@@ -84,6 +84,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.BossBackAttackRange` | 195 | 뒤로 뛰었다가 베는 Dodge_Attack_B는 이 거리(cm) 안에서만 쓴다. 2 m 넘는 곳에서 쓰면 131번 중 130번 허공을 쳤다 (0: 거리 제한 없음) |
 | `duel.BossForwardAttackMin` | 195 | 앞으로 약 7 m 달려들며 베는 Dodge_Attack_F는 이 거리(cm) 이상에서만 쓴다. 가까이서 쓰면 플레이어를 지나쳐 허공을 쳤다(36번 중 17번 빗나감, 근거리 7번은 한 번도 안 맞음) (0: 거리 제한 없음) |
 | `duel.BossBackAttackAnswer` | 1 | 1: 뒤로 약 5 m 뛰었다가 베는 Dodge_Attack_B는 플레이어가 공격을 준비하거나 휘두르는 중일 때만 쓴다(받아치기). 가만히 서 있는 플레이어에게 쓰면 가까이서도 16번 모두 허공을 쳤다 |
+| `duel.BossDashTrack` | 360 | 돌진 공격(SPAttack01~06, Dodge_Attack_F)은 돌진이 시작되기 전까지(준비 동작, 기 모으기 멈춤 중) 초당 이 각도로 플레이어 쪽으로 계속 돈다. 0이면 공격 시작 때 방향으로 곧게 돌진해서, 옆으로 비킨 플레이어를 2~3 m 지나쳤다(SPAttack06 빗나감 43% → 6%) |
 | `duel.BossTurnRate` / `duel.PlayerTurnRate` | 480 / 720 | 초당 회전 각도 (0이면 즉시 회전) |
 | `duel.PlayerSnapSmooth` | 0.18 | 공격·가드·회피 시작 때 판정은 즉시 보스를 향하고, 몸(메시)은 이 시간(초) 동안 따라 돎 (0이면 몸도 즉시) |
 | `duel.CamArm` / `CamHeight` / `CamSide` / `CamPitch` | 340 / 35 / 60 / -24 | 3인칭 카메라 (예전 480 / -34: 더 멀고 높았음) |

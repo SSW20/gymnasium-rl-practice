@@ -104,6 +104,7 @@ static TAutoConsoleVariable<int32> CVarDuelBossChaseGroggy(TEXT("duel.BossChaseG
 static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 320.f, TEXT("Reach assist top slide speed (cm per second of montage time; eased in, so it travels about as far as the old constant 240)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
+static TAutoConsoleVariable<float> CVarDuelBossDashTrack(TEXT("duel.BossDashTrack"), 360.f, TEXT("Dash attacks (SPAttack01-06, Dodge_Attack_F): degrees per second the boss keeps turning toward the player through the wind-up and a charge hold, until the dash itself starts (0 = off: the dash runs from wherever the boss faced when the attack began)."));
 static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 360.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
 static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
 static TAutoConsoleVariable<float> CVarDuelBossLocoGrace(TEXT("duel.BossLocoGrace"), 0.2f, TEXT("Seconds the boss's walk loop carries on after a move decision ends, so the next decision's move continues it instead of restarting it (0 = stop at once)."));
@@ -789,6 +790,14 @@ void ADuelBossController::Refresh()
 				bTempoLogged = true;
 				UE_LOG(LogTemp, Display, TEXT("DuelMetric tempo attack=%s firsthit=%.2fs tempo=%d"), *Attack->GetName(), float(Now - TempoStart), int32(bTempo));
 			}
+			// Dash attacks run 4-5 m in a straight line from the facing they have when the dash starts, and an attack turns only
+			// from the reach assist on (0.35 s before the hit): a player who stepped aside during the wind-up or a charge hold was
+			// missed by 2-3 m (SPAttack06 missed 47 of 107, SPAttack01 26 of 77). Keep facing the player until the dash starts.
+			if (const float DashTurn = CVarDuelBossDashTrack.GetValueOnGameThread(); DashTurn > 0.f && Hit > 0.f && Ordinal == 0 && !B.bGroggy
+				&& !Toward.IsNearlyZero() && Position < Hit - CVarDuelBossAssistLead.GetValueOnGameThread()
+				&& (Attack->GetName().Contains(TEXT("SPAttack")) || Attack->GetName().Contains(TEXT("Dodge_Attack_F")))
+				&& Attack->ExtractRootMotionFromTrackRange(Position, Position + 0.1f).GetTranslation().Size2D() < 25.f)
+				B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), DashTurn), 0.f));
 			if (CVarDuelBossReachAssist.GetValueOnGameThread() != 0 && Hit > 0.f && !B.bGroggy && !Toward.IsNearlyZero()
 				&& !(MixFeintLike() && MixInstance == InstanceId && Ordinal >= MixOrdinal)) // a feint or cut blow does not close in
 			{
