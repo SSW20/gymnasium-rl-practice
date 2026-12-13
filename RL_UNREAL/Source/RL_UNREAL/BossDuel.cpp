@@ -154,6 +154,9 @@ void ABossDuel::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("AdaptRate="), AdaptRate);
 	FParse::Value(FCommandLine::Get(), TEXT("AdaptDecay="), AdaptDecay);
 	FParse::Value(FCommandLine::Get(), TEXT("MixTarget="), MixTargetBase);
+	FParse::Value(FCommandLine::Get(), TEXT("RepeatPenalty="), RepeatPenalty);
+	FParse::Value(FCommandLine::Get(), TEXT("RepeatDecay="), RepeatDecay);
+	FParse::Value(FCommandLine::Get(), TEXT("MaxRepeat="), MaxRepeat);
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
 	FParse::Value(FCommandLine::Get(), TEXT("RuleDodge="), RuleDodge);
@@ -277,6 +280,9 @@ void ABossDuel::ResetRound()
 	CapPlayed = 0;
 	PendAttack = PendMove = PendDefense = -1;
 	OppDodgeAt = -1.0;
+	FMemory::Memzero(RecentUse);
+	LastAttackAction = -1;
+	LastAttackRun = 0;
 	OpponentParryPressAt = -1.f;
 	OpponentDecidedOrdinal = -1;
 	OpponentParryAttempts = 0;
@@ -1184,8 +1190,8 @@ void ABossDuel::TableDecide(bool bDefense, bool bChain, int32 Band, int32 Sector
 		? ((((Band * 9 + DefenseHitStep) * 3 + DefenseTimeBucket) * 9 + (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense) * 5)
 		: ((((Band * 4 + Sector) * 10 + Phase) * 48 + Low) * 23);
 	// -LiveAdapt: the learned values are added as in the game (not to chain decisions, which the game does not have).
-	const float* Learned = bLiveAdapt && !bChain ? (bDefense ? Adapt().Defense : Adapt().Opening) : nullptr;
-	auto Value = [&](int32 A) { return Table[Base + A] + (Learned ? Learned[A] : 0.f); };
+	const bool bLearned = bLiveAdapt && !bChain;
+	auto Value = [&](int32 A) { return Table[Base + A] + (!bLearned ? 0.f : bDefense ? Adapt().Defense[A] : OpeningBias(A)); };
 	float Best = -FLT_MAX;
 	for (int32 A = 0; A < Count; ++A)
 		if (Mask[A]) Best = FMath::Max(Best, Value(A));
@@ -1270,6 +1276,13 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	if (!bDefense)
 		for (int32 i = 5; i < Mask.Num(); ++i)
 			Mask[i] = OpeningAttacks[i] != nullptr && !(bNoFullCombo && i >= 20);
+	if (bLiveAdapt && !bDefense && MaxRepeat > 0 && LastAttackAction >= 5 && LastAttackRun >= MaxRepeat && Mask[LastAttackAction])
+	{
+		// duel.BossMaxRepeat: not the same opening attack more than MaxRepeat times in a row (when another attack is open).
+		bool bOther = false;
+		for (int32 A = 5; A < 23; ++A) bOther |= A != LastAttackAction && Mask[A];
+		if (bOther) Mask[LastAttackAction] = false;
+	}
 	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + (bRepeatRead ? 6 * LastGroup[0] : 0);
 	if (bTableBoss)
 	{
@@ -1363,6 +1376,10 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 		if (bLiveAdapt && BossAttack.IsValid() && Animation(*Boss)->Montage_IsPlaying(BossAttack.Get()))
 		{
 			if (PendAttack >= 0) ResolveAdaptAttack();
+			for (float& Use : RecentUse) Use *= RepeatDecay;
+			RecentUse[Action] += 1.f;
+			LastAttackRun = Action == LastAttackAction ? LastAttackRun + 1 : 1;
+			LastAttackAction = Action;
 			PendAttack = Action;
 			PendMix = 0;
 			PendMontage = BossAttack;
@@ -1608,12 +1625,19 @@ float ABossDuel::EffectiveMixCap()
 FString ABossDuel::AdaptToken(bool bDefense)
 {
 	// " b=<action>:<value>,..." for the learned values that are not ~0 (the Python learner adds them to the table's).
-	const FAdaptMemory& M = Adapt();
-	const float* Values = bDefense ? M.Defense : M.Opening;
 	FString Token;
 	for (int32 A = 0, Count = bDefense ? 5 : 23; A < Count; ++A)
-		if (FMath::Abs(Values[A]) >= 0.005f) Token += FString::Printf(TEXT("%s%d:%.2f"), Token.IsEmpty() ? TEXT(" b=") : TEXT(","), A, Values[A]);
+	{
+		const float Value = bDefense ? Adapt().Defense[A] : OpeningBias(A);
+		if (FMath::Abs(Value) >= 0.005f) Token += FString::Printf(TEXT("%s%d:%.2f"), Token.IsEmpty() ? TEXT(" b=") : TEXT(","), A, Value);
+	}
 	return Token;
+}
+
+float ABossDuel::OpeningBias(int32 Action)
+{
+	// The game's opening choice: table + live learning + variety (duel.BossRepeatPenalty per recent use of an attack).
+	return Adapt().Opening[Action] - (Action >= 5 ? RepeatPenalty * RecentUse[Action] : 0.f);
 }
 
 void ABossDuel::ResolveAdaptAttack()

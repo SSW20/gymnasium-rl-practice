@@ -185,11 +185,20 @@ private:
 	// since they cannot tell the reader apart.
 	bool bLiveAdapt = false;
 	float AdaptRate = 0.3f, AdaptDecay = 0.97f, AdaptMax = 1.5f, MixTargetBase = 0.28f;
+	// With -LiveAdapt also the game's variety rules (live learning alone snowballed in training: mk31 opened 99% of its
+	// attacks against each scripted type with one attack and won 2 of 57 against the counter-puncher): an opening attack's
+	// value drops by -RepeatPenalty= (duel.BossRepeatPenalty 0.6) per recent use (decayed by -RepeatDecay=, 0.6, per
+	// attack), and the same attack opens at most -MaxRepeat= (duel.BossMaxRepeat 2) times in a row.
+	float RepeatPenalty = 0.6f, RepeatDecay = 0.6f;
+	int32 MaxRepeat = 2;
+	float RecentUse[23] = {};
+	int32 LastAttackAction = -1, LastAttackRun = 0;
 	struct FAdaptMemory { float Opening[23] = {}; float Defense[5] = {}; float Mix[3] = {}; };
 	FAdaptMemory AdaptMemory[8];
 	FAdaptMemory& Adapt() { return AdaptMemory[FMath::Clamp(OpponentArchetype, 0, 7)]; }
 	float EffectiveMixCap();
 	FString AdaptToken(bool bDefense);
+	float OpeningBias(int32 Action);
 	int32 PendAttack = -1, PendMix = 0;
 	TWeakObjectPtr<UAnimMontage> PendMontage;
 	double PendAt = 0.0;
