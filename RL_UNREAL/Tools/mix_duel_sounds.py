@@ -5,11 +5,12 @@ wind. Then import_duel_sounds.py (in the editor).
 
 Sources (not in git; put them in Saved/DuelAudio/src/<any folder>/<number>.wav or .mp3):
 https://mixkit.co/free-sound-effects/sword/ under the Mixkit Sound Effects Free License (video games allowed): 2160 Metallic
-sword strike, 2789 Samurai Sword Impact, 2795 Heavy sword smashes metal, 2788 Sword cutting flesh, 2796 Sword gore slash hit,
-2792 Fast sword whoosh; /war/: 2784 Drums of war. https://freesound.org/s/<number>/, all CC0: 442769 Sword Hit (the guard),
-166509 166508 166507 166506 concrete footstep 1-4, 623710 swishing swoosh and 494797 Jacket/Cloth Rustle (the dodge), 701308 Hit reverb
-(dark) (the end of a round), 381863 Sword put-away and 155174 GunSLide (the sheathing: the blade's slide and the click), 504615 Slicing
-through flesh and 420674 Deep Cut (the heavy hit), 175949 My Sword Hit 1 and 578790 Metal Hit 1 (the posture break).
+sword strike, 2789 Samurai Sword Impact, 2795 Heavy sword smashes metal, 2796 Sword gore slash hit, 2792 Fast sword whoosh;
+/war/: 2784 Drums of war. https://freesound.org/s/<number>/, all CC0: 442769 Sword Hit (the guard), 166509 166508 166507
+166506 concrete footstep 1-4, 623710 swishing swoosh and 494797 Jacket/Cloth Rustle (the dodge), 701308 Hit reverb (dark)
+(the end of a round), 381863 Sword put-away and 155174 GunSLide (the sheathing: the blade's slide and the click), 395372
+Sword stab 3 and 766480 Knife Slash Spike Trap sharp sound 4 (the hit), 504615 Slicing through flesh and 420674 Deep Cut (the
+heavy hit), 175949 My Sword Hit 1 and 578790 Metal Hit 1 (the posture break).
 """
 import os
 import wave
@@ -21,11 +22,11 @@ import numpy as np
 from make_duel_sounds import SR, SWING_PEAK, at, band, grains, loudness, reverb, rng_for, shaped_noise, sheet, swing, thump, times, write
 
 OUT = Path(__file__).resolve().parent.parent / "Saved" / "DuelAudio"
-IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "flesh": 2788, "gore": 2796, "whoosh": 2792, "block": 442769, "drum": 2784,
+IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "gore": 2796, "whoosh": 2792, "block": 442769, "drum": 2784,
        "step1": 166509, "step2": 166508, "step3": 166507, "step4": 166506,
-       "swish": 623710, "cloth": 494797, "hall": 701308, "slide": 381863, "click": 155174, "slice": 504615, "gash": 420674, "clash": 175949, "metal": 578790}
+       "swish": 623710, "cloth": 494797, "hall": 701308, "slide": 381863, "click": 155174, "stab": 395372, "knife": 766480, "slice": 504615, "gash": 420674, "clash": 175949, "metal": 578790}
 # Seconds into each file where the blades (or the blade and the body) meet; what comes before is its own swing.
-CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "flesh": 0.1265, "gore": 0.1060, "block": 0.0}
+CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "gore": 0.1060, "block": 0.0}
 
 
 @lru_cache(None)
@@ -166,12 +167,6 @@ def deflect(r, n):
     return reverb(r, mix(2.5, *layers), 1.4, 0.18, 6000)
 
 
-def hit(r, shift):
-    blade_in = eq(load("flesh")[int(0.044 * SR):int(0.118 * SR)], 900)
-    blade_in = repitch(blade_in * np.linspace(1, 0, len(blade_in)) ** 0.5, shift)
-    return reverb(r, mix(0.6, (0, 0.5, blade_in), (0.004, 0.9, contact("flesh", shift, 0.16, 0.10)), (0.002, 0.7, thump(0.35, 190, 64, 0.03, 0.06)), drive=1.7), 0.4, 0.08)
-
-
 def air(r, heavy, kind, shift):
     """The swings that come before the contacts in the sources, over the synthesized rush of air; loudest at SWING_PEAK."""
     start, stop, top = {"samurai": (0.043, 0.168, 0.100), "smash": (0.079, 0.200, 0.138), "gore": (0.004, 0.170, 0.112), "whoosh": (0.0, 0.068, 0.036)}[kind]
@@ -237,7 +232,8 @@ def build():
         sounds[f"Deflect_{n}"] = finish(deflect(rng_for(f"deflect{n}"), n), -10.5)
     for i, shift in enumerate(SHIFTS):
         n = i + 1
-        sounds[f"Hit_{n}"] = finish(hit(rng_for(f"mixH{n}"), shift), -13.5)
+        # The point goes in, short.
+        sounds[f"Hit_{n}"] = finish(layers(("stab", 0.19, 0.55, 0, 1, 1, 0.003, 0.1), ("knife", 0.09, 0.3, 0, 0.35, 1, 0.003, 0.08), ratio=shift), -13.5)
         # A long thin cut.
         sounds[f"HitHeavy_{n}"] = finish(layers(("slice", 0.2, 0.8, 0, 1, 0.92, 0.01, 0.2), ("gash", 0.07, 0.37, 0, 0.8, 0.85, 0.003, 0.1), ratio=shift), -12)
         sounds[f"Swing_Light_{n}"] = finish(air(rng_for(f"mixL{n}"), False, ("samurai", "whoosh", "smash", "samurai")[i], (1.0, 1.0, 1.0, 1.12)[i]), -19)
