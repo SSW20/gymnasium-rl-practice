@@ -32,7 +32,7 @@ constexpr float Master = 1.2f;
 struct FFamily { const TCHAR* Name; int32 Count; float Volume; float PitchSpread; };
 const FFamily Table[] = {
 	{TEXT("Swing_Light"), 4, 0.7f, 0.06f}, {TEXT("Swing_Heavy"), 4, 0.8f, 0.05f},
-	{TEXT("Guard"), 4, 0.85f, 0.04f}, {TEXT("Parry"), 4, 0.85f, 0.03f}, {TEXT("Deflect"), 2, 1.f, 0.f},
+	{TEXT("Guard"), 6, 0.8f, 0.03f}, {TEXT("Parry"), 6, 0.85f, 0.025f}, {TEXT("Deflect"), 4, 1.f, 0.015f},
 	{TEXT("Hit"), 4, 0.95f, 0.06f}, {TEXT("HitHeavy"), 4, 1.f, 0.04f}, {TEXT("Break"), 2, 0.9f, 0.03f}, {TEXT("Fall"), 2, 0.8f, 0.04f},
 	{TEXT("Guard_Raise"), 2, 0.6f, 0.05f}, {TEXT("Dodge"), 3, 0.85f, 0.06f}, {TEXT("Step"), 6, 1.2f, 0.08f},
 	{TEXT("Sheath"), 0, 0.8f, 0.f}, {TEXT("Round_Start"), 0, 0.75f, 0.f}, {TEXT("Round_Win"), 0, 0.8f, 0.f}, {TEXT("Round_Lose"), 0, 0.8f, 0.f},

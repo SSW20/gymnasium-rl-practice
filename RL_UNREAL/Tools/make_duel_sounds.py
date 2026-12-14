@@ -341,10 +341,10 @@ def write(path, x):
         out.writeframes(data.tobytes())
 
 
-def sheet(sounds, path):
-    """Waveform over log-frequency spectrogram, one cell per sound (first variant of each family)."""
+def sheet(sounds, path, every=False):
+    """Waveform over log-frequency spectrogram, one cell per sound (every: not only the first variant of each family)."""
     from PIL import Image, ImageDraw
-    names = [n for n in sounds if not n[-1].isdigit() or n.endswith("_1")]
+    names = [n for n in sounds if every or not n[-1].isdigit() or n.endswith("_1")]
     w, h, cols = 300, 210, 5
     image = Image.new("RGB", (cols * w, (len(names) + cols - 1) // cols * h), "white")
     draw = ImageDraw.Draw(image)
