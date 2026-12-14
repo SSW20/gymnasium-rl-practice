@@ -1,5 +1,8 @@
 #include "Duel/DuelGameMode.h"
 
+#include "Misc/PackageName.h"
+#include "Engine/LevelStreamingDynamic.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "CombatCharacter.h"
@@ -21,6 +24,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
+#include "NiagaraParameterCollection.h"
+#include "Engine/PostProcessVolume.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -41,6 +46,11 @@ static TAutoConsoleVariable<int32> CVarDuelMetricPostTick(TEXT("duel.MetricPostT
 	TEXT("1: the transition / steady body metrics read the bones after every actor has ticked (the animation of the frame is done); 0: in the game mode's own tick, which ran before the fighters' animation and paired each pose with the next frame's time step (a 110 ms screenshot frame read as 10000-20000 m/s^2)."));
 static TAutoConsoleVariable<FString> CVarDuelBossStats(TEXT("duel.BossStats"), TEXT("7.5,15,150"), TEXT("Boss health, posture and stamina at spawn (\"HP,posture,stamina\"; the trained tables saw 5,10,100)."));
 static TAutoConsoleVariable<FString> CVarDuelPlayerStats(TEXT("duel.PlayerStats"), TEXT("4,8,80"), TEXT("Player health, posture and stamina at spawn (\"HP,posture,stamina\")."));
+static TAutoConsoleVariable<int32> CVarDuelGarden(TEXT("duel.Garden"), 1, TEXT("1: the duel takes place in a temple yard at sunset (/Game/DuelPlay/Lvl_DuelGarden; Poly Haven materials, CC0); 0: the bare floor. Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelGardenSun(TEXT("duel.GardenSun"), 6.f, TEXT("Strength of the garden's low sun. Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelGardenSky(TEXT("duel.GardenSky"), 2.4f, TEXT("Strength of the garden's light from the sky (how bright the shadows are). Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelGardenExposure(TEXT("duel.GardenExposure"), 0.3f, TEXT("Brightness of the garden's picture in stops (0 = the camera's own). Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelFxHue(TEXT("duel.FxHue"), 0.575f, TEXT("Hue shift of every slash, spark and flash: 0 = the bundle's blue, 0.5 yellow, 0.575 orange, 0.65 red. Read when the level starts."));
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelGodPosture(TEXT("duel.GodPosture"), 1, TEXT("With duel.God: 1 refill posture too; 0 health only (posture breaks and deflects still happen)."));
 static TAutoConsoleVariable<float> CVarDuelFixedStep(TEXT("duel.FixedStep"), 0.f,
@@ -118,6 +128,10 @@ void ADuelGameMode::StartPlay()
 		}), FStreamableManager::AsyncLoadHighPriority, true);
 	}
 	SpawnScenery();
+	// One hue turns every slash, spark and flash of the bundle (its shared colour collection); the asset itself is not changed.
+	if (UNiagaraParameterCollection* Colors = LoadObject<UNiagaraParameterCollection>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/NPC/NPC_GlobalColor.NPC_GlobalColor")))
+		if (UNiagaraParameterCollectionInstance* Set = UNiagaraFunctionLibrary::GetNiagaraParameterCollection(this, Colors))
+			Set->SetFloatParameter(TEXT("GlobalHue"), CVarDuelFxHue.GetValueOnGameThread());
 	// The template's floating life bars and the motion blur only get in the way of this duel (the HUD has its own bars).
 	GetWorld()->Exec(GetWorld(), TEXT("r.MotionBlurQuality 0"));
 }
@@ -156,8 +170,55 @@ void ADuelGameMode::SpawnScenery()
 		Light->SetIntensity(1.f);
 		Light->RecaptureSky();
 	}
+	if (SpawnGarden()) return;
 	World->SpawnActor<ASkyAtmosphere>(FVector::ZeroVector, FRotator::ZeroRotator, Parameters);
 	World->SpawnActor<AExponentialHeightFog>(FVector(0, 0, 0), FRotator::ZeroRotator, Parameters);
+}
+
+bool ADuelGameMode::SpawnGarden()
+{
+	// Looks only: /Game/DuelPlay/Lvl_DuelGarden (Tools/import_duel_garden.py) around the same floor; only its unseen edge, which
+	// keeps the fighters on the floor, collides. The sun takes the place of the sky picture's own.
+	const FString Level = TEXT("/Game/DuelPlay/Lvl_DuelGarden");
+	if (CVarDuelGarden.GetValueOnGameThread() == 0 || !FPackageName::DoesPackageExist(Level)) return false;
+	UWorld* World = GetWorld();
+	bool bLoaded = false;
+	ULevelStreamingDynamic* Garden = ULevelStreamingDynamic::LoadLevelInstance(World, Level, FVector::ZeroVector, FRotator::ZeroRotator, bLoaded);
+	if (!bLoaded || !Garden) return false;
+	Garden->bShouldBlockOnLoad = true;
+	World->FlushLevelStreaming();
+	for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+	{
+		UDirectionalLightComponent* Light = Cast<UDirectionalLightComponent>(It->GetLightComponent());
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetWorldRotation(FRotator(-17.0, -70.0, 0.0));
+		Light->SetIntensity(CVarDuelGardenSun.GetValueOnGameThread());
+		Light->SetLightColor(FLinearColor(1.f, 0.78f, 0.58f));
+		Light->SetAtmosphereSunLight(false);
+	}
+	FActorSpawnParameters Parameters;
+	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	for (TActorIterator<ASkyLight> It(World); It; ++It) It->GetLightComponent()->SetIntensity(CVarDuelGardenSky.GetValueOnGameThread());
+	if (AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(FVector(0, 0, -200), FRotator::ZeroRotator, Parameters))
+	{
+		UExponentialHeightFogComponent* Haze = Fog->GetComponent();
+		Haze->SetFogDensity(0.012f);
+		Haze->SetFogHeightFalloff(0.06f);
+		Haze->SetStartDistance(2500.f);
+		Haze->SetFogMaxOpacity(0.85f);
+		Haze->SetFogInscatteringColor(FLinearColor(0.42f, 0.36f, 0.42f));
+		Haze->SetFogCutoffDistance(90000.f); // the sky picture stays clear
+	}
+	if (APostProcessVolume* Mood = World->SpawnActor<APostProcessVolume>(FVector::ZeroVector, FRotator::ZeroRotator, Parameters))
+	{
+		Mood->bUnbound = true;
+		FPostProcessSettings& Look = Mood->Settings;
+		Look.bOverride_AutoExposureBias = true;
+		Look.AutoExposureBias = CVarDuelGardenExposure.GetValueOnGameThread(); // the camera's own exposure turns dusk into noon
+		Look.bOverride_VignetteIntensity = true;
+		Look.VignetteIntensity = 0.5f;
+	}
+	return true;
 }
 
 void ADuelGameMode::SpawnBoss()

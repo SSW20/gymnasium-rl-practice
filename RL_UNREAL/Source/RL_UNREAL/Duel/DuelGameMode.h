@@ -146,6 +146,8 @@ private:
 	float SlowDilation = 1.f;
 	bool bSlowing = false;
 	void SpawnScenery();
+	/** The temple yard (duel.Garden); false when it is off or missing. */
+	bool SpawnGarden();
 	void SpawnBoss();
 
 	/** Measurements for tuning the animations (logged as "DuelMetric ..."): hit windows that whiff, turning pops. */

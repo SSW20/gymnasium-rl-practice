@@ -110,6 +110,8 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.SoundSteps` / `duel.SoundWind` | 0.9 / 0.35 | 발소리 음량 / 배경 바람 음량(0이면 없음, 레벨 시작 때 읽음) |
 | `duel.HitStop` / `duel.ParryStop` | 0.06 / 0.08 | 공격이 맞는 순간 / 패리 순간 세계를 잠깐(실시간 초) 거의 멈춤 — 타격감 (0이면 끔) |
 | `duel.Skins` | 1 | 1 = 보스는 붉은 갑옷 사무라이, 플레이어는 남색 닌자(`/Game/DuelPlay/Skins`, grab3d.com, CC0). 겉모습만 바뀌고 동작, 판정, 칼 위치는 그대로. 0 = 마네킹. 판이 시작될 때 읽음 |
+| `duel.Garden` | 1 | 1 = 해질녘 절 마당(`/Game/DuelPlay/Lvl_DuelGarden`, 재료는 Poly Haven CC0). 0 = 예전 빈 바닥. 판이 시작될 때 읽음 |
+| `duel.GardenSun` / `duel.GardenSky` / `duel.GardenExposure` | 6 / 2.4 / 0.3 | 햇빛 세기 / 하늘빛 세기(그늘 밝기) / 화면 전체 밝기. 판이 시작될 때 읽음 |
 | `duel.HitWaitMax` | 0.15 | 맞음 판정 뒤 칼이 실제로 몸에 닿을 때까지 맞는 소리와 히트스톱을 기다리는 최대 시간(게임 초). 피해와 피격 동작은 그대로. 0 = 판정 즉시 |
 | `duel.VictorySheath` | 1 | 승자가 상대 사망 1초 뒤 칼을 거두는 동작 (Unarm_1) |
 | `duel.CamDeathArm` / `CamDeathPitch` | 760 / -74 | 플레이어 사망 후 카메라가 올라가 쓰러진 몸을 내려다봄 |
@@ -295,6 +297,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.SPAreaReach` / `duel.SPAreaRadius` | 320 / 90 | SP 공격은 칼날 판정에 더해, 몸에서 앞으로 320cm까지 반경 90cm 구를 쓸어서 판정 (베기 파동이 닿는 범위. 칼날만 볼 때는 자주 빗나감). 0: 칼날만 |
 | `duel.ContactFx` | 1 | 패링·가드·피격 이펙트 구분: 패링은 파란 폭발(NS_Slash_PowerUp_Burst_01) + 불꽃, 가드는 작은 불꽃(NS_Damage), 피격은 맞은 자리에 비스듬한 짧은 베기 자국(NS_Slash_S, 좌우 번갈아 기울임. NS_Slash_Hit_L은 경기장 끝까지 날아가는 파동이라 바꿈). 스폰 때 읽음 |
 | `duel.FxParryScale` / `duel.FxGuardScale` / `duel.FxHitScale` | 0.6 / 0.6 / 0.4 | 위 이펙트 크기 |
+| `duel.FxHue` | 0.575 | 베기, 불꽃, 섬광 색. 0 = 원래 파랑, 0.5 노랑, 0.575 주황. 판이 시작될 때 읽음 |
 | `duel.AutoPlayer` | 0 | 1: 플레이어 자동 조작 (테스트) |
 | `duel.AutoStyle` | 0 | 자동 조작 플레이어의 성격. 0 반응형(보스 공격의 55% 가드, 30% 회피, 가끔 공격) · 1 반격형(공격의 90%를 가드하고 보스 공격이 끝나는 순간 0.02~0.1초 안에 반격, 보스가 2초 동안 공격하지 않을 때만 먼저 공격 — 학습의 수비형·반격형 상대) · 2 패링 리더(가드·회피 없이 보스 예비동작을 보고 원래 박자에 맞춰 한 번 패링, 패링하면 바로 반격, 딜레이·페인트에 속으면 0.4초 무방비, 반격하거나 보스가 1.5초 공격하지 않을 때만 공격 — 학습의 패링 리더) |
 | `duel.AutoReaderLead` | 0.13 | 패링 리더가 예비동작으로 읽은 타격 시점보다 몇 초 먼저 누르는지(±0.03초). 칼이 실제로 닿는 건 몽타주 타격 시점보다 약 0.07초 빠름 |
