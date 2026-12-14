@@ -26,6 +26,8 @@ private:
 	void StaminaBar(float X, float Y, float Width, const DuelRules::FFighterLog& Log, float Height);
 	/** The six special attacks: the one E starts next is lit, the ones cooling down fill up again. */
 	void Specials(float X, float Y, float S, const class ADuelGameMode& Gm, int32 Next);
+	/** The gourds left (T), next to the special attacks; fills while one is being drunk. */
+	void Potions(float X, float Y, float S, int32 Left, float Drinking);
 	/** Drawing of the analysis panels, which are laid out for 1280 x 720: scaled around the corner they hang from. */
 	void PanelText(const FString& Text, const FLinearColor& Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f);
 	void PanelRect(const FLinearColor& Color, float X, float Y, float Width, float Height);

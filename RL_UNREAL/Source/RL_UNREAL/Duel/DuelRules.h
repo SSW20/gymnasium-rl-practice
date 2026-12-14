@@ -36,6 +36,11 @@ namespace DuelRules
 		double StaminaRestUntil = 0.0;   // world time regeneration resumes
 		double StaminaDeniedAt = -100.0; // world time an action was refused for lack of stamina (HUD flash)
 		bool bStaminaBreak = false;      // a blocked blow emptied it: the guard breaks (posture) on the next tick
+		/** Posture that comes back while the fighter does nothing (duel.PostureRegen). */
+		float PostureSeen = -1.f;        // posture last frame: a drop starts the rest again
+		double PostureRestUntil = 0.0;   // world time it starts to come back
+		int32 Potions = 0;               // left this round (the player's; duel.Potions)
+		float HealLeft = 0.f;            // health a potion still gives
 		int32 StaminaCharged = 0;        // hit windows of Attack already paid for (the first is in the start cost)
 	};
 
@@ -55,6 +60,11 @@ namespace DuelRules
 	void SpendStamina(const UWorld* World, FFighterLog& Log, float Cost);
 	/** Notes a refused action (HUD flash, log). */
 	void DenyStamina(const UWorld* World, FFighterLog& Log, const TCHAR* Who, const TCHAR* What);
+	/** Posture comes back by duel.PostureRegen (share of full per second) once the fighter has neither acted nor lost any for
+	 *  duel.PostureRest seconds; at half that rate behind a raised guard. */
+	void RegenPosture(ACombatCharacter& Fighter, FFighterLog& Log, float DeltaSeconds);
+	/** Health of a drunk potion, spread over half a second. */
+	void RegenPotion(ACombatCharacter& Fighter, FFighterLog& Log, float DeltaSeconds);
 	/** Regeneration: duel.StaminaRegen per second after the rest, halved while guarding, none while attacking. */
 	void RegenStamina(const UWorld* World, FFighterLog& Log, float DeltaSeconds, bool bGuarding, bool bAttacking);
 

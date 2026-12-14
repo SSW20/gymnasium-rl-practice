@@ -459,6 +459,8 @@ public:
 	float GetHealthForShowcase() const { return CurrentHP; }
 	void SetDuelHP(float Value) { MaxHP = Value; CurrentHP = Value; }
 	float GetDuelMaxHP() const { return MaxHP; }
+	/** Gives health back, up to the maximum (a potion); the dead stay dead. */
+	void DuelHeal(float Amount) { if (CurrentHP > 0.f) CurrentHP = FMath::Min(MaxHP, CurrentHP + Amount); }
 	/** Running totals of health / posture this fighter lost (the duel boss's live learning reads what each of its moves did). */
 	float DuelDamageTaken = 0.f;
 	float DuelPostureTaken = 0.f;

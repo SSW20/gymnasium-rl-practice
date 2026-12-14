@@ -109,6 +109,25 @@ void ADuelHUD::Specials(float X, float Y, float S, const ADuelGameMode& Gm, int3
 	}
 }
 
+void ADuelHUD::Potions(float X, float Y, float S, int32 Left, float Drinking)
+{
+	const FLinearColor Full(0.85f, 0.36f, 0.08f), Empty(0.12f, 0.12f, 0.12f);
+	static IConsoleVariable* Count = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Potions"));
+	X += Label(TEXT("T"), X, Y + 2.f * S, 14.f * S, FLinearColor(1.f, 1.f, 1.f, 0.85f), 0.f, true) + 8.f * S;
+	for (int32 I = 0; I < FMath::Clamp(Count ? Count->GetInt() : 5, 0, 10); ++I, X += 14.f * S)
+	{
+		// A gourd: a wide bulb, a small one, the neck. The one at the mouth empties from the top.
+		const FLinearColor Color = I < Left ? Full : Empty;
+		const struct { float W, Top, H; } Parts[] = {{3.f, 1.f, 3.f}, {6.f, 4.f, 6.f}, {10.f, 11.f, 10.f}};
+		const float Gone = I == Left - 1 && Drinking > 0.f ? 21.f * FMath::Min(1.f, Drinking) : 0.f;
+		for (const auto& P : Parts)
+		{
+			DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.6f), X + (5.f - P.W * 0.5f) * S - 1.f, Y + P.Top * S - 1.f, P.W * S + 2.f, P.H * S + 2.f);
+			DrawRect(P.Top < Gone ? Empty : Color, X + (5.f - P.W * 0.5f) * S, Y + P.Top * S, P.W * S, P.H * S);
+		}
+	}
+}
+
 void ADuelHUD::MindPanel(const ADuelBossController& Brain, float W)
 {
 	// What the boss weighs (trained table value + what it learned from this player), how it reads the player, and the
@@ -330,6 +349,7 @@ void ADuelHUD::DrawHUD()
 	{
 		const float Width = 320.f * S;
 		if (!Gm->IsOver()) Specials(Left, H - 92.f * S, S, *Gm, Controller ? Controller->NextSpecial() : 12);
+		if (!Gm->IsOver()) Potions(Left + 216.f * S, H - 92.f * S, S, Gm->PlayerLog.Potions, Controller ? Controller->DrinkShare() : -1.f);
 		HealthBar(Left, H - 56.f * S, Width, Player->GetHealthForShowcase() / FMath::Max(1.f, Player->GetDuelMaxHP()), PlayerTrail, PlayerHurtAt, FLinearColor(0.5f, 0.03f, 0.025f), 10.f * S);
 		PostureBar(Left, H - 39.f * S, Width, Player->Posture / FMath::Max(1.f, Player->MaxPosture), 5.f * S);
 		if (DuelRules::StaminaOn(false)) StaminaBar(Left, H - 27.f * S, Width, Gm->PlayerLog, 4.f * S);
@@ -350,7 +370,7 @@ void ADuelHUD::DrawHUD()
 	if (Help > 0.f)
 	{
 		static const TCHAR* Lines[] = {
-			TEXT("왼쪽 클릭 콤보   오른쪽 클릭 막기·패리   Space 회피   E 특수 공격"),
+			TEXT("왼쪽 클릭 콤보   오른쪽 클릭 막기·패리   Space 회피   E 특수 공격   T 포션"),
 			TEXT("WASD 이동   Shift 달리기   Ctrl 앉기   G 약공격   Q 긴 콤보   1 2 3 시작기   R F 반격"),
 			TEXT("Tab 락온   V 시점   B 보스 뇌   H 분석 화면   Enter 다시 시작")};
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.6f * Help), W - HelpWidth - 44.f * S, H - 92.f * S, HelpWidth + 28.f * S, 76.f * S);

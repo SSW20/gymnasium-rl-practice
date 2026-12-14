@@ -19,6 +19,7 @@ class UAnimSequenceBase;
  *   Q                full combo, cycles the 3 long combos Space            dodge (A left, D right, otherwise back)
  *   1 2 3            combo starters Attack01_1/02_1/03_1  R / F            counter strike after a dodge (B / F)
  *   Shift            run                                  Ctrl / C         crouch (hold)
+ *   T                drink a potion                       H                analysis view
  *   Enter            restart the fight                    V                first / third person
  *
  * A guard, parry or dodge can also cancel a multi-hit attack after its first hit window, like the boss's combo cuts.
@@ -42,6 +43,8 @@ public:
 	/** The special attack (12-17) that E starts next: the next in the cycle that is not cooling down. */
 	int32 NextSpecial() const;
 	FString StateText;
+	/** How far into drinking a potion the player is (0..1; negative when it is not). */
+	float DrinkShare() const;
 	/** Parry window the player gets: wider than the default 0.10 s so a human can time it. */
 	float PlayerParryWindow = 0.30f;
 
@@ -67,6 +70,14 @@ private:
 	FRotator DeflectCamFrom = FRotator::ZeroRotator;
 	ADuelGameMode* Mode() const;
 	bool CanAct(ACombatCharacter& Fighter) const;
+	/** T: a potion (duel.Potions a round). The gourd is at the mouth half a second in; a blow before the swallow stops it and the potion is kept. */
+	void Drink(ACombatCharacter& Fighter);
+	void UpdateDrink(ACombatCharacter& Fighter);
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> DrinkMontage;
+	/** The gourd in the left hand, made on first use. */
+	UPROPERTY(Transient) TObjectPtr<class USceneComponent> Gourd;
+	bool bSwallowed = false;
+	bool bDrinkSound = false;
 	bool CanCancel(ACombatCharacter& Fighter) const;
 	void FaceBoss(ACombatCharacter& Fighter, float DeltaSeconds = -1.f);
 	/** Real keyboard / mouse, or the autopilot's virtual keys when duel.AutoPlayer is on. */

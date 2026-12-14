@@ -10,7 +10,7 @@ sword strike, 2789 Samurai Sword Impact, 2795 Heavy sword smashes metal, 2796 Sw
 166506 concrete footstep 1-4, 623710 swishing swoosh and 494797 Jacket/Cloth Rustle (the dodge), 701308 Hit reverb (dark)
 (the end of a round), 381863 Sword put-away and 155174 GunSLide (the sheathing: the blade's slide and the click), 395372
 Sword stab 3 and 766480 Knife Slash Spike Trap sharp sound 4 (the hit), 504615 Slicing through flesh and 420674 Deep Cut (the
-heavy hit), 175949 My Sword Hit 1 and 578790 Metal Hit 1 (the posture break).
+heavy hit), 175949 My Sword Hit 1 and 578790 Metal Hit 1 (the posture break), 880847 Gulp drink (the potion).
 """
 import os
 import wave
@@ -24,7 +24,7 @@ from make_duel_sounds import SR, SWING_PEAK, at, band, grains, loudness, reverb,
 OUT = Path(__file__).resolve().parent.parent / "Saved" / "DuelAudio"
 IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "gore": 2796, "whoosh": 2792, "block": 442769, "drum": 2784,
        "step1": 166509, "step2": 166508, "step3": 166507, "step4": 166506,
-       "swish": 623710, "cloth": 494797, "hall": 701308, "slide": 381863, "click": 155174, "stab": 395372, "knife": 766480, "slice": 504615, "gash": 420674, "clash": 175949, "metal": 578790}
+       "swish": 623710, "cloth": 494797, "hall": 701308, "slide": 381863, "click": 155174, "stab": 395372, "knife": 766480, "slice": 504615, "gash": 420674, "clash": 175949, "metal": 578790, "drink": 880847}
 # Seconds into each file where the blades (or the blade and the body) meet; what comes before is its own swing.
 CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "gore": 0.1060, "block": 0.0}
 
@@ -262,6 +262,7 @@ def build():
     sounds["Round_Lose"] = finish(layers(("hall", 0, 2.3, 0, 1, 0.64, 0.001, 1.0)), -22)
     # The blade slides home for half a second (as in the sheathing motion), then clicks shut: two contacts 50 ms apart.
     sounds["Sheath"] = finish(reverb(rng_for("sheath"), layers(("slide", 0.28, 0.73, 0, 0.28, 1, 0.08, 0.07), ("click", 0.10, 0.41, 0.425, 1, 1, 0.004, 0.1)), 0.35, 0.06, 6000), -19.5)
+    sounds["Drink"] = finish(layers(("drink", 0.27, 0.6, 0, 1, 1, 0.01, 0.05), ("drink", 0.27, 0.6, 0.31, 0.8, 0.94, 0.01, 0.05)), -24)  # two swallows
     return sounds
 
 

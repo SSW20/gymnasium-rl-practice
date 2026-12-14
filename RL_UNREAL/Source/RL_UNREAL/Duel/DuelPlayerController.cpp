@@ -1,4 +1,10 @@
 #include "Duel/DuelPlayerController.h"
+
+#include "Duel/DuelSound.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/SkeletalMesh.h"
+#include "Components/StaticMeshComponent.h"
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Camera/PlayerCameraManager.h"
@@ -94,6 +100,7 @@ static TAutoConsoleVariable<float> CVarDuelPlayerAssistSpeed(TEXT("duel.PlayerAs
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistMax(TEXT("duel.PlayerAssistMax"), 90.f, TEXT("Most the player's attack homing slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistLead(TEXT("duel.PlayerAssistLead"), 0.3f, TEXT("Montage seconds before a hit window where the player's attack homing starts."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistRange(TEXT("duel.PlayerAssistRange"), 380.f, TEXT("Beyond this distance (cm) the player's attacks do not home in."));
+static TAutoConsoleVariable<float> CVarDuelAutoPotion(TEXT("duel.AutoPotion"), 0.f, TEXT("The test player drinks a potion below this share of its health (0 = never)."));
 static TAutoConsoleVariable<int32> CVarDuelFirstPerson(TEXT("duel.FirstPerson"), 0, TEXT("1: first-person view from the player's eyes (V toggles it); 0: third person."));
 static TAutoConsoleVariable<float> CVarDuelFPHeadFollow(TEXT("duel.FPHeadFollow"), 1.0f,
 	TEXT("First person (full body): 0..1, how far the eye follows the head bone through the clips (0 = a steady point above the capsule at head height). Below 1 the eye ended inside the body in dodges."));
@@ -1094,6 +1101,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	ACombatCharacter* Fighter = Cast<ACombatCharacter>(GetPawn());
 	ADuelGameMode* Gm = Mode();
 	if (!Fighter || !Gm) return;
+	UpdateDrink(*Fighter); // also when a blow kills the drinker
 	FacingSpring.Observe(Fighter->GetActorRotation().Yaw, DeltaSeconds);
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
 	// B / Shift+B: the boss's next / previous brain (untrained, then generations of its self-play training), mid-fight.
@@ -1104,7 +1112,11 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	const int32 Scenario = CVarDuelScenario.GetValueOnGameThread();
 	bAuto = Scenario != 0 || CVarDuelAutoPlayer.GetValueOnGameThread() != 0;
 	if (Scenario != 0) RunScenario(*Fighter, Scenario);
-	else if (bAuto) RunAutoPilot(*Fighter);
+	else if (bAuto)
+	{
+		RunAutoPilot(*Fighter);
+		if (Fighter->GetHealthForShowcase() < CVarDuelAutoPotion.GetValueOnGameThread() * Fighter->GetDuelMaxHP()) AutoPressed.Add(EKeys::T);
+	}
 	FlushSnaps();
 	SmoothMeshYaw(*Fighter, DeltaSeconds);
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
@@ -1289,6 +1301,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		Fighter->ReleaseDefense();
 	}
 
+	if (KeyPressed(EKeys::T)) Drink(*Fighter);
 	FlushBufferedPress(*Fighter);
 	if (KeyPressed(EKeys::SpaceBar)) Dodge(*Fighter, KeyDown(EKeys::A) ? 1 : KeyDown(EKeys::D) ? 2 : 0);
 
@@ -1307,6 +1320,112 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::Three)) Attack(*Fighter, 7);
 	if (KeyPressed(EKeys::R)) Attack(*Fighter, 18);
 	if (KeyPressed(EKeys::F)) Attack(*Fighter, 19);
+}
+
+namespace
+{
+constexpr float DrinkMouth = 0.45f, DrinkSwallow = 0.8f; // seconds into AS_Duel_Drink (Tools/make_duel_drink.py)
+}
+
+void ADuelPlayerController::Drink(ACombatCharacter& Fighter)
+{
+	ADuelGameMode* Gm = Mode();
+	if (!Gm || Gm->IsOver() || !CanAct(Fighter)) return;
+	if (Gm->PlayerLog.Potions <= 0) { LastActionText = TEXT("No potions left"); return; }
+	if (Fighter.GetHealthForShowcase() >= Fighter.GetDuelMaxHP() - 0.01f) { LastActionText = TEXT("Health is full"); return; }
+	UAnimSequenceBase* Clip = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/DuelPlay/AS_Duel_Drink.AS_Duel_Drink"));
+	if (!Clip) return;
+	Fighter.ReleaseDefense();
+	bGuardHeld = false;
+	DrinkMontage = DuelMotion::Play(Fighter, ECombatMotion::Other, Clip, 0.15f, 0.2f);
+	if (!DrinkMontage) return;
+	bSwallowed = bDrinkSound = false;
+	LastActionText = TEXT("Potion");
+	if (!Gourd && Fighter.GetMesh())
+	{
+		// A gourd along the thumb side of the fist: two bulbs, a red cord between them, and the neck toward the mouth.
+		USkeletalMeshComponent* Body = Fighter.GetMesh();
+		const FReferenceSkeleton& Bones = Body->GetSkeletalMeshAsset()->GetRefSkeleton();
+		const auto InHand = [&Bones](const TCHAR* Bone) // reference position of a finger bone in the hand's space
+		{
+			FTransform At = FTransform::Identity;
+			const int32 Hand = Bones.FindBoneIndex(TEXT("hand_l"));
+			for (int32 I = Bones.FindBoneIndex(Bone); I != INDEX_NONE && I != Hand; I = Bones.GetParentIndex(I)) At = At * Bones.GetRefBonePose()[I];
+			return At.GetLocation();
+		};
+		const FVector Along = InHand(TEXT("middle_01_l")).GetSafeNormal();
+		const FVector Neck = FVector::VectorPlaneProject(InHand(TEXT("index_01_l")) - InHand(TEXT("pinky_01_l")), Along).GetSafeNormal();
+		const FVector Palm = -FVector::CrossProduct(Along, Neck);
+		Gourd = NewObject<USceneComponent>(&Fighter);
+		Gourd->SetupAttachment(Body, TEXT("hand_l"));
+		Gourd->RegisterComponent();
+		Gourd->SetRelativeLocationAndRotation(Along * 8.5 + Palm * 3.5, FRotationMatrix::MakeFromZX(Neck, Along).Rotator());
+		UMaterialInterface* Flat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/DuelPlay/Garden/M_GardenFlat.M_GardenFlat"));
+		const auto Part = [&](const TCHAR* Shape, double Z, const FVector& Size, const FLinearColor& Color)
+		{
+			UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(&Fighter);
+			Piece->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"), Shape, Shape)));
+			Piece->SetupAttachment(Gourd);
+			Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Piece->SetRelativeLocation(FVector(0, 0, Z));
+			Piece->SetRelativeScale3D(Size / 100.0);
+			Piece->RegisterComponent();
+			if (UMaterialInstanceDynamic* Paint = Flat ? Piece->CreateDynamicMaterialInstance(0, Flat) : nullptr)
+			{
+				Paint->SetVectorParameterValue(TEXT("Tint"), Color);
+				Paint->SetScalarParameterValue(TEXT("Rough"), 0.4f);
+			}
+		};
+		const FLinearColor Skin(0.36f, 0.13f, 0.035f), Cord(0.45f, 0.02f, 0.015f);
+		Part(TEXT("Sphere"), -3.5, FVector(10.5, 10.5, 10.5), Skin);
+		Part(TEXT("Sphere"), 4.0, FVector(7, 7, 7), Skin);
+		Part(TEXT("Cylinder"), 1.4, FVector(5.4, 5.4, 1.2), Cord);
+		Part(TEXT("Cylinder"), 8.5, FVector(2.2, 2.2, 5), Skin);
+	}
+	if (Gourd)
+	{
+		// First person shows arms of its own (DuelFPArms): the gourd goes into the hand that is seen.
+		USceneComponent* Hand = Fighter.GetMesh();
+		if (CVarDuelFirstPerson.GetValueOnGameThread() != 0)
+			if (USceneComponent* Arms = FindObjectFast<USceneComponent>(&Fighter, TEXT("FPArms"))) Hand = Arms;
+		Gourd->AttachToComponent(Hand, FAttachmentTransformRules::KeepRelativeTransform, TEXT("hand_l"));
+		Gourd->SetVisibility(true, true);
+	}
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric potion start hp=%.2f left=%d"), Fighter.GetHealthForShowcase(), Gm->PlayerLog.Potions);
+}
+
+void ADuelPlayerController::UpdateDrink(ACombatCharacter& Fighter)
+{
+	ADuelGameMode* Gm = Mode();
+	if (!DrinkMontage || !Gm) return;
+	const UAnimInstance* Instance = DuelRules::Anim(Fighter);
+	const bool bPlaying = Instance && Instance->Montage_IsPlaying(DrinkMontage) && Fighter.GetHealthForShowcase() > 0.f;
+	const float At = bPlaying ? Instance->Montage_GetPosition(DrinkMontage) : 0.f;
+	if (!bDrinkSound && At >= DrinkMouth)
+	{
+		bDrinkSound = true;
+		const FVector Head = Fighter.GetMesh()->GetBoneLocation(TEXT("head"));
+		if (Gm->Sound) Gm->Sound->Play(TEXT("Drink"), &Head);
+	}
+	if (!bSwallowed && At >= DrinkSwallow)
+	{
+		bSwallowed = true;
+		--Gm->PlayerLog.Potions;
+		static IConsoleVariable* Heal = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.PotionHeal"));
+		Gm->PlayerLog.HealLeft = (Heal ? Heal->GetFloat() : 0.4f) * Fighter.GetDuelMaxHP();
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric potion drunk hp=%.2f left=%d"), Fighter.GetHealthForShowcase(), Gm->PlayerLog.Potions);
+	}
+	if (bPlaying) return;
+	if (!bSwallowed) UE_LOG(LogTemp, Display, TEXT("DuelMetric potion interrupted left=%d"), Gm->PlayerLog.Potions);
+	DrinkMontage = nullptr;
+	if (Gourd) Gourd->SetVisibility(false, true);
+}
+
+float ADuelPlayerController::DrinkShare() const
+{
+	const ACombatCharacter* Fighter = Cast<ACombatCharacter>(GetPawn());
+	const UAnimInstance* Instance = Fighter && DrinkMontage && !bSwallowed ? Fighter->GetMesh()->GetAnimInstance() : nullptr;
+	return Instance && Instance->Montage_IsPlaying(DrinkMontage) ? Instance->Montage_GetPosition(DrinkMontage) / DrinkSwallow : -1.f;
 }
 
 int32 ADuelPlayerController::NextSpecial() const

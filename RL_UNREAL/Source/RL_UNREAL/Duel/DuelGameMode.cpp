@@ -45,6 +45,7 @@ FString MotionLabelOf(const UAnimMontage* Montage);
 static TAutoConsoleVariable<int32> CVarDuelMetricPostTick(TEXT("duel.MetricPostTick"), 1,
 	TEXT("1: the transition / steady body metrics read the bones after every actor has ticked (the animation of the frame is done); 0: in the game mode's own tick, which ran before the fighters' animation and paired each pose with the next frame's time step (a 110 ms screenshot frame read as 10000-20000 m/s^2)."));
 static TAutoConsoleVariable<FString> CVarDuelBossStats(TEXT("duel.BossStats"), TEXT("7.5,15,150"), TEXT("Boss health, posture and stamina at spawn (\"HP,posture,stamina\"; the trained tables saw 5,10,100)."));
+static TAutoConsoleVariable<int32> CVarDuelPotions(TEXT("duel.Potions"), 5, TEXT("Potions the player has each round (T drinks one). Read when the boss spawns."));
 static TAutoConsoleVariable<FString> CVarDuelPlayerStats(TEXT("duel.PlayerStats"), TEXT("4,8,80"), TEXT("Player health, posture and stamina at spawn (\"HP,posture,stamina\")."));
 static TAutoConsoleVariable<int32> CVarDuelGarden(TEXT("duel.Garden"), 1, TEXT("1: the duel takes place in a temple yard at sunset (/Game/DuelPlay/Lvl_DuelGarden; Poly Haven materials, CC0); 0: the bare floor. Read when the level starts."));
 static TAutoConsoleVariable<float> CVarDuelGardenSun(TEXT("duel.GardenSun"), 6.f, TEXT("Strength of the garden's low sun. Read when the level starts."));
@@ -251,6 +252,7 @@ void ADuelGameMode::SpawnBoss()
 	};
 	Apply(Boss, BossLog, CVarDuelBossStats.GetValueOnGameThread());
 	Apply(PlayerCharacter(), PlayerLog, CVarDuelPlayerStats.GetValueOnGameThread());
+	PlayerLog.Potions = FMath::Max(0, CVarDuelPotions.GetValueOnGameThread());
 	TArray<FString> Scales;
 	CVarDuelPostureLossScale.GetValueOnGameThread().ParseIntoArray(Scales, TEXT(","));
 	if (Boss) Boss->PostureLossScale = Scales.IsValidIndex(0) ? FMath::Max(0.f, FCString::Atof(*Scales[0])) : 1.f;
@@ -398,6 +400,8 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		const bool bAttacking = Instance && Log.Attack.IsValid() && Instance->Montage_IsPlaying(Log.Attack.Get());
 		if (bAttacking && DuelRules::StaminaOn(Who == 1)) DuelRules::ChargeHitStamina(GetWorld(), Log, Instance->Montage_GetPosition(Log.Attack.Get()));
 		DuelRules::RegenStamina(GetWorld(), Log, DeltaSeconds, Fighter->IsDefending(), bAttacking);
+		DuelRules::RegenPosture(*Fighter, Log, DeltaSeconds);
+		DuelRules::RegenPotion(*Fighter, Log, DeltaSeconds);
 		if (Log.bStaminaBreak)
 		{
 			Log.bStaminaBreak = false;

@@ -40,7 +40,7 @@ const FFamily Table[] = {
 	{TEXT("Hit"), 4, 0.95f, 0.06f}, {TEXT("HitHeavy"), 4, 1.f, 0.04f}, {TEXT("Break"), 2, 0.9f, 0.03f},
 	{TEXT("Dodge"), 3, 0.85f, 0.06f}, {TEXT("Step"), 6, 1.2f, 0.03f},
 	{TEXT("Sheath"), 0, 0.8f, 0.f}, {TEXT("Round_Start"), 0, 0.75f, 0.f}, {TEXT("Round_Win"), 0, 0.8f, 0.f}, {TEXT("Round_Lose"), 0, 0.8f, 0.f},
-	{TEXT("Amb_Wind"), 0, 1.f, 0.f},
+	{TEXT("Drink"), 0, 0.9f, 0.04f}, {TEXT("Amb_Wind"), 0, 1.f, 0.f},
 };
 
 const TCHAR* Who(bool bBoss) { return bBoss ? TEXT("boss") : TEXT("player"); }

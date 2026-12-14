@@ -1,5 +1,7 @@
 #include "Duel/DuelRules.h"
 
+#include "Misc/PackageName.h"
+
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Duel/DuelGameMode.h"
@@ -505,6 +507,32 @@ void RegenStamina(const UWorld* World, FFighterLog& Log, float DeltaSeconds, boo
 	Log.Stamina = FMath::Min(Max, Log.Stamina + CVarDuelStaminaRegen.GetValueOnGameThread() * (bGuarding ? 0.5f : 1.f) * DeltaSeconds);
 }
 
+static TAutoConsoleVariable<float> CVarDuelPostureRegen(TEXT("duel.PostureRegen"), 0.1f,
+	TEXT("Posture that comes back per second, as a share of the full bar, while a fighter does nothing (half behind a raised guard; 0 = never, as in training)."));
+static TAutoConsoleVariable<float> CVarDuelPostureRest(TEXT("duel.PostureRest"), 0.7f,
+	TEXT("Seconds without attacking, dodging, being hit or losing posture before duel.PostureRegen starts."));
+static TAutoConsoleVariable<float> CVarDuelPotionHeal(TEXT("duel.PotionHeal"), 0.4f, TEXT("Health one potion gives back, as a share of the full bar."));
+
+void RegenPosture(ACombatCharacter& Fighter, FFighterLog& Log, float DeltaSeconds)
+{
+	const float Regen = CVarDuelPostureRegen.GetValueOnGameThread();
+	const double Now = Fighter.GetWorld()->GetTimeSeconds();
+	const ECombatMotion Doing = DuelMotion::Current(Fighter);
+	const bool bIdle = !Fighter.bGroggy && (Doing == ECombatMotion::Locomotion || Doing == ECombatMotion::Guard || Doing == ECombatMotion::Other);
+	if (!bIdle || Fighter.Posture < Log.PostureSeen - 1e-3f) Log.PostureRestUntil = Now + CVarDuelPostureRest.GetValueOnGameThread();
+	if (Regen > 0.f && Fighter.GetHealthForShowcase() > 0.f && Now >= Log.PostureRestUntil)
+		Fighter.Posture = FMath::Min(Fighter.MaxPosture, Fighter.Posture + Regen * Fighter.MaxPosture * (Fighter.IsDefending() ? 0.5f : 1.f) * DeltaSeconds);
+	Log.PostureSeen = Fighter.Posture;
+}
+
+void RegenPotion(ACombatCharacter& Fighter, FFighterLog& Log, float DeltaSeconds)
+{
+	if (Log.HealLeft <= 0.f) return;
+	const float Step = FMath::Min(Log.HealLeft, CVarDuelPotionHeal.GetValueOnGameThread() * Fighter.GetDuelMaxHP() * DeltaSeconds / 0.5f);
+	Fighter.DuelHeal(Step);
+	Log.HealLeft -= Step;
+}
+
 UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate)
 {
 	if (Action < 5 || Action > 22 || !OpeningAttacks[Action]) return nullptr;
@@ -587,6 +615,7 @@ TArray<FSoftObjectPath> PreloadPaths()
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Broken_Root"));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Parry_R2L_Up_Root"));
 	for (const TCHAR* Clip : {TEXT("LAttack_DeflectR90"), TEXT("RAttack_DeflectL90")}) Add(TEXT("/Game/DuelPlay/"), FString(TEXT("AS_Deflect_Defender_")) + Clip);
+	if (FPackageName::DoesPackageExist(TEXT("/Game/DuelPlay/AS_Duel_Drink"))) Add(TEXT("/Game/DuelPlay/"), TEXT("AS_Duel_Drink"));
 	Add(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Common/EquipAndUnarm/"), TEXT("GhostSamurai_APose_Unarm_1_Root"));
 	// Niagara systems (NS_*) the attack montages and hits fire: slash trails/bursts and the damage effect.
 	Add(TEXT("/Game/Variant_Combat/VFX/"), TEXT("NS_Damage"));
