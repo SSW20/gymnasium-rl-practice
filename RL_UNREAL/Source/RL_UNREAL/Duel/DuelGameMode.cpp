@@ -478,7 +478,9 @@ void ADuelGameMode::TriggerHitStop(float Seconds)
 
 static TAutoConsoleVariable<float> CVarDuelDeflectSlowmo(TEXT("duel.DeflectSlowmo"), 0.25f,
 	TEXT("World speed while a deflect plays (the sword knocked away, the sidestep); 0 or 1 = off (the parry hit stop instead)."));
-static TAutoConsoleVariable<float> CVarDuelDeflectSlowHold(TEXT("duel.DeflectSlowHold"), 1.0f, TEXT("Real seconds the deflect slow motion holds before easing back."));
+static TAutoConsoleVariable<float> CVarDuelDeflectSlowHold(TEXT("duel.DeflectSlowHold"), 0.7f, TEXT("Real seconds the deflect slow motion holds before easing back."));
+static TAutoConsoleVariable<float> CVarDuelDeflectLeadSpeed(TEXT("duel.DeflectLeadSpeed"), 0.6f,
+	TEXT("World speed of a deflect until its blades meet (then duel.DeflectSlowmo): at the slow motion's own speed the clash came half a second after the parry."));
 static TAutoConsoleVariable<float> CVarDuelDeflectSlowRamp(TEXT("duel.DeflectSlowRamp"), 0.6f, TEXT("Real seconds the deflect slow motion eases back to full speed."));
 static TAutoConsoleVariable<int32> CVarDuelDeflectAlign(TEXT("duel.DeflectAlign"), 1,
 	TEXT("1: at a deflect both fighters ease (each half way, over duel.DeflectAlignTime game seconds) into the bundle pair's spacing, so the clash and the sidestep line up."));
@@ -521,7 +523,7 @@ bool ADuelGameMode::StartDeflect(ACombatCharacter& Defender, ACombatCharacter& A
 	SlowDilation = Dilation;
 	SlowStart = GetWorld()->GetRealTimeSeconds();
 	bSlowing = true;
-	Settings->SetTimeDilation(SlowSaved * Dilation);
+	Settings->SetTimeDilation(SlowSaved * FMath::Clamp(CVarDuelDeflectLeadSpeed.GetValueOnGameThread(), Dilation, 1.f));
 	DeflectFighters[0] = &Defender;
 	DeflectFighters[1] = &Attacker;
 	if (ACombatCharacter* Player = PlayerCharacter(); Player && Boss)
@@ -593,7 +595,9 @@ void ADuelGameMode::UpdateDeflect(float DeltaSeconds)
 		return;
 	}
 	const float Alpha = T <= Hold || Ramp <= 0.f ? 0.f : FMath::SmoothStep(0.f, 1.f, (T - Hold) / Ramp);
-	Settings->SetTimeDilation(SlowSaved * FMath::Lerp(SlowDilation, 1.f, Alpha));
+	const bool bLead = bClashDeflect && ClashStart >= 0.0 && ClashDelay > 0.f; // the blades have yet to meet
+	const float Slow = bLead ? FMath::Clamp(CVarDuelDeflectLeadSpeed.GetValueOnGameThread(), SlowDilation, 1.f) : SlowDilation;
+	Settings->SetTimeDilation(SlowSaved * FMath::Lerp(Slow, 1.f, Alpha));
 }
 
 void ADuelGameMode::Restart()
@@ -1154,7 +1158,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 	const float Out = FMath::Max(0.01f, CVarDuelClashOut.GetValueOnGameThread());
 	const float Since = float(World->GetRealTimeSeconds() - ClashStart);
 	bool bDone = !Fighters[0] || !Fighters[1] || Since >= In + ClashHoldFor + Out;
-	if (bClashSoundDue && (bDone || Since >= 0.8f * In)) ClashSound();
+	if (bClashSoundDue && (bDone || bClashDeflect || Since >= 0.8f * In)) ClashSound(); // a deflect pair meets by itself, before the arms reach
 	const float Track = CVarDuelClashTrack.GetValueOnGameThread();
 	if (!bDone && bClashSolved && Track > 0.f && Since < In + ClashHoldFor)
 	{

@@ -137,7 +137,8 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.FootLockMaxSpeed` | 350 | 이동 속도가 이 값(cm/s)을 넘으면(돌진·회피·달리기) 고정 해제 |
 | `duel.DeflectPair` | 1 | deflect 때 플레이어(수비)가 번들의 짝 클립(`RAttack_DeflectL90` / `LAttack_DeflectR90`, 옆으로 비켜서며 90° 회전)을 공격자의 실패 클립과 같은 속도로 함께 재생. 0이면 R2L 패리 (생성 때 읽음) |
 | `duel.DeflectRootScale` / `DeflectPass` | 1 / 1.2 | deflect 실패 클립의 이동량 배율(예전엔 그로기의 0.15가 걸려 보스가 제자리에 멈춰 있었음) / 이 시간(초) 동안 두 캡슐이 서로 통과해 짝 동작의 이동이 그대로 나옴 |
-| `duel.DeflectSlowmo` / `DeflectSlowHold` / `DeflectSlowRamp` | 0.25 / 1.0 / 0.6 | deflect 순간 세계 속도 25%로 1초(실시간) 유지 후 0.6초에 걸쳐 원래 속도로 (칼이 튕겨 나가고 비켜서는 장면). 0 또는 1이면 끄고 패리 히트스톱 |
+| `duel.DeflectSlowmo` / `DeflectSlowHold` / `DeflectSlowRamp` | 0.25 / 0.7 / 0.6 | deflect에서 칼이 부딪힌 뒤 세계 속도 25%, 시작부터 0.7초(실시간)까지 유지 후 0.6초에 걸쳐 원래 속도로 (칼이 튕겨 나가고 비켜서는 장면). 0 또는 1이면 끄고 패리 히트스톱 |
+| `duel.DeflectLeadSpeed` | 0.6 | deflect 시작부터 칼이 부딪힐 때까지의 세계 속도. 크면 더 빨리 부딪힘 |
 | `duel.CamDeflectArm` / `CamDeflectYaw` / `CamDeflectPitch` | 250 / 70 / -6 | deflect 연출 카메라: 슬로모션 동안 두 캐릭터의 중간을 보며 옆으로 70° 돌아 가까이(250 cm) 다가갔다가 슬로모션과 함께 원래 시점으로 복귀 (도는 동작이 먼저, 다가가기는 나중), 그동안 모션 블러 약하게 |
 | `duel.CamDeflectCentre` | 1 | deflect 연출 카메라가 두 캐릭터의 중간(충돌 지점)을 중심으로 돌게 함. 예전에는 붐 장착점(70 cm 위) 기준이라 머리 위를 보는 구도가 되어 두 캐릭터가 화면 맨 아래에 허리까지 잘렸음. 0 = 예전 |
 | `duel.LocoPhaseSync` | 1 | 걷기·달리기·가드 걷기 방향을 바꿀 때 새 루프를 처음 프레임이 아니라 이전 루프의 발 위상(정규화 시간)에서 시작 (발이 반대 발로 튀던 문제) |
