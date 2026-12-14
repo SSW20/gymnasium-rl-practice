@@ -3,11 +3,13 @@
 #include "Algo/Find.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "AnimationRuntime.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "CombatCharacter.h"
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
@@ -34,7 +36,7 @@ const FFamily Table[] = {
 	{TEXT("Swing_Light"), 4, 0.7f, 0.06f}, {TEXT("Swing_Heavy"), 4, 0.8f, 0.05f},
 	{TEXT("Guard"), 6, 0.8f, 0.03f}, {TEXT("Parry"), 6, 0.85f, 0.025f}, {TEXT("Deflect"), 4, 1.f, 0.015f},
 	{TEXT("Hit"), 4, 0.95f, 0.06f}, {TEXT("HitHeavy"), 4, 1.f, 0.04f}, {TEXT("Break"), 2, 0.9f, 0.03f},
-	{TEXT("Dodge"), 3, 0.85f, 0.06f}, {TEXT("Step"), 6, 0.6f, 0.06f},
+	{TEXT("Dodge"), 3, 0.85f, 0.06f}, {TEXT("Step"), 6, 1.2f, 0.03f},
 	{TEXT("Sheath"), 0, 0.8f, 0.f}, {TEXT("Round_Start"), 0, 0.75f, 0.f}, {TEXT("Round_Win"), 0, 0.8f, 0.f}, {TEXT("Round_Lose"), 0, 0.8f, 0.f},
 	{TEXT("Amb_Wind"), 0, 1.f, 0.f},
 };
@@ -93,6 +95,26 @@ void UDuelSound::NoteDeflect() { DeflectAt = GetWorld()->GetRealTimeSeconds(); }
 void UDuelSound::Contact(const ACombatCharacter& Defender, const FVector& At, bool bParry, bool bDeflect)
 {
 	Play(bDeflect ? TEXT("Deflect") : bParry ? TEXT("Parry") : TEXT("Guard"), &At, 1.f, 1.f, Who(!Defender.IsPlayerControlled()));
+	Breaks();
+}
+
+void UDuelSound::Blow(const ACombatCharacter& Victim, bool bHeavy)
+{
+	const FVector Chest = Victim.GetMesh()->GetBoneLocation(TEXT("spine_03"));
+	Play(bHeavy ? TEXT("HitHeavy") : TEXT("Hit"), &Chest, 1.f, 1.f, Who(!Victim.IsPlayerControlled()));
+	Breaks();
+}
+
+void UDuelSound::Breaks()
+{
+	for (int32 i = 0; i < 2; ++i)
+	{
+		const ACombatCharacter* Character = Fighters[i].Character.Get();
+		if (Fighters[i].BreakDue < 0.0 || !Character) continue;
+		Fighters[i].BreakDue = -1.0;
+		const FVector Chest = Character->GetMesh()->GetBoneLocation(TEXT("spine_03"));
+		Play(TEXT("Break"), &Chest, 1.f, 1.f, Who(i == 0));
+	}
 }
 
 void UDuelSound::Update(ACombatCharacter* Boss, ACombatCharacter* Player)
@@ -101,17 +123,15 @@ void UDuelSound::Update(ACombatCharacter* Boss, ACombatCharacter* Player)
 	if (Families.IsEmpty() || !Boss || !Player) return;
 	Watch(*Boss, Fighters[0], true);
 	Watch(*Player, Fighters[1], false);
+	const double Now = GetWorld()->GetTimeSeconds();
+	if ((Fighters[0].BreakDue >= 0.0 && Now > Fighters[0].BreakDue) || (Fighters[1].BreakDue >= 0.0 && Now > Fighters[1].BreakDue)) Breaks();
 }
 
 void UDuelSound::Watch(const ACombatCharacter& Character, FFighter& State, bool bBoss)
 {
 	const float Hp = Character.GetHealthForShowcase();
-	if (State.Character.Get() != &Character) { State = FFighter(); State.Character = &Character; State.Hp = Hp; }
-	const FVector Chest = Character.GetMesh()->GetBoneLocation(TEXT("spine_03"));
-	if (Hp < State.Hp - 1e-3f)
-		Play(State.Hp - Hp >= 1.2f || Hp <= 0.f ? TEXT("HitHeavy") : TEXT("Hit"), &Chest, 1.f, 1.f, Who(bBoss));
-	State.Hp = Hp;
-	if (Character.bGroggy && !State.bGroggy && GetWorld()->GetRealTimeSeconds() - DeflectAt > 0.5) Play(TEXT("Break"), &Chest, 1.f, 1.f, Who(bBoss));
+	if (State.Character.Get() != &Character) { State = FFighter(); State.Character = &Character; }
+	if (Character.bGroggy && !State.bGroggy && GetWorld()->GetRealTimeSeconds() - DeflectAt > 0.5) State.BreakDue = GetWorld()->GetTimeSeconds() + 0.2;
 	State.bGroggy = Character.bGroggy;
 
 	UAnimMontage* Motion = Character.ActiveMotionMontage.Get();
@@ -155,28 +175,66 @@ void UDuelSound::WatchSwings(const ACombatCharacter& Character, FFighter& State,
 
 void UDuelSound::WatchFeet(const ACombatCharacter& Character, FFighter& State, bool bBoss)
 {
-	static const FName Balls[2] = {TEXT("ball_l"), TEXT("ball_r")};
+	static const FName Bones[2][2] = {{TEXT("foot_l"), TEXT("ball_l")}, {TEXT("foot_r"), TEXT("ball_r")}};
+	const USkeletalMeshComponent* Mesh = Character.GetMesh();
+	if (!State.bSoles)
+	{
+		// The sole under the heel, the ball and the toe tip, from the reference pose, where the feet stand on z = 0.
+		const USkeletalMesh* Asset = Mesh->GetSkeletalMeshAsset();
+		if (!Asset) return;
+		const FReferenceSkeleton& Skeleton = Asset->GetRefSkeleton();
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const int32 FootBone = Skeleton.FindBoneIndex(Bones[i][0]), BallBone = Skeleton.FindBoneIndex(Bones[i][1]);
+			if (FootBone == INDEX_NONE || BallBone == INDEX_NONE) return;
+			const FTransform Foot = FAnimationRuntime::GetComponentSpaceTransformRefPose(Skeleton, FootBone);
+			const FTransform Ball = FAnimationRuntime::GetComponentSpaceTransformRefPose(Skeleton, BallBone);
+			const FVector Ahead = (Ball.GetLocation() - Foot.GetLocation()).GetSafeNormal2D();
+			const auto Ground = [](const FVector& P) { return FVector(P.X, P.Y, 0.0); };
+			State.Sole[i][0] = Foot.InverseTransformPosition(Ground(Foot.GetLocation() - 5.0 * Ahead));
+			State.Sole[i][1] = Ball.InverseTransformPosition(Ground(Ball.GetLocation()));
+			State.Sole[i][2] = Ball.InverseTransformPosition(Ground(Ball.GetLocation() + 6.0 * Ahead));
+		}
+		State.bSoles = true;
+	}
 	const float Volume = CVarDuelSoundSteps.GetValueOnGameThread();
 	const double Now = GetWorld()->GetTimeSeconds();
+	const double Delta = GetWorld()->GetDeltaSeconds();
+	if (Delta < 1e-4) return;
 	const double Floor = Character.GetActorLocation().Z - Character.GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	for (int32 i = 0; i < 2; ++i)
 	{
-		const FVector Ball = Character.GetMesh()->GetBoneLocation(Balls[i]);
-		const double Height = Ball.Z - Floor;
-		if (State.FootLast[i].IsZero()) State.FootLast[i] = State.FootFrom[i] = Ball;
-		const double Pace = FVector::Dist2D(Ball, State.FootLast[i]) / FMath::Max(1e-3, double(GetWorld()->GetDeltaSeconds()));
-		State.FootLast[i] = Ball;
-		if (Height > 6.5) State.bFootUp[i] = true;
-		// A lifted foot coming down, or a foot slid along the floor (most of the guard's shuffling) coming to rest.
-		const bool bLanded = State.bFootUp[i] && Height < 3.5;
-		const bool bRest = !State.bFootUp[i] && Height < 5.0 && Pace < 60.0;
-		const bool bSlid = bRest && FVector::Dist2D(Ball, State.FootFrom[i]) > 25.0;
-		if (bLanded || bRest) State.FootFrom[i] = Ball;
-		if (bLanded) State.bFootUp[i] = false;
-		if ((!bLanded && !bSlid) || Now - State.FootAt[i] < 0.22) continue;
-		State.FootAt[i] = Now;
+		const FTransform Foot = Mesh->GetSocketTransform(Bones[i][0]), Ball = Mesh->GetSocketTransform(Bones[i][1]);
+		const FVector Points[3] = {Foot.TransformPosition(State.Sole[i][0]), Ball.TransformPosition(State.Sole[i][1]), Ball.TransformPosition(State.Sole[i][2])};
+		FFoot& S = State.Feet[i];
+		const double Low = FMath::Min3(Points[0].Z, Points[1].Z, Points[2].Z) - Floor;
+		const double High = FMath::Max3(Points[0].Z, Points[1].Z, Points[2].Z) - Floor;
+		// The slower end of the foot: the one it stands on, whether the heel or the toes come down first.
+		const double Speed = FMath::Min(FVector::Dist(Points[0], S.Heel), FVector::Dist(Points[1], S.Ball)) / Delta;
+		const double Sink = (Low - S.Low) / Delta;
+		const bool bSeen = S.bSeen;
+		S.bSeen = true; S.Heel = Points[0]; S.Ball = Points[1]; S.Low = Low;
+		if (!bSeen) continue;
+		if (!S.bSwing)
+		{
+			S.StoodLow = FMath::Min(S.StoodLow, Low);
+			S.StoodHigh = FMath::Min(S.StoodHigh, High);
+			if (Speed > 150.0) { S.bSwing = true; S.TopLow = Low; S.TopHigh = High; S.Fastest = Speed; }
+			continue;
+		}
+		S.TopLow = FMath::Max(S.TopLow, Low);
+		S.TopHigh = FMath::Max(S.TopHigh, High);
+		S.Fastest = FMath::Max(S.Fastest, Speed);
+		// It lands when its swing stops near the floor. Height alone does not tell: the toes brush past the floor in the middle of
+		// a swing, and the poses stand up to 4 cm apart in height.
+		if (Low > 5.0 || Sink > 20.0 || Speed > FMath::Clamp(0.3 * S.Fastest, 90.0, 130.0)) continue;
+		// One sound a step: not for a foot that slid or only turned on its toes, nor for the second foot of one landing.
+		const bool bStep = S.TopHigh - S.StoodHigh >= 4.0 && S.TopLow - S.StoodLow >= 1.5 && Now - State.StepAt >= 0.15;
+		S.bSwing = false; S.StoodLow = Low; S.StoodHigh = High;
+		if (!bStep) continue;
+		State.StepAt = Now;
 		// Walking ~150 cm/s, running ~450, lunges and dodges more.
-		const float Speed = float(Character.GetVelocity().Size2D());
-		if (Volume > 0.f) Play(TEXT("Step"), &Ball, (bLanded ? 1.f : 0.6f) * Volume * FMath::GetMappedRangeValueClamped(FVector2f(60.f, 600.f), FVector2f(0.35f, 1.f), Speed), bBoss ? 0.92f : 1.f, Who(bBoss));
+		const float Pace = float(Character.GetVelocity().Size2D());
+		if (Volume > 0.f) Play(TEXT("Step"), &Points[1], Volume * FMath::GetMappedRangeValueClamped(FVector2f(60.f, 600.f), FVector2f(0.35f, 1.f), Pace), bBoss ? 0.92f : 1.f, Who(bBoss));
 	}
 }

@@ -72,6 +72,12 @@ private:
 	float SavedDilation = 1.f;
 	bool bHitStopping = false;
 	void UpdateHitStop(ACombatCharacter* Player);
+	// A blow that landed, until its blade gets to the body: the rules take the hit up to ~0.14 s before it is seen to touch.
+	float BlowSize[2] = {0.f, 0.f}; // by victim (boss, player); 0 = none under way
+	float BlowLeft[2] = {0.f, 0.f};
+	float BlowLast[2] = {0.f, 0.f};
+	void UpdateBlows(float DeltaSeconds);
+	void BlowLands(int32 Who);
 public:
 	/** Freezes the world (8% speed) for Seconds of real time; used for landed hits and parries. */
 	void TriggerHitStop(float Seconds);
@@ -118,6 +124,8 @@ private:
 	/** Parry / guard: the contact fires when the blade touches the defender's body, the blades cross ~0.1 s later. The arms,
 	 *  the hit stop wait for that (natural gap stops shrinking), at most duel.ClashWaitMax game seconds. */
 	bool bClashWaitCross = false;
+	bool bClashSoundDue = false; // the arms are still reaching for the blades' touch
+	void ClashSound();
 	float ClashWaitLeft = 0.f, ClashWaitLast = 0.f, ClashWaited = 0.f;
 	double ClashStart = -1.0; // real seconds
 	float ClashHoldFor = 0.f;

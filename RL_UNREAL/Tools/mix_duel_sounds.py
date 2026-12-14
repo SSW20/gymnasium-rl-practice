@@ -189,9 +189,19 @@ def piece(name, start=0.0, ratio=1.0, hold=9.0, fall=1.0, lead=0.002):
 
 
 def step(n):
-    """The heel (15 ms in) and, fainter than in the recording, the toe that follows it: steps come fast here."""
-    name, ratio = [("step1", 1.0), ("step2", 1.0), ("step3", 1.0), ("step4", 1.0), ("step1", 0.93), ("step2", 1.07)][n - 1]
-    return piece(name, 0.0, ratio, 0.08, 0.06)
+    """The heel alone: the recordings have the toe 0.1 s after it, nearly as loud, which sounds like two steps."""
+    name, ratio = [("step1", 1.0), ("step2", 1.0), ("step3", 1.0), ("step4", 1.0), ("step1", 0.97), ("step2", 1.03)][n - 1]
+    x = repitch(prompt(load(name)), ratio)[:int(0.08 * SR)]
+    return x * np.minimum(1, np.arange(len(x))[::-1] / (0.045 * SR))
+
+
+def prompt(x, below=10):
+    """Without what comes before the sound is within below dB of its loudest: it is heard at the frame it is played."""
+    level = np.sqrt(np.convolve(eq(x, 200) ** 2, np.ones(144) / 144, "same"))
+    start = max(0, int(np.argmax(level > 10 ** (-below / 20) * level.max())) - int(0.001 * SR))
+    x = x[start:].copy()
+    x[:48] *= np.linspace(0, 1, 48)
+    return x
 
 
 def layers(*parts, ratio=1.0):
@@ -233,16 +243,16 @@ def build():
     for i, shift in enumerate(SHIFTS):
         n = i + 1
         # The point goes in, short.
-        sounds[f"Hit_{n}"] = finish(layers(("stab", 0.19, 0.55, 0, 1, 1, 0.003, 0.1), ("knife", 0.09, 0.3, 0, 0.35, 1, 0.003, 0.08), ratio=shift), -13.5)
+        sounds[f"Hit_{n}"] = finish(prompt(layers(("stab", 0.19, 0.55, 0, 1, 1, 0.003, 0.1), ("knife", 0.09, 0.3, 0, 0.35, 1, 0.003, 0.08), ratio=shift), 5), -13.5)
         # A long thin cut.
-        sounds[f"HitHeavy_{n}"] = finish(layers(("slice", 0.2, 0.8, 0, 1, 0.92, 0.01, 0.2), ("gash", 0.07, 0.37, 0, 0.8, 0.85, 0.003, 0.1), ratio=shift), -12)
+        sounds[f"HitHeavy_{n}"] = finish(prompt(layers(("slice", 0.2, 0.8, 0, 1, 0.92, 0.01, 0.2), ("gash", 0.07, 0.37, 0, 0.8, 0.85, 0.003, 0.1), ratio=shift), 5), -12)
         sounds[f"Swing_Light_{n}"] = finish(air(rng_for(f"mixL{n}"), False, ("samurai", "whoosh", "smash", "samurai")[i], (1.0, 1.0, 1.0, 1.12)[i]), -19)
         sounds[f"Swing_Heavy_{n}"] = finish(air(rng_for(f"mixV{n}"), True, ("smash", "gore", "samurai", "smash")[i], (1.0, 1.0, 0.95, 1.12)[i]), -16)
     for i, shift in enumerate(SHIFTS[:2]):
         # The sword knocked aside: two blades hard against each other, and the metal rings on.
-        sounds[f"Break_{i + 1}"] = finish(layers(("clash", 0.475, 1.5, 0, 1, 1, 0.002, 0.4), ("metal", 0, 0.7, 0, 0.6, 1, 0.001, 0.25, 200), ratio=shift), -14.5)
+        sounds[f"Break_{i + 1}"] = finish(prompt(layers(("clash", 0.475, 1.5, 0, 1, 1, 0.002, 0.4), ("metal", 0, 0.7, 0, 0.6, 1, 0.001, 0.25, 200), ratio=shift), 5), -14.5)
     for n in range(1, 7):
-        sounds[f"Step_{n}"] = finish(step(n), -26)
+        sounds[f"Step_{n}"] = finish(step(n), -33)
     sounds["Round_Start"] = finish(piece("drum"), -22)
     for i, ratio in enumerate((1.0, 0.95, 1.05)):  # the body slips away: air, clothes, the foot that pushes off
         sounds[f"Dodge_{i + 1}"] = finish(layers(("swish", 0, 0.43, 0, 1, 0.92, 0.01, 0.1), ("cloth", 0.04, 0.33, 0.01, 0.45, 1, 0.02, 0.1),

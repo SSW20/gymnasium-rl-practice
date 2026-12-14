@@ -429,6 +429,9 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	}
 }
 
+static TAutoConsoleVariable<float> CVarDuelHitWaitMax(TEXT("duel.HitWaitMax"), 0.15f,
+	TEXT("Most game seconds a landed blow's sound and hit stop wait for its blade to get to the body (the rules take the hit earlier). 0 = at once."));
+
 void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 {
 	// A landed hit (health drop on either fighter) slows the whole world to 8% for a few hundredths of a real second, so
@@ -437,12 +440,16 @@ void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 	const double RealNow = GetWorld()->GetRealTimeSeconds();
 	if (!Settings || !Player) return;
 	const float Hp[2] = {Boss->GetHealthForShowcase(), Player->GetHealthForShowcase()};
-	const float Stop = CVarDuelHitStop.GetValueOnGameThread();
-	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario")); // looked up once (it was every frame)
-	const bool bScenario = ScenarioVar && ScenarioVar->GetInt() != 0 && CVarDuelScenarioHitStop.GetValueOnGameThread() == 0;
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
-		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f && !bScenario) TriggerHitStop(Stop);
+		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f)
+		{
+			if (BlowSize[Who] > 0.f) BlowLands(Who); // the one before is still on its way: now instead of never
+			BlowSize[Who] = Hp[Who] <= 0.f ? 100.f : LastHp[Who] - Hp[Who];
+			BlowLeft[Who] = CVarDuelHitWaitMax.GetValueOnGameThread();
+			BlowLast[Who] = 1e6f;
+			if (BlowLeft[Who] <= 0.f) BlowLands(Who);
+		}
 		LastHp[Who] = Hp[Who];
 	}
 	if (bHitStopping && RealNow >= HitStopUntil)
@@ -950,9 +957,49 @@ void ADuelGameMode::KeepSpacing()
 	}
 }
 
+void ADuelGameMode::BlowLands(int32 Who)
+{
+	const ACombatCharacter* Victim = Who == 0 ? Boss.Get() : PlayerCharacter();
+	if (Victim && !bHarness) Sound->Blow(*Victim, BlowSize[Who] >= 1.2f);
+	BlowSize[Who] = 0.f;
+	TriggerHitStop(CVarDuelHitStop.GetValueOnGameThread());
+}
+
+void ADuelGameMode::UpdateBlows(float DeltaSeconds)
+{
+	const ACombatCharacter* Fighters[2] = {Boss.Get(), PlayerCharacter()};
+	for (int32 Who = 0; Who < 2; ++Who)
+	{
+		if (BlowSize[Who] <= 0.f) continue;
+		FVector Base, Tip, OnBlade, OnBody;
+		const ACombatCharacter* Victim = Fighters[Who];
+		const ACombatCharacter* Attacker = Fighters[1 - Who];
+		BlowLeft[Who] -= DeltaSeconds;
+		float Gap = 0.f;
+		if (Victim && Attacker && BladeOf(*Attacker, Base, Tip))
+		{
+			FMath::SegmentDistToSegmentSafe(Base, Tip, Victim->GetMesh()->GetBoneLocation(TEXT("pelvis")), Victim->GetMesh()->GetBoneLocation(TEXT("head")), OnBlade, OnBody);
+			Gap = FVector::Dist(OnBlade, OnBody);
+		}
+		// In the body, or as near as it gets.
+		const bool bTouch = Gap < 25.f || (BlowLast[Who] < 100.f && Gap > BlowLast[Who] + 3.f) || BlowLeft[Who] <= 0.f;
+		BlowLast[Who] = FMath::Min(BlowLast[Who], Gap);
+		if (!bTouch) continue;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric blow who=%s waited=%.0fms gap=%.0f"), Who == 0 ? TEXT("boss") : TEXT("player"),
+			(CVarDuelHitWaitMax.GetValueOnGameThread() - BlowLeft[Who]) * 1000.f, Gap);
+		BlowLands(Who);
+	}
+}
+
+void ADuelGameMode::ClashSound()
+{
+	bClashSoundDue = false;
+	if (ClashFighters[0].IsValid()) Sound->Contact(*ClashFighters[0], ClashAt, bClashParry, bClashDeflect);
+}
+
 void ADuelGameMode::ClashImpact()
 {
-	if (ClashFighters[0].IsValid()) Sound->Contact(*ClashFighters[0], ClashAt, bClashParry, bClashDeflect);
+	bClashSoundDue = true; // when the arms have brought the blades together (duel.ClashIn)
 	// The blade-on-blade moment holds for a beat (deflects have their slow motion instead).
 	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
 	if (bClashDeflect || (ScenarioVar && ScenarioVar->GetInt() != 0)) return;
@@ -1009,8 +1056,7 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 	const bool bDeflect = bParry && Defender.bLastParryDeflected;
 	if (bDeflect) Sound->NoteDeflect();
 	// The blow before this one was still on its way to the blades' touch: it sounds now instead of never.
-	if (ClashStart >= 0.0 && (bClashWaitCross || (bClashDeflect && ClashDelay > 0.f)) && ClashFighters[0].IsValid())
-		Sound->Contact(*ClashFighters[0], ClashAt, bClashParry, bClashDeflect);
+	if (bClashSoundDue || (ClashStart >= 0.0 && (bClashWaitCross || (bClashDeflect && ClashDelay > 0.f)))) ClashSound();
 	if (CVarDuelClash.GetValueOnGameThread() == 0) { Sound->Contact(Defender, EffectAt, bParry, bDeflect); return; }
 	if (ClashFighters[0].Get() != &Defender || ClashFighters[1].Get() != &Attacker)
 	{
@@ -1072,6 +1118,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 	}
 	KeepSpacing();
 	if (!bHarness) Sound->Update(Boss, PlayerCharacter());
+	UpdateBlows(DeltaSeconds);
 	if (ClashStart < 0.0) return;
 	if (ClashDelay > 0.f)
 	{
@@ -1088,7 +1135,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 		const bool bKnown = ClashOffsets(Unused, nullptr, nullptr, &Natural);
 		ClashWaitLeft -= DeltaSeconds;
 		ClashWaited += DeltaSeconds;
-		const bool bCross = !bKnown || Natural < 12.f || (ClashWaited > 0.f && Natural > ClashWaitLast + 0.5f) || ClashWaitLeft <= 0.f;
+		const bool bCross = !bKnown || Natural < 12.f || (ClashWaitLast < 100.f && Natural > ClashWaitLast + 3.f) || ClashWaitLeft <= 0.f;
 		ClashWaitLast = bKnown ? FMath::Min(ClashWaitLast, Natural) : ClashWaitLast;
 		ClashStart = World->GetRealTimeSeconds();
 		if (!bCross) return;
@@ -1107,6 +1154,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 	const float Out = FMath::Max(0.01f, CVarDuelClashOut.GetValueOnGameThread());
 	const float Since = float(World->GetRealTimeSeconds() - ClashStart);
 	bool bDone = !Fighters[0] || !Fighters[1] || Since >= In + ClashHoldFor + Out;
+	if (bClashSoundDue && (bDone || Since >= 0.8f * In)) ClashSound();
 	const float Track = CVarDuelClashTrack.GetValueOnGameThread();
 	if (!bDone && bClashSolved && Track > 0.f && Since < In + ClashHoldFor)
 	{
