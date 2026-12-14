@@ -3,11 +3,14 @@
 Run after make_duel_sounds.py (which writes the synthesized set): this replaces the guard, parry, deflect, hit, swing and
 posture-break files in Saved/DuelAudio with layered versions. Then import_duel_sounds.py (in the editor).
 
-Sources (not in git; put the WAVs in Saved/DuelAudio/src/mixkit): https://mixkit.co/free-sound-effects/sword/
-under the Mixkit Sound Effects Free License (video games allowed): 2160 Metallic sword strike, 2789 Samurai Sword Impact,
-2795 Heavy sword smashes metal, 2788 Sword cutting flesh, 2796 Sword gore slash hit, 2792 Fast sword whoosh.
+Sources (not in git; put them in Saved/DuelAudio/src/<any folder>/<number>.wav or .mp3):
+https://mixkit.co/free-sound-effects/sword/ under the Mixkit Sound Effects Free License (video games allowed): 2160 Metallic
+sword strike, 2789 Samurai Sword Impact, 2795 Heavy sword smashes metal, 2788 Sword cutting flesh, 2796 Sword gore slash hit,
+2792 Fast sword whoosh. https://freesound.org/people/qubodup/sounds/442769/ (CC0): Sword Hit, the guard.
 """
+import os
 import wave
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -15,13 +18,21 @@ import numpy as np
 from make_duel_sounds import SR, SWING_PEAK, at, band, blade, grains, loudness, reverb, rng_for, shaped_noise, sheet, swing, thump, times, write
 
 OUT = Path(__file__).resolve().parent.parent / "Saved" / "DuelAudio"
-IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "flesh": 2788, "gore": 2796, "whoosh": 2792}
+IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "flesh": 2788, "gore": 2796, "whoosh": 2792, "block": 442769}
 # Seconds into each file where the blades (or the blade and the body) meet; what comes before is its own swing.
-CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "flesh": 0.1265, "gore": 0.1060}
+CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "flesh": 0.1265, "gore": 0.1060, "block": 0.0}
 
 
+@lru_cache(None)
 def load(name):
-    with wave.open(str(OUT / "src" / "mixkit" / f"{IDS[name]}.wav")) as w:
+    path = next((OUT / "src").glob(f"*/{IDS[name]}.*"))
+    if path.suffix == ".mp3":
+        os.environ.update(SDL_AUDIODRIVER="dummy", PYGAME_HIDE_SUPPORT_PROMPT="1")
+        import pygame
+        if not pygame.mixer.get_init():
+            pygame.mixer.init(SR, -16, 2, allowedchanges=0)
+        return pygame.sndarray.array(pygame.mixer.Sound(str(path))).mean(axis=1) / 32768
+    with wave.open(str(path)) as w:
         rate = w.getframerate()
         x = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, w.getnchannels()).mean(axis=1) / 32768
     return repitch(x, rate / SR)
@@ -103,19 +114,17 @@ def steel(name, ratio, hold, fall, low, high=None, peak=None, gain=0.0):
 # Each variant is another combination of the same steel, not the same sound at another pitch.
 
 def guard(r, n):
-    """Bright but short: steel that is stopped. (The first set sat an octave lower and was too dull.)"""
+    """Its own recording, which no parry uses: a hard bright hit, stopped before it can ring like a parry."""
+    low = thump(0.12, 300, 170, 0.015, 0.022)
     layers = {
-        1: [(0, 0.8, steel("strike", 1.16, 0.02, 0.05, 450, 11000, 3200, 3)), (0, 0.5, steel("samurai", 1.12, 0.02, 0.04, 600)),
-            (0.002, 0.22, ring(r, "strike", 0.5, 0.07, 1800, 5200, 10, 1.16)), (0, 0.22, thump(0.1, 340, 170, 0.015, 0.022))],
-        2: [(0, 0.8, steel("strike", 1.42, 0.012, 0.030, 800, None, 5000, 4)), (0, 0.5, steel("smash", 1.35, 0.012, 0.030, 700)), (0, 0.18, thump(0.08, 380, 190, 0.012, 0.018))],
-        3: [(0, 0.8, steel("samurai", 1.18, 0.035, 0.05, 420)), (0, 0.6, steel("strike", 1.22, 0.02, 0.05, 500)), (0, 0.28, thump(0.12, 320, 150, 0.018, 0.028))],
-        4: [(0, 0.8, steel("smash", 1.28, 0.025, 0.045, 520, None, 2800, 3)), (0.001, 0.45, steel("strike", 1.3, 0.01, 0.03, 900)), (0, 0.2, thump(0.1, 350, 170, 0.015, 0.02))],
-        5: [(0, 0.75, steel("strike", 1.28, 0.008, 0.025, 700)), (0.017, 0.6, steel("samurai", 1.3, 0.015, 0.04, 650)), (0.034, 0.25, steel("strike", 1.5, 0.006, 0.02, 1000)),
-            (0, 0.2, thump(0.1, 340, 170, 0.015, 0.02))],
-        6: [(0, 0.7, steel("strike", 1.08, 0.015, 0.04, 600, None, 4200, 5)), (0, 0.45, steel("smash", 1.5, 0.015, 0.03, 1000)),
-            (0.002, 0.25, ring(r, "smash", 0.5, 0.06, 2200, 6000, 8, 1.3)), (0, 0.25, thump(0.1, 330, 160, 0.015, 0.024))],
+        1: [(0, 1.0, contact("block", 1.0, 0.07, 0.07)), (0, 0.18, low)],
+        2: [(0, 1.0, steel("block", 1.09, 0.02, 0.030, 900)), (0, 0.15, low)],  # dry
+        3: [(0, 1.0, steel("block", 0.91, 0.06, 0.06, 300, 9000)), (0, 0.32, thump(0.14, 260, 140, 0.018, 0.03))],  # thick
+        4: [(0, 0.75, contact("block", 1.05, 0.006, 0.016)), (0.026, 0.9, contact("block", 0.96, 0.05, 0.055)), (0, 0.18, low)],  # twice
+        5: [(0, 0.9, steel("block", 0.97, 0.03, 0.045, 400, 7000, 2300, 6)), (0, 0.4, steel("smash", 1.05, 0.015, 0.03, 350, 2600)), (0, 0.22, low)],  # solid
+        6: [(0, 1.0, steel("block", 1.04, 0.05, 0.05, 700, None, 6500, 4)), (0.010, 0.35, steel("block", 1.22, 0.01, 0.03, 2500)), (0, 0.16, low)],  # bright
     }[n]
-    return reverb(r, mix(0.6, *layers), 0.4, 0.07, 5000)
+    return reverb(r, mix(0.6, *layers, drive=1.7), 0.35, 0.05, 5000)
 
 
 def parry(r, n):
@@ -205,7 +214,7 @@ SHIFTS = (1.0, 0.955, 1.04, 0.98)
 def build():
     sounds = {}
     for n in range(1, 7):
-        sounds[f"Guard_{n}"] = finish(guard(rng_for(f"guard{n}"), n), -13.5)
+        sounds[f"Guard_{n}"] = finish(guard(rng_for(f"guard{n}"), n), -14.5)
         sounds[f"Parry_{n}"] = finish(parry(rng_for(f"parry{n}"), n), -11.5)
     for n in range(1, 5):
         sounds[f"Deflect_{n}"] = finish(deflect(rng_for(f"deflect{n}"), n), -10.5)
