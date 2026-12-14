@@ -1,8 +1,10 @@
 #include "Duel/DuelSound.h"
 
+#include "Duel/DuelGameMode.h"
 #include "Algo/Find.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
 #include "AnimationRuntime.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "CombatCharacter.h"
@@ -145,13 +147,69 @@ void UDuelSound::Watch(const ACombatCharacter& Character, FFighter& State, bool 
 	if (Hp > 0.f) WatchFeet(Character, State, bBoss);
 }
 
+TArray<float> UDuelSound::FastestOf(const ACombatCharacter& Character, const UAnimMontage& Montage) const
+{
+	TArray<float> Out;
+	FVector Base, Tip;
+	if (Montage.SlotAnimTracks.IsEmpty() || !ADuelGameMode::Blade(Character, Base, Tip)) return Out;
+	static const FName Hand(TEXT("hand_r"));
+	const FVector InHand = Character.GetMesh()->GetBoneTransform(Hand).InverseTransformPosition(Tip);
+	const FAnimTrack& Track = Montage.SlotAnimTracks[0].AnimTrack;
+	const auto TipAt = [&](float Time, FVector& At)
+	{
+		const FAnimSegment* Segment = Track.GetSegmentAtTime(Time);
+		const UAnimSequence* Clip = Segment ? Cast<UAnimSequence>(Segment->GetAnimReference()) : nullptr;
+		if (!Clip || !Clip->GetSkeleton()) return false;
+		const FReferenceSkeleton& Bones = Clip->GetSkeleton()->GetReferenceSkeleton();
+		const FAnimExtractContext Context(double(Segment->ConvertTrackPosToAnimPos(Time)));
+		FTransform Whole = FTransform::Identity;
+		for (int32 Bone = Bones.FindBoneIndex(Hand); Bone > 0; Bone = Bones.GetParentIndex(Bone)) // without the root: its travel is not the swing
+		{
+			FTransform Local;
+			Clip->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Bone), Context, false);
+			Whole = Whole * Local;
+		}
+		At = Whole.TransformPosition(InHand);
+		return true;
+	};
+	TArray<const FAnimNotifyEvent*> Windows;
+	for (const FAnimNotifyEvent& Event : Montage.Notifies)
+		if (Cast<UAnimNotifyState_AttackTrace>(Event.NotifyStateClass)) Windows.Add(&Event);
+	for (const FAnimNotifyEvent* Window : Windows)
+	{
+		const FAnimNotifyEvent& Event = *Window;
+		constexpr float Step = 0.01f;
+		const float Start = Event.GetTriggerTime();
+		// Many cuts are fastest only after their window; not into the next one.
+		float End = FMath::Min(Start + FMath::Min(Event.GetDuration(), 0.25f) + 0.12f, Montage.GetPlayLength());
+		for (const FAnimNotifyEvent* Other : Windows)
+			if (Other->GetTriggerTime() > Start + 0.01f) End = FMath::Min(End, Other->GetTriggerTime() - 0.03f);
+		TArray<float> Speeds;
+		FVector Last, At;
+		bool bLast = TipAt(Start - 0.03f, Last);
+		float Top = 0.f;
+		for (float Time = Start - 0.03f + Step; Time <= End; Time += Step)
+		{
+			const bool bAt = TipAt(Time, At);
+			Speeds.Add(bAt && bLast ? FVector::Dist(At, Last) / Step : 0.f);
+			Top = FMath::Max(Top, Speeds.Last());
+			Last = At; bLast = bAt;
+		}
+		// The first moment it is (nearly) at its fastest: some cuts keep their speed for a while.
+		const int32 First = Speeds.IndexOfByPredicate([Top](float Speed) { return Speed >= 0.9f * Top; });
+		Out.Add(Top > 100.f && First != INDEX_NONE ? Start - 0.03f + Step * (First + 0.5f) : Start + FMath::Min(0.055f, 0.6f * Event.GetDuration()));
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric swingpeak montage=%s start=%.3f dur=%.3f fastest=%.3f speed=%.0f"), *Montage.GetName(), Start, Event.GetDuration(), Out.Last(), Top);
+	}
+	return Out;
+}
+
 void UDuelSound::WatchSwings(const ACombatCharacter& Character, FFighter& State, bool bBoss)
 {
 	UAnimInstance* Instance = Character.GetMesh()->GetAnimInstance();
 	UAnimMontage* Montage = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
 	const FAnimMontageInstance* Playing = Montage ? Instance->GetActiveInstanceForMontage(Montage) : nullptr;
 	if (!Playing) return;
-	if (Playing->GetInstanceID() != State.SwingInstance) { State.SwingInstance = Playing->GetInstanceID(); State.SwingsDone = 0; }
+	if (Playing->GetInstanceID() != State.SwingInstance) { State.SwingInstance = Playing->GetInstanceID(); State.SwingsDone = 0; State.Fastest = FastestOf(Character, *Montage); }
 	const float Position = Playing->GetPosition();
 	const float Rate = Playing->GetPlayRate() * Montage->RateScale;
 	int32 Ordinal = -1;
@@ -161,13 +219,14 @@ void UDuelSound::WatchSwings(const ACombatCharacter& Character, FFighter& State,
 		if (++Ordinal >= 32) break;
 		const float Start = Event.GetTriggerTime();
 		if (State.SwingsDone & (1u << Ordinal) || Position < Start - SwingLead || Rate < 0.3f) continue;
+		// So the file's loudest point falls on the moment the blade is fastest, whatever the frame and the play rate.
+		const float Peak = State.Fastest.IsValidIndex(Ordinal) ? State.Fastest[Ordinal] : Start + FMath::Min(0.055f, 0.6f * Event.GetDuration());
+		const float Until = (Peak - Position) / Rate;
+		if (Until > SwingPeak) continue;
 		State.SwingsDone |= 1u << Ordinal;
 		if (Position > Start + Event.GetDuration()) continue; // jumped over it
 		const FString Name = Montage->GetName();
 		const bool bHeavy = Name.Contains(TEXT("SPAttack")) || Name.Contains(TEXT("Dodge_Attack"));
-		// The file's loudest point, whatever the frame and the play rate: a blow that lands does so ~0.02 s into the window, one
-		// that misses has its blade fastest ~0.08 s into it, so the middle suits both.
-		const float Until = (Start + FMath::Min(0.055f, 0.6f * Event.GetDuration()) - Position) / Rate;
 		const FVector At = Character.GetMesh()->GetBoneLocation(TEXT("hand_r"));
 		Play(bHeavy ? TEXT("Swing_Heavy") : TEXT("Swing_Light"), &At, bBoss ? 1.f : 0.85f, bBoss ? 0.94f : 1.04f, Who(bBoss), FMath::Max(0.f, SwingPeak - Until));
 	}

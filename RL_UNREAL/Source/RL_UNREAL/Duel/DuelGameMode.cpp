@@ -9,6 +9,7 @@
 #include "Duel/DuelHUD.h"
 #include "Duel/DuelPlayerController.h"
 #include "Duel/DuelSound.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkyLight.h"
@@ -272,7 +273,12 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	{
 		// Fade to black over the last 0.6 s before the level reloads (the controller fades back in on possess).
 		const double Since = GetWorld()->GetTimeSeconds() - OverAt;
-		if (!bEndSound && Since > 0.6)
+		// The round's last sound falls with the body: some falls are over at once, others have the head down 1.2 s after the blow.
+		const ACombatCharacter* Loser = Player && Player->GetHealthForShowcase() > 0.f ? Boss.Get() : Player;
+		const double Low = Loser ? Loser->GetMesh()->GetBoneLocation(TEXT("head")).Z - Loser->GetActorLocation().Z + Loser->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0;
+		const bool bDown = Low < 45.0 && LoserLow - Low < 150.0 * DeltaSeconds;
+		LoserLow = Low;
+		if (!bEndSound && ((bDown && Since > 0.6) || Since > 1.5))
 		{
 			bEndSound = true;
 			Sound->Play(Player && Player->GetHealthForShowcase() > 0.f ? TEXT("Round_Win") : TEXT("Round_Lose"));
@@ -298,7 +304,7 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 				if (UAnimMontage* Sheath = Clip ? DuelMotion::Play(*Winner, ECombatMotion::Other, Clip, 0.3f, 0.f) : nullptr)
 				{
 					if (FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Sheath)) Playing->bEnableAutoBlendOut = false;
-					SheathSoundAt = GetWorld()->GetTimeSeconds() + 0.84; // the blade slides in from 0.85 to 1.35 s of the clip
+					SheathSoundAt = GetWorld()->GetTimeSeconds() + 0.97; // the file clicks 0.5 s in; the blade is home 1.5 s into the clip
 					UE_LOG(LogTemp, Display, TEXT("DuelVictory sheath %s"), *Winner->GetName());
 				}
 			}
@@ -906,6 +912,8 @@ void ApplyClash(ACombatCharacter* Fighter, const FVector& WorldOffset, float Wei
 		Instance->SetClash(Mesh->GetComponentTransform().InverseTransformVectorNoScale(WorldOffset), Weight);
 }
 }
+
+bool ADuelGameMode::Blade(const ACombatCharacter& Fighter, FVector& Base, FVector& Tip) { return BladeOf(Fighter, Base, Tip); }
 
 static TAutoConsoleVariable<int32> CVarDuelHitBySwing(TEXT("duel.HitBySwing"), 1,
 	TEXT("1: the hit reaction's side follows the attacker's swing (blade crossing toward the defender's left -> hit from the right, and the reverse; thrusts and vertical cuts -> front). 0: by where the attacker stands (they face each other, so nearly always one side)."));

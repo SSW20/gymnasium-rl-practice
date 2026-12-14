@@ -20,6 +20,8 @@ class ADuelGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
 public:
+	/** The fighter's sword, from the guard to the tip (world). */
+	static bool Blade(const ACombatCharacter& Fighter, FVector& Base, FVector& Tip);
 	/** The fight is decided (banner shown, restart pending). */
 	bool IsOver() const { return bOver; }
 	ADuelGameMode();
@@ -62,6 +64,7 @@ private:
 	double OverAt = 0.0;
 	bool bFadingOut = false;
 	bool bSheathed = false;
+	double LoserLow = 1e6; // its head above the floor, last frame
 	bool bEndSound = false;
 	double SheathSoundAt = 0.0;
 	FVector ClashAt = FVector::ZeroVector; // where the blades of the running clash meet (its sound)

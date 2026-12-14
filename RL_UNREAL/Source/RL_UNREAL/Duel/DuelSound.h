@@ -52,6 +52,7 @@ private:
 		TWeakObjectPtr<UAnimMontage> Motion;
 		int32 SwingInstance = -1;
 		uint32 SwingsDone = 0;
+		TArray<float> Fastest; // of each of this montage's swings: when the blade is fastest (montage seconds)
 		bool bSoles = false;
 		FVector Sole[2][3]; // under the heel (in the foot bone), the ball and the toe tip (in the ball bone)
 		FFoot Feet[2];
@@ -59,6 +60,8 @@ private:
 	};
 	void Breaks();
 	void Watch(const ACombatCharacter& Character, FFighter& State, bool bBoss);
+	/** When the blade is fastest in each hit window of a montage, from its clip. */
+	TArray<float> FastestOf(const ACombatCharacter& Character, const UAnimMontage& Montage) const;
 	void WatchSwings(const ACombatCharacter& Character, FFighter& State, bool bBoss);
 	void WatchFeet(const ACombatCharacter& Character, FFighter& State, bool bBoss);
 
