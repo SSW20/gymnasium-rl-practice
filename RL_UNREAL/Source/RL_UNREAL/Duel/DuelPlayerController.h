@@ -39,6 +39,8 @@ public:
 
 	/** HUD: last action name and the current movement state (walk, run, crouch, guard walk). */
 	FString LastActionText;
+	/** The special attack (12-17) that E starts next: the next in the cycle that is not cooling down. */
+	int32 NextSpecial() const;
 	FString StateText;
 	/** Parry window the player gets: wider than the default 0.10 s so a human can time it. */
 	float PlayerParryWindow = 0.30f;

@@ -1098,6 +1098,9 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
 	// B / Shift+B: the boss's next / previous brain (untrained, then generations of its self-play training), mid-fight.
 	if (WasInputKeyJustPressed(EKeys::B) && Gm->BossBrain) Gm->BossBrain->StepBrain(IsInputKeyDown(EKeys::LeftShift) ? -1 : 1);
+	// H: the analysis view of the HUD (duel.HudAnalysis).
+	if (WasInputKeyJustPressed(EKeys::H))
+		if (IConsoleVariable* Analysis = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.HudAnalysis"))) Analysis->Set(Analysis->GetInt() != 0 ? 0 : 1, ECVF_SetByConsole);
 	const int32 Scenario = CVarDuelScenario.GetValueOnGameThread();
 	bAuto = Scenario != 0 || CVarDuelAutoPlayer.GetValueOnGameThread() != 0;
 	if (Scenario != 0) RunScenario(*Fighter, Scenario);
@@ -1295,10 +1298,8 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::E))
 	{
 		// Heavy: the next special attack in the cycle that is not cooling down (duel.SPCooldown).
-		ADuelGameMode* Duel = Mode();
-		int32 Skip = 0;
-		while (Duel && Skip < 5 && CooldownLeft(GetWorld(), Duel->PlayerLog, 12 + (HeavyIndex + Skip) % 6) > 0.f) ++Skip;
-		if (Attack(*Fighter, 12 + (HeavyIndex + Skip) % 6)) HeavyIndex += Skip + 1;
+		const int32 Special = NextSpecial();
+		if (Attack(*Fighter, Special)) HeavyIndex = Special - 12 + 1;
 	}
 	if (KeyPressed(EKeys::Q)) { Attack(*Fighter, 20 + (ComboIndex++ % 3)); }
 	if (KeyPressed(EKeys::One)) Attack(*Fighter, 5);
@@ -1306,6 +1307,14 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::Three)) Attack(*Fighter, 7);
 	if (KeyPressed(EKeys::R)) Attack(*Fighter, 18);
 	if (KeyPressed(EKeys::F)) Attack(*Fighter, 19);
+}
+
+int32 ADuelPlayerController::NextSpecial() const
+{
+	const ADuelGameMode* Duel = GetWorld() ? Cast<ADuelGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+	int32 Skip = 0;
+	while (Duel && Skip < 5 && CooldownLeft(GetWorld(), Duel->PlayerLog, 12 + (HeavyIndex + Skip) % 6) > 0.f) ++Skip;
+	return 12 + (HeavyIndex + Skip) % 6;
 }
 
 void ADuelPlayerController::UpdateFirstPerson(ACombatCharacter& Fighter, bool bFirst, float DeltaSeconds)
