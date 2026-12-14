@@ -654,7 +654,14 @@ void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, floa
 	{
 		const float Step = FMath::Abs(FRotator::NormalizeAxis(Yaw - Track.LastYaw));
 		Track.MaxStep = FMath::Max(Track.MaxStep, Step);
-		if (Step / DeltaSeconds > 900.f && Step > 12.f) ++Track.Pops;
+		if (Step / DeltaSeconds > 900.f && Step > 12.f)
+		{
+			++Track.Pops;
+			const UAnimInstance* PopAnim = Fighter.GetMesh() ? Fighter.GetMesh()->GetAnimInstance() : nullptr;
+			const UAnimMontage* PopMontage = PopAnim ? PopAnim->GetCurrentActiveMontage() : nullptr;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric turnpop who=%s step=%.1f montage=%s at=%.2f motion=%d"), &Fighter == Boss.Get() ? TEXT("boss") : TEXT("player"), Step,
+				PopMontage ? *PopMontage->GetName() : TEXT("none"), PopMontage ? PopAnim->Montage_GetPosition(PopMontage) : 0.f, int32(Fighter.ActiveMotion));
+		}
 		// In-place turns: rotation while no montage plays (the idle pose's feet do not step).
 		const UAnimInstance* Instance = Fighter.GetMesh() ? Fighter.GetMesh()->GetAnimInstance() : nullptr;
 		const bool bIdle = Instance && !Instance->GetCurrentActiveMontage() && Fighter.GetVelocity().Size2D() < 20.f;
