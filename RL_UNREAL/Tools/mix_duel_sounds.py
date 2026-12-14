@@ -113,18 +113,17 @@ def steel(name, ratio, hold, fall, low, high=None, peak=None, gain=0.0):
 
 # Each variant is another combination of the same steel, not the same sound at another pitch.
 
-def guard(r, n):
-    """Its own recording, which no parry uses: a hard bright hit, stopped before it can ring like a parry."""
-    low = thump(0.12, 300, 170, 0.015, 0.022)
-    layers = {
-        1: [(0, 1.0, contact("block", 1.0, 0.07, 0.07)), (0, 0.18, low)],
-        2: [(0, 1.0, steel("block", 1.09, 0.02, 0.030, 900)), (0, 0.15, low)],  # dry
-        3: [(0, 1.0, steel("block", 0.91, 0.06, 0.06, 300, 9000)), (0, 0.32, thump(0.14, 260, 140, 0.018, 0.03))],  # thick
-        4: [(0, 0.75, contact("block", 1.05, 0.006, 0.016)), (0.026, 0.9, contact("block", 0.96, 0.05, 0.055)), (0, 0.18, low)],  # twice
-        5: [(0, 0.9, steel("block", 0.97, 0.03, 0.045, 400, 7000, 2300, 6)), (0, 0.4, steel("smash", 1.05, 0.015, 0.03, 350, 2600)), (0, 0.22, low)],  # solid
-        6: [(0, 1.0, steel("block", 1.04, 0.05, 0.05, 700, None, 6500, 4)), (0.010, 0.35, steel("block", 1.22, 0.01, 0.03, 2500)), (0, 0.16, low)],  # bright
-    }[n]
-    return reverb(r, mix(0.6, *layers, drive=1.7), 0.35, 0.05, 5000)
+def guard(r, n, clear=1.0):
+    """Its own recording, which no parry uses: a hard bright hit, stopped before it can ring like a parry.
+    clear: 0 is the recording driven hard with a low thump; more brings out the pure tones of the steel and drops what clouds them.
+    The variants are one sound with small differences (pitch, which tone leads, how long it sings), so that a row of guards stays alive."""
+    pitch, lead, sing = [(1.0, 3650, 0.10), (0.972, 3300, 0.09), (1.028, 3650, 0.085), (0.988, 4300, 0.11), (1.014, 3300, 0.12), (1.045, 4300, 0.09)][n - 1]
+    hit = eq(steel("block", pitch, 0.07 - 0.02 * clear, 0.07 - 0.025 * clear, 60 + 440 * clear, None, lead * pitch, 1.0 * clear), None, None, 6600, 2.0 * clear)
+    layers = [(0, 1.0, hit), (0, 0.18 - 0.08 * clear, thump(0.12, 300, 170, 0.015, 0.022))]
+    if clear:
+        layers.append((0.001, 0.26 * clear, ring(r, "block", 0.6, sing, 3000, 5200, 4, pitch)))
+        layers.append((0.001, 0.30 * clear, ring(r, "block", 0.6, 1.4 * sing, 5200, 9000, 6, pitch)))
+    return reverb(r, mix(0.7, *layers, drive=1.7 - 0.7 * clear), 0.35, 0.05, 5000 + 2000 * clear)
 
 
 def parry(r, n):
@@ -225,7 +224,7 @@ def build():
         sounds[f"Swing_Light_{n}"] = finish(air(rng_for(f"mixL{n}"), False, ("samurai", "whoosh", "smash", "samurai")[i], (1.0, 1.0, 1.0, 1.12)[i]), -19)
         sounds[f"Swing_Heavy_{n}"] = finish(air(rng_for(f"mixV{n}"), True, ("smash", "gore", "samurai", "smash")[i], (1.0, 1.0, 0.95, 1.12)[i]), -16)
     for i, shift in enumerate(SHIFTS[:2]):
-        sounds[f"Break_{i + 1}"] = finish(broken(rng_for(f"mixB{i}"), shift), -13)
+        sounds[f"Break_{i + 1}"] = finish(broken(rng_for(f"mixB{i}"), shift), -14.5)
     return sounds
 
 
