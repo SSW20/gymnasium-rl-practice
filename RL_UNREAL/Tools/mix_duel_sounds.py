@@ -8,7 +8,8 @@ https://mixkit.co/free-sound-effects/sword/ under the Mixkit Sound Effects Free 
 sword strike, 2789 Samurai Sword Impact, 2795 Heavy sword smashes metal, 2788 Sword cutting flesh, 2796 Sword gore slash hit,
 2792 Fast sword whoosh; /war/: 2784 Drums of war. https://freesound.org/s/<number>/, all CC0: 442769 Sword Hit (the guard),
 166509 166508 166507 166506 concrete footstep 1-4, 623710 swishing swoosh and 494797 Jacket/Cloth Rustle (the dodge), 701308 Hit reverb
-(dark) (the end of a round), 381863 Sword put-away and 155174 GunSLide (the sheathing: the blade's slide and the click).
+(dark) (the end of a round), 381863 Sword put-away and 155174 GunSLide (the sheathing: the blade's slide and the click), 504615 Slicing
+through flesh and 420674 Deep Cut (the heavy hit), 175949 My Sword Hit 1 and 578790 Metal Hit 1 (the posture break).
 """
 import os
 import wave
@@ -17,12 +18,12 @@ from pathlib import Path
 
 import numpy as np
 
-from make_duel_sounds import SR, SWING_PEAK, at, band, blade, grains, loudness, reverb, rng_for, shaped_noise, sheet, swing, thump, times, write
+from make_duel_sounds import SR, SWING_PEAK, at, band, grains, loudness, reverb, rng_for, shaped_noise, sheet, swing, thump, times, write
 
 OUT = Path(__file__).resolve().parent.parent / "Saved" / "DuelAudio"
 IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "flesh": 2788, "gore": 2796, "whoosh": 2792, "block": 442769, "drum": 2784,
        "step1": 166509, "step2": 166508, "step3": 166507, "step4": 166506,
-       "swish": 623710, "cloth": 494797, "hall": 701308, "slide": 381863, "click": 155174}
+       "swish": 623710, "cloth": 494797, "hall": 701308, "slide": 381863, "click": 155174, "slice": 504615, "gash": 420674, "clash": 175949, "metal": 578790}
 # Seconds into each file where the blades (or the blade and the body) meet; what comes before is its own swing.
 CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "flesh": 0.1265, "gore": 0.1060, "block": 0.0}
 
@@ -165,14 +166,10 @@ def deflect(r, n):
     return reverb(r, mix(2.5, *layers), 1.4, 0.18, 6000)
 
 
-def hit(r, heavy, shift):
+def hit(r, shift):
     blade_in = eq(load("flesh")[int(0.044 * SR):int(0.118 * SR)], 900)
     blade_in = repitch(blade_in * np.linspace(1, 0, len(blade_in)) ** 0.5, shift)
-    flesh = contact("flesh", (0.86 if heavy else 1.0) * shift, 0.16, 0.10)
-    layers = [(0, 0.5, blade_in), (0.004, 0.9, flesh), (0.002, 1.0 if heavy else 0.7, thump(0.35, 190, 50 if heavy else 64, 0.03, 0.09 if heavy else 0.06))]
-    if heavy:
-        layers.append((0, 0.6, eq(contact("gore", 0.92 * shift, 0.30, 0.14), 140)))
-    return reverb(r, mix(0.95 if heavy else 0.6, *layers, drive=1.7), 0.4, 0.08)
+    return reverb(r, mix(0.6, (0, 0.5, blade_in), (0.004, 0.9, contact("flesh", shift, 0.16, 0.10)), (0.002, 0.7, thump(0.35, 190, 64, 0.03, 0.06)), drive=1.7), 0.4, 0.08)
 
 
 def air(r, heavy, kind, shift):
@@ -189,15 +186,6 @@ def air(r, heavy, kind, shift):
     return reverb(r, np.tanh(1.3 * out), 0.35, 0.07)
 
 
-def broken(r, shift):
-    layers = [(0, 0.9, eq(contact("smash", 0.66 * shift, 0.06, 0.12), 90, 4500)), (0, 0.9, thump(0.6, 200, 52, 0.04, 0.13))]
-    when = 0.03
-    for k in range(5):
-        layers.append((when, 0.4 * 0.75 ** k, blade(r, 0.25, 0.12, 0.9, r.uniform(0.9, 1.2))))
-        when += r.uniform(0.028, 0.06)
-    return reverb(r, mix(1.1, *layers, drive=1.6), 0.9, 0.16)
-
-
 def piece(name, start=0.0, ratio=1.0, hold=9.0, fall=1.0, lead=0.002):
     """A recording from start seconds on, risen within lead seconds; after hold seconds it dies away with a time constant of fall."""
     x = repitch(load(name)[int(start * SR):], ratio)
@@ -212,10 +200,10 @@ def step(n):
 
 
 def layers(*parts, ratio=1.0):
-    """parts: (recording, from, to, start, level, pitch, rise, fade), in seconds; each is brought to a peak of 1 first."""
+    """parts: (recording, from, to, start, level, pitch, rise, fade[, low cut in Hz]), in seconds; each is brought to a peak of 1 first."""
     cuts = []
-    for name, a, b, start, level, pitch, rise, fade in parts:
-        x = repitch(load(name)[int(a * SR):int(b * SR)], pitch * ratio)
+    for name, a, b, start, level, pitch, rise, fade, *low in parts:
+        x = repitch((eq(load(name), low[0]) if low else load(name))[int(a * SR):int(b * SR)], pitch * ratio)
         t = np.arange(len(x)) / SR
         cuts.append((start, x / np.max(np.abs(x)) * level * np.minimum(1, t / rise) * np.clip((t[-1] - t) / fade, 0, 1)))
     out = np.zeros(int(max(start + len(x) / SR for start, x in cuts) * SR) + 1)
@@ -249,12 +237,14 @@ def build():
         sounds[f"Deflect_{n}"] = finish(deflect(rng_for(f"deflect{n}"), n), -10.5)
     for i, shift in enumerate(SHIFTS):
         n = i + 1
-        sounds[f"Hit_{n}"] = finish(hit(rng_for(f"mixH{n}"), False, shift), -13.5)
-        sounds[f"HitHeavy_{n}"] = finish(hit(rng_for(f"mixX{n}"), True, shift), -12)
+        sounds[f"Hit_{n}"] = finish(hit(rng_for(f"mixH{n}"), shift), -13.5)
+        # A long thin cut.
+        sounds[f"HitHeavy_{n}"] = finish(layers(("slice", 0.2, 0.8, 0, 1, 0.92, 0.01, 0.2), ("gash", 0.07, 0.37, 0, 0.8, 0.85, 0.003, 0.1), ratio=shift), -12)
         sounds[f"Swing_Light_{n}"] = finish(air(rng_for(f"mixL{n}"), False, ("samurai", "whoosh", "smash", "samurai")[i], (1.0, 1.0, 1.0, 1.12)[i]), -19)
         sounds[f"Swing_Heavy_{n}"] = finish(air(rng_for(f"mixV{n}"), True, ("smash", "gore", "samurai", "smash")[i], (1.0, 1.0, 0.95, 1.12)[i]), -16)
     for i, shift in enumerate(SHIFTS[:2]):
-        sounds[f"Break_{i + 1}"] = finish(broken(rng_for(f"mixB{i}"), shift), -14.5)
+        # The sword knocked aside: two blades hard against each other, and the metal rings on.
+        sounds[f"Break_{i + 1}"] = finish(layers(("clash", 0.475, 1.5, 0, 1, 1, 0.002, 0.4), ("metal", 0, 0.7, 0, 0.6, 1, 0.001, 0.25, 200), ratio=shift), -14.5)
     for n in range(1, 7):
         sounds[f"Step_{n}"] = finish(step(n), -26)
     sounds["Round_Start"] = finish(piece("drum"), -22)
