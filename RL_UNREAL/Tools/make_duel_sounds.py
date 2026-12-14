@@ -254,23 +254,6 @@ def build():
                 when += r.uniform(0.022, 0.05)
             return reverb(r, np.tanh(1.4 * out), 0.8, 0.18)
         add(f"Break_{i + 1}", -2, broken)
-        def fall(r):
-            out = np.zeros(int(1.0 * SR))
-            for when, level in [(0.0, 1.0), (r.uniform(0.09, 0.13), 0.65), (r.uniform(0.24, 0.32), 0.3)]:
-                at(out, when, thump(0.3, 105, 46, 0.02, 0.07), level)
-                at(out, when, shaped_noise(r, 0.2, lambda f, t: band(f, 380, 0.9) * np.exp(-np.clip(t, 0, None) / 0.035)), 1.2 * level)
-            at(out, 0.0, cloth(r, 0.6, 700, 0.06, 0.04, 0.16), 0.5)
-            at(out, 0.14, blade(r, 0.4, 0.2, 0.7, 0.9), 0.14)
-            at(out, 0.23, blade(r, 0.35, 0.16, 0.7, 0.95), 0.08)
-            return reverb(r, np.tanh(1.3 * out), 0.5, 0.12)
-        add(f"Fall_{i + 1}", -3, fall)
-        def raise_(r):
-            out = np.zeros(int(0.4 * SR))
-            at(out, 0.0, cloth(r, 0.3, 900, 0.06, 0.03, 0.06), 0.55)
-            at(out, 0.045, blade(r, 0.2, 0.07, 1.0, 1.3), 0.4)
-            at(out, 0.062, blade(r, 0.2, 0.05, 1.0, 1.5), 0.25)
-            return out
-        add(f"Guard_Raise_{i + 1}", -12, raise_)
     for i in range(3):
         def dodge(r):
             out = np.zeros(int(0.6 * SR))

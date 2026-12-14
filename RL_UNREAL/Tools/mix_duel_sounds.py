@@ -1,12 +1,13 @@
 """Layers downloaded game sounds into the duel's blade sounds: python mix_duel_sounds.py
 
-Run after make_duel_sounds.py (which writes the synthesized set): this replaces the guard, parry, deflect, hit, swing and
-posture-break files in Saved/DuelAudio with layered versions. Then import_duel_sounds.py (in the editor).
+Run after make_duel_sounds.py (which writes the synthesized set): this replaces all of it in Saved/DuelAudio but the
+dodge, the sheathing, the end of a round and the wind. Then import_duel_sounds.py (in the editor).
 
 Sources (not in git; put them in Saved/DuelAudio/src/<any folder>/<number>.wav or .mp3):
 https://mixkit.co/free-sound-effects/sword/ under the Mixkit Sound Effects Free License (video games allowed): 2160 Metallic
 sword strike, 2789 Samurai Sword Impact, 2795 Heavy sword smashes metal, 2788 Sword cutting flesh, 2796 Sword gore slash hit,
-2792 Fast sword whoosh. https://freesound.org/people/qubodup/sounds/442769/ (CC0): Sword Hit, the guard.
+2792 Fast sword whoosh; /war/: 2784 Drums of war. https://freesound.org/s/<number>/, all CC0: 442769 Sword Hit (the guard),
+166509 166508 166507 166506 concrete footstep 1-4.
 """
 import os
 import wave
@@ -18,7 +19,8 @@ import numpy as np
 from make_duel_sounds import SR, SWING_PEAK, at, band, blade, grains, loudness, reverb, rng_for, shaped_noise, sheet, swing, thump, times, write
 
 OUT = Path(__file__).resolve().parent.parent / "Saved" / "DuelAudio"
-IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "flesh": 2788, "gore": 2796, "whoosh": 2792, "block": 442769}
+IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "flesh": 2788, "gore": 2796, "whoosh": 2792, "block": 442769, "drum": 2784,
+       "step1": 166509, "step2": 166508, "step3": 166507, "step4": 166506}
 # Seconds into each file where the blades (or the blade and the body) meet; what comes before is its own swing.
 CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "flesh": 0.1265, "gore": 0.1060, "block": 0.0}
 
@@ -194,6 +196,19 @@ def broken(r, shift):
     return reverb(r, mix(1.1, *layers, drive=1.6), 0.9, 0.16)
 
 
+def piece(name, start=0.0, ratio=1.0, hold=9.0, fall=1.0, lead=0.002):
+    """A recording from start seconds on, risen within lead seconds; after hold seconds it dies away with a time constant of fall."""
+    x = repitch(load(name)[int(start * SR):], ratio)
+    t = np.arange(len(x)) / SR
+    return x * np.minimum(1, t / lead) * np.exp(-np.clip(t - hold, 0, None) / fall)
+
+
+def step(n):
+    """The heel (15 ms in) and, fainter than in the recording, the toe that follows it: steps come fast here."""
+    name, ratio = [("step1", 1.0), ("step2", 1.0), ("step3", 1.0), ("step4", 1.0), ("step1", 0.93), ("step2", 1.07)][n - 1]
+    return piece(name, 0.0, ratio, 0.08, 0.06)
+
+
 def finish(x, ear):
     """To a loudness of ear dBA (loudest 1/8 s); what would pass full scale is rounded off instead of clipped."""
     level = np.abs(x) > 10 ** (-58 / 20) * np.max(np.abs(x))
@@ -225,6 +240,9 @@ def build():
         sounds[f"Swing_Heavy_{n}"] = finish(air(rng_for(f"mixV{n}"), True, ("smash", "gore", "samurai", "smash")[i], (1.0, 1.0, 0.95, 1.12)[i]), -16)
     for i, shift in enumerate(SHIFTS[:2]):
         sounds[f"Break_{i + 1}"] = finish(broken(rng_for(f"mixB{i}"), shift), -14.5)
+    for n in range(1, 7):
+        sounds[f"Step_{n}"] = finish(step(n), -26)
+    sounds["Round_Start"] = finish(piece("drum"), -22)
     return sounds
 
 
@@ -243,7 +261,7 @@ def main():
         level = np.convolve(np.abs(x), np.ones(240) / 240, "same")
         print(f"{name:14s} {len(x) / SR:4.2f}s  peak {20 * np.log10(np.max(np.abs(x))):5.1f} dB  ear {loudness(x):6.1f} dBA  pitch heard {heard_pitch(x):5.0f} Hz"
               f"  -20 dB after {np.nonzero(level > 0.1 * level.max())[0].max() / SR:4.2f}s")
-    sheet({name: x for name, x in sounds.items() if name.startswith(("Guard", "Parry", "Deflect"))}, OUT / "blades.png", True)
+    sheet(sounds, OUT / "sheet.png", True)
     print(len(sounds), "sounds written to", OUT)
 
 

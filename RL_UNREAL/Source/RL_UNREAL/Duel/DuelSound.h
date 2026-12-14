@@ -11,10 +11,10 @@ class USoundAttenuation;
 class USoundBase;
 
 /**
- * The duel's sounds (/Game/DuelPlay/Audio: synthesized by Tools/make_duel_sounds.py, imported by Tools/import_duel_sounds.py;
- * silent when they are missing). Most of it watches the two fighters once their poses are done for the frame, so nothing
+ * The duel's sounds (/Game/DuelPlay/Audio: made by Tools/make_duel_sounds.py and mix_duel_sounds.py, imported by
+ * import_duel_sounds.py; silent when they are missing). Most of it watches the two fighters once their poses are done for the frame, so nothing
  * that plays a motion has to know about sound: a swing sounds when its blade comes down (a feint pulled back stays silent),
- * a step when a foot lands, a body when it reaches the floor. Blade contacts come from the game mode, which knows the
+ * a step when a foot lands. Raising the guard and falling down are silent (the user's choice). Blade contacts come from the game mode, which knows the
  * frame the blades meet. Every sound is logged as "DuelMetric sound ...".
  */
 UCLASS()
@@ -46,7 +46,6 @@ private:
 		FVector FootLast[2] = {FVector::ZeroVector, FVector::ZeroVector}; // last frame
 		FVector FootFrom[2] = {FVector::ZeroVector, FVector::ZeroVector}; // where it last stood
 		double FootAt[2] = {-1.0, -1.0};
-		bool bFell = false;
 	};
 	void Watch(const ACombatCharacter& Character, FFighter& State, bool bBoss);
 	void WatchSwings(const ACombatCharacter& Character, FFighter& State, bool bBoss);

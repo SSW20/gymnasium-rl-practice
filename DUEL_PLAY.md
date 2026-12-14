@@ -106,7 +106,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.GroggyStagger` / `duel.GroggyRootScale` | 1 / 0.15 | 체간 붕괴(그로기) 때 가드 붕괴 모션 재생, 뒤로 밀리는 거리 배율 (학습처럼 응징 사거리 유지) |
 | `duel.GroggyBlend` | 0.3 | 가드 붕괴 모션으로 넘어가는 시간(걷기·가드 중이 아니면). 공격·피격·패리 도중 붕괴가 0.12–0.2초에 튀던 것 |
 | `duel.GroggyEndsWithClip` | 1 | 자세 붕괴가 붕괴 모션이 끝나는 순간 풀림. 0이면 예전처럼 2초 고정(모션은 1.6초에 끝나고 0.4초간 서서 입력이 안 먹던 것) |
-| `duel.Sound` / `duel.SoundVolume` | 1 / 1 | 결투 소리 켜기(0이면 무음) / 전체 음량. 칼·명중·가드·패링·디플렉트·발소리·회피·납도·라운드 시작과 끝. 소리 파일은 `/Game/DuelPlay/Audio` (없으면 조용히 넘어감). 만드는 순서: `Tools/make_duel_sounds.py` → `Tools/mix_duel_sounds.py`(가드 6·패링 6·디플렉트 4 변주) → 에디터에서 `Tools/import_duel_sounds.py` |
+| `duel.Sound` / `duel.SoundVolume` | 1 / 1 | 결투 소리 켜기(0이면 무음) / 전체 음량. 칼·명중·가드·패링·디플렉트·발소리·회피·납도·라운드 시작과 끝. 가드 자세를 잡을 때와 쓰러질 때는 소리 없음. 소리 파일은 `/Game/DuelPlay/Audio` (없으면 조용히 넘어감). 만드는 순서: `Tools/make_duel_sounds.py` → `Tools/mix_duel_sounds.py`(가드 6·패링 6·디플렉트 4·발소리 6 변주) → 에디터에서 `Tools/import_duel_sounds.py` |
 | `duel.SoundSteps` / `duel.SoundWind` | 0.9 / 0.35 | 발소리 음량 / 배경 바람 음량(0이면 없음, 레벨 시작 때 읽음) |
 | `duel.HitStop` / `duel.ParryStop` | 0.06 / 0.08 | 공격이 맞는 순간 / 패리 순간 세계를 잠깐(실시간 초) 거의 멈춤 — 타격감 (0이면 끔) |
 | `duel.VictorySheath` | 1 | 승자가 상대 사망 1초 뒤 칼을 거두는 동작 (Unarm_1) |
