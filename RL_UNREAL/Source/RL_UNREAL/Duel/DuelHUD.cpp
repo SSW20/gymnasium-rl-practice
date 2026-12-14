@@ -219,13 +219,14 @@ void ADuelHUD::BrainPanel(const ADuelBossController& Brain, float W, float H)
 	{
 		// One row per brain of the ladder (untrained, then the generations): how much of its Q-table it learned and what it did
 		// this session. Narrow: the boss's title starts at about 430 px on a 1280 px screen.
-		TArray<FString> Steps = ADuelBossController::Ladder();
+		const bool bRulesMap = ADuelBossController::IsRulesMap(GetWorld()); // one brain there, B does nothing
+		TArray<FString> Steps = bRulesMap ? TArray<FString>() : ADuelBossController::Ladder();
 		const FString Current = ADuelBossController::CurrentModel();
 		if (!Steps.Contains(Current)) Steps.Add(Current);
 		const float X = 20.f, Col[6] = {X, X + 82.f, X + 150.f, X + 200.f, X + 250.f, X + 314.f};
 		float Y = 14.f;
 		PanelRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X - 8.f, Y - 6.f, 372.f, 62.f + 19.f * Steps.Num());
-		PanelText(TEXT("BOSS BRAIN   [B] next  [Shift+B] back"), FLinearColor(1.f, 0.85f, 0.4f), X, Y, nullptr, 1.0f);
+		PanelText(bRulesMap ? TEXT("BOSS BRAIN") : TEXT("BOSS BRAIN   [B] next  [Shift+B] back"), FLinearColor(1.f, 0.85f, 0.4f), X, Y, nullptr, 1.0f);
 		Y += 24.f;
 		const FLinearColor Head(0.65f, 0.65f, 0.65f);
 		const TCHAR* Heads[6] = {TEXT("brain"), TEXT("Q learned"), TEXT("hit"), TEXT("air"), TEXT("stopped"), TEXT("won")};
@@ -298,7 +299,7 @@ void ADuelHUD::DrawHUD()
 			if (DuelRules::StaminaOn(true)) StaminaBar(W * 0.5f - PostureWidth * 0.5f, 70.f * S, PostureWidth, Gm->BossLog, 3.f * S);
 			static IConsoleVariable* Model = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.BossModel"));
 			const bool bUntrained = ADuelBossController::IsUntrained();
-			Label(bUntrained ? FString(TEXT("UNTRAINED: empty Q-table, random choices"))
+			Label(ADuelBossController::IsRules() ? FString(TEXT("RULE-BASED: hand-written rules, no Q-table")) : bUntrained ? FString(TEXT("UNTRAINED: empty Q-table, random choices"))
 				: FString::Printf(TEXT("%s Q-table%s, Behavior Tree"), Model ? *Model->GetString() : TEXT("?"), ADuelBossController::AdaptOn() ? TEXT(" + live learning") : TEXT("")),
 				W * 0.5f, 78.f * S, 12.f * S, bUntrained ? FLinearColor(1.f, 0.6f, 0.55f) : FLinearColor(0.8f, 0.8f, 0.8f), 0.5f);
 			// Once the fight is over the last decision is stale ("chain 1: keep combo" over a fallen player).
@@ -306,7 +307,7 @@ void ADuelHUD::DrawHUD()
 				W * 0.5f, 95.f * S, 13.f * S, FLinearColor(1.f, 0.9f, 0.4f), 0.5f);
 		}
 	}
-	if (bAnalysis && Boss && Gm->BossBrain && CVarDuelShowMind.GetValueOnGameThread() != 0) MindPanel(*Gm->BossBrain, W);
+	if (bAnalysis && Boss && Gm->BossBrain && CVarDuelShowMind.GetValueOnGameThread() != 0 && !ADuelBossController::IsRules()) MindPanel(*Gm->BossBrain, W);
 	if (Boss && Gm->BossBrain) BrainPanel(*Gm->BossBrain, W, H);
 	if (Controller && Controller->bLockOn && Boss && !Gm->IsOver()) // after the fight the death camera frames the boss under the mark
 	{

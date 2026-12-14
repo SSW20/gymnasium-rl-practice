@@ -145,6 +145,8 @@ namespace
 	TMap<FString, int32> GLearnedCount;          // non-zero Q values of each model
 	FString GLastTrained = TEXT("mk31");
 	const TCHAR* UntrainedModel = TEXT("untrained");
+	const TCHAR* RulesModel = TEXT("rules");
+	FString GBeforeRules; // duel.BossModel before a rule-boss map set it, put back when another map starts
 	constexpr int32 OpeningValues = 4 * 4 * 10 * 48 * 23, DefenseValues = 4 * 9 * 3 * 9 * 5, MixValues = 4 * 4 * 3 * 8 * 3;
 
 	/** Path prefix of a model's tables: DuelAI/<name> (shipped with the project), else the training checkpoints. */
@@ -165,8 +167,10 @@ namespace
 	}
 }
 const FDuelAdaptMemory& ADuelBossController::Adapt() { return GAdapt; }
-bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0 && !IsUntrained(); }
+bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0 && !IsUntrained() && !IsRules(); }
 bool ADuelBossController::IsUntrained() { return CVarDuelBossModel.GetValueOnGameThread() == UntrainedModel; }
+bool ADuelBossController::IsRules() { return CVarDuelBossModel.GetValueOnGameThread() == RulesModel; }
+bool ADuelBossController::IsRulesMap(const UWorld* World) { return World && World->GetMapName().Contains(TEXT("Lvl_RuleBoss")); }
 FString ADuelBossController::CurrentModel() { return CVarDuelBossModel.GetValueOnGameThread(); }
 FDuelBrainStats& ADuelBossController::BrainStats(const FString& Model) { return GBrainStats.FindOrAdd(Model); }
 FDuelBrainStats& ADuelBossController::CurrentBrainStats() { return BrainStats(CurrentModel()); }
@@ -189,7 +193,7 @@ int32 ADuelBossController::Generation(const FString& Model)
 
 int32 ADuelBossController::LearnedCount(const FString& Model)
 {
-	if (Model == UntrainedModel) return 0;
+	if (Model == UntrainedModel || Model == RulesModel) return 0;
 	if (const int32* Known = GLearnedCount.Find(Model)) return *Known;
 	int32 Count = 0;
 	for (const TCHAR* Part : {TEXT("_opening.bin"), TEXT("_defense.bin"), TEXT("_mix.bin")})
@@ -257,6 +261,17 @@ bool ADuelBossController::LoadTables()
 		UE_LOG(LogTemp, Display, TEXT("DuelBoss: untrained brain (all-zero Q tables, %d values)"), TotalValues);
 		return true;
 	}
+	if (IsRules())
+	{
+		// The hand-written boss (RuleOpening / RuleDefense / RuleChain) reads no table; its mix-ups are drawn by chance.
+		Opening.Init(0.f, 4 * 4 * 10 * OpeningLows * 23);
+		Defense.Init(0.f, DefenseValues);
+		MixTable.Reset();
+		LearnedValues = 0;
+		TotalValues = TotalCount();
+		UE_LOG(LogTemp, Display, TEXT("DuelBoss: rule-based brain (no Q tables)"));
+		return true;
+	}
 	FString Prefix;
 	if (!FParse::Value(FCommandLine::Get(), TEXT("BossTable="), Prefix))
 		Prefix = ModelPrefix(CVarDuelBossModel.GetValueOnGameThread());
@@ -311,10 +326,10 @@ void ADuelBossController::SwitchModel(const FString& Model)
 	const bool bUntrained = IsUntrained();
 	const TArray<FString> Steps = Ladder();
 	const int32 Gen = Generation(Model), Last = Steps.Num() ? Generation(Steps.Last()) : -1;
-	BrainBanner = bUntrained ? FString(TEXT("BOSS BRAIN: UNTRAINED"))
+	BrainBanner = IsRules() ? FString(TEXT("BOSS BRAIN: RULES")) : bUntrained ? FString(TEXT("BOSS BRAIN: UNTRAINED"))
 		: Gen >= 0 && Last >= Gen ? FString::Printf(TEXT("BOSS BRAIN: GENERATION %d of %d"), Gen, Last)
 		: FString::Printf(TEXT("BOSS BRAIN: %s"), *Model);
-	BrainBannerSub = bUntrained ? FString::Printf(TEXT("empty Q-table (0 of %d values) - every decision is a coin flip"), TotalValues)
+	BrainBannerSub = IsRules() ? FString(TEXT("hand-written rules, nothing learned")) : bUntrained ? FString::Printf(TEXT("empty Q-table (0 of %d values) - every decision is a coin flip"), TotalValues)
 		: FString::Printf(TEXT("%s: %d of %d Q-values learned by self-play%s"), *Model, LearnedValues, TotalValues,
 			MixTable.ContainsByPredicate([](float V) { return V != 0.f; }) ? TEXT(", mix-ups learned") : TEXT(""));
 	BrainBannerAt = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.0;
@@ -323,6 +338,7 @@ void ADuelBossController::SwitchModel(const FString& Model)
 
 void ADuelBossController::StepBrain(int32 Direction)
 {
+	if (IsRulesMap(GetWorld())) return; // this map is the rule-based boss
 	const TArray<FString> Steps = Ladder();
 	if (Steps.Num() == 0) { SwitchModel(IsUntrained() ? GLastTrained : FString(UntrainedModel)); return; }
 	const int32 At = Steps.IndexOfByKey(CurrentModel());
@@ -385,6 +401,15 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	if (ACombatCharacter* Opponent = Mode() ? Mode()->PlayerCharacter() : nullptr)
 		Opponent->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnPlayerParried);
 	FParse::Value(FCommandLine::Get(), TEXT("BossRate="), AttackRate);
+	if (IsRulesMap(GetWorld()))
+	{
+		if (!IsRules()) { GBeforeRules = CurrentModel(); CVarDuelBossModel->Set(RulesModel, ECVF_SetByConsole); }
+	}
+	else if (!GBeforeRules.IsEmpty())
+	{
+		if (IsRules()) CVarDuelBossModel->Set(*GBeforeRules, ECVF_SetByConsole);
+		GBeforeRules.Reset();
+	}
 	bTablesLoaded = LoadTables();
 	if (!bTablesLoaded) return;
 	UseAdaptMemory(CVarDuelBossModel.GetValueOnGameThread());
@@ -980,7 +1005,7 @@ void ADuelBossController::DoChain()
 	Mask.Init(false, 23);
 	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
 	const int32 Row = (((Band * 4 + FMath::Clamp(Steps - 1, 0, 3)) * 10 + (bLanded ? 3 : 2)) * OpeningLows + BossLow()) * 23;
-	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	int32 Action = IsRules() ? RuleChain(bLanded) : Choose(Opening, Row, 23, Mask, TableDelta);
 	if (CVarDuelBossCycle.GetValueOnGameThread() != 0) Action = 0; // watch whole combos
 	PlayerHpAtDecision = Player->GetHealthForShowcase();
 	static const TCHAR* Names[] = {TEXT("keep combo"), TEXT("cut combo"), TEXT("cut + retreat"), TEXT("cut + strafe left"), TEXT("cut + strafe right")};
@@ -1011,7 +1036,7 @@ void ADuelBossController::DoDefend()
 	ADuelGameMode* StaminaGm = Mode();
 	const bool bWinded = StaminaGm && !HasStamina(StaminaGm->BossLog, true);
 	if (bWinded) Mask[2] = Mask[3] = Mask[4] = false;
-	const int32 Action = Choose(Defense, Row, 5, Mask, 0.f, AdaptOn() ? GAdapt.Defense : nullptr);
+	const int32 Action = IsRules() ? RuleDefense(Share, bWinded) : Choose(Defense, Row, 5, Mask, 0.f, AdaptOn() ? GAdapt.Defense : nullptr);
 	if (AdaptOn() && PendDefense < 0)
 	{
 		// Judged 0.9 s later (ResolveDefense): parried the player, took the blow, or came out clean.
@@ -1116,7 +1141,9 @@ void ADuelBossController::DoOpening()
 		Again[A] = A >= 5 ? -RepeatPenalty * RecentUse[A] : 0.f;
 		Bias[A] = (Learned ? Learned[A] : 0.f) + Again[A];
 	}
-	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta, Bias);
+	int32 Action = IsRules() ? RuleOpening(Mask, Band) : Choose(Opening, Row, 23, Mask, TableDelta, Bias);
+	if (IsRules()) MindTop.Reset();
+	else
 	{
 		// Mind panel: the three best legal actions of this row, trained value + learned value.
 		TArray<FMindRow> Rows;
@@ -1181,6 +1208,87 @@ void ADuelBossController::DoOpening()
 			bPendParried = false;
 		}
 	}
+}
+
+static TAutoConsoleVariable<float> CVarDuelRuleAttack(TEXT("duel.RuleAttack"), 0.95f,
+	TEXT("Rule-based boss: chance per decision (0.28 s) that it attacks when an attack reaches the player; else it circles."));
+static TAutoConsoleVariable<float> CVarDuelRuleRest(TEXT("duel.RuleRest"), 0.2f,
+	TEXT("Rule-based boss: chance that it steps away or circles (0.6-1.2 s) after its attack; more when its posture is low."));
+static TAutoConsoleVariable<float> CVarDuelRuleGuard(TEXT("duel.RuleGuard"), 0.7f, TEXT("Rule-based boss: chance to guard / parry a blow."));
+static TAutoConsoleVariable<float> CVarDuelRuleDodge(TEXT("duel.RuleDodge"), 0.25f, TEXT("Rule-based boss: chance to dodge a blow (the rest it takes)."));
+
+float ADuelBossController::RuleReach(int32 Action)
+{
+	// How far a blow opened from standing reaches: the clip's travel up to the end of its first hit window, plus the sword.
+	static TMap<int32, float> Known;
+	if (const float* Reach = Known.Find(Action)) return *Reach;
+	const UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, *FString::Printf(TEXT("/Game/DuelPlay/AM_Boss_%s"), OpeningAttacks[Action]));
+	float End = 0.f;
+	if (Montage) UpcomingHit(Montage, 0.f, nullptr, &End);
+	const float Reach = Montage ? float(FMath::Max(0.0, Montage->ExtractRootMotionFromTrackRange(0.f, End).GetTranslation().Size2D())) + 140.f : 0.f;
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss rule reach %s = %.0f"), OpeningAttacks[Action], Reach);
+	return Known.Add(Action, Reach);
+}
+
+int32 ADuelBossController::RuleOpening(const TArray<bool>& Mask, int32 Band)
+{
+	// What an ordinary hand-written boss does, with what the table boss sees (distance, what the player is doing, its own
+	// posture) and the same masks: hit a groggy or recovering player, step off or circle after an attack, keep out of a
+	// swing, else a weighted random attack that reaches, else walk up.
+	const bool bGroggy = Phase == 9, bRecovering = Phase == 7, bSwinging = Phase == 5 || Phase == 6;
+	const float Share = Boss->Posture / FMath::Max(1.f, Boss->MaxPosture);
+	const auto Hold = [&](int32 What, float Seconds) { RuleMove = What; RuleMoveUntil = Now + Seconds; return What; };
+	const auto Circle = [] { return FMath::RandBool() ? 3 : 4; };
+	if (bGroggy || bRecovering) RuleMoveUntil = 0.0;
+	if (Now < RuleMoveUntil && Mask[RuleMove]) return RuleMove;
+	if (bRuleAttacked)
+	{
+		bRuleAttacked = false;
+		if (!bGroggy && !bRecovering && FMath::FRand() < CVarDuelRuleRest.GetValueOnGameThread() + (Share < 0.35f ? 0.25f : 0.f))
+		{
+			const int32 Away = Band == 0 && Mask[2] && FMath::RandBool() ? 2 : Circle();
+			if (Mask[Away]) return Hold(Away, FMath::FRandRange(0.6f, 1.2f));
+		}
+	}
+	float Weight[23] = {}, Sum = 0.f;
+	for (int32 A = 5; A < 23; ++A)
+	{
+		if (!Mask[A] || RuleReach(A) < Distance) continue;
+		const int32 Kind = A <= 7 ? 0 : A <= 11 ? 1 : A <= 17 ? 2 : A <= 19 ? 3 : 4; // starter, single, special, dodge attack, full combo
+		static const float ByBand[4][5] = {{2.f, 3.f, 0.5f, 2.f, 2.f}, {2.f, 2.5f, 1.f, 2.f, 2.5f}, {1.f, 1.f, 2.f, 2.f, 1.f}, {1.f, 1.f, 1.5f, 2.f, 1.f}};
+		Weight[A] = ByBand[Band][Kind];
+		if (bGroggy) Weight[A] *= Kind == 4 ? 4.f : 1.f;        // the longest punish
+		if (bRecovering) Weight[A] *= Kind <= 1 ? 3.f : 0.5f;   // the quickest one
+		if (Phase == 4) Weight[A] *= Kind == 2 ? 2.5f : 1.f;    // specials break a guard
+		Weight[A] /= 1.f + 2.f * RecentUse[A];
+		Sum += Weight[A];
+	}
+	if (bSwinging && Mask[3] && Band <= 1 && FMath::FRand() < 0.4f) return Hold(Circle(), 0.4f);
+	const float Chance = bGroggy || bRecovering ? 1.f : Band == 3 ? 0.35f : CVarDuelRuleAttack.GetValueOnGameThread();
+	if (Sum > 0.f && FMath::FRand() < Chance)
+	{
+		float Roll = FMath::FRand() * Sum;
+		for (int32 A = 5; A < 23; ++A)
+			if (Weight[A] > 0.f && (Roll -= Weight[A]) <= 0.f) { bRuleAttacked = true; return A; }
+	}
+	if (Band >= 2 && Mask[1]) return 1;
+	if (Mask[3] && (Sum > 0.f || !Mask[1])) return Hold(Circle(), 0.5f);
+	return Mask[1] ? 1 : 0;
+}
+
+int32 ADuelBossController::RuleDefense(float PostureShare, bool bWinded) const
+{
+	float Guard = CVarDuelRuleGuard.GetValueOnGameThread(), Dodge = CVarDuelRuleDodge.GetValueOnGameThread();
+	if (PostureShare < 0.25f && !bWinded) Swap(Guard, Dodge); // a blocked blow would break it
+	const float Roll = FMath::FRand();
+	return Roll < Guard ? 1 : !bWinded && Roll < Guard + Dodge ? FMath::RandRange(2, 4) : 0;
+}
+
+int32 ADuelBossController::RuleChain(bool bLanded) const
+{
+	// A combo that lands goes on; one that does not is cut, sometimes with a step back, more than half of the time.
+	const float Roll = FMath::FRand();
+	return bLanded || Roll < 0.45f ? 0 : Roll < 0.75f ? 1 : 2;
 }
 
 float ADuelBossController::EffectiveMixTarget() const

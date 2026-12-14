@@ -80,6 +80,10 @@ public:
 	/** Before / after learning: "untrained" plays all-zero Q tables (every decision random among the allowed actions, no
 	 *  mix-ups, no live learning); SwitchModel loads another model into the boss in the middle of a fight. */
 	static bool IsUntrained();
+	/** "rules": a hand-written boss in place of the Q tables (same attacks, speed, health and masks), to compare the learned
+	 *  one with. A map named Lvl_RuleBoss* always plays it. */
+	static bool IsRules();
+	static bool IsRulesMap(const UWorld* World);
 	static FString CurrentModel();
 	void SwitchModel(const FString& Model);
 	/** B / Shift+B: the next / previous brain of duel.BossLadder (untrained, then generations of the self-play lineage). */
@@ -159,6 +163,13 @@ private:
 	int32 BossLow() const;
 	void SampleReaction();
 	ADuelGameMode* Mode() const;
+	static float RuleReach(int32 Action);
+	int32 RuleOpening(const TArray<bool>& Mask, int32 Band);
+	int32 RuleDefense(float PostureShare, bool bWinded) const;
+	int32 RuleChain(bool bLanded) const;
+	int32 RuleMove = 0;           // a move the rules hold for a while
+	double RuleMoveUntil = 0.0;
+	bool bRuleAttacked = false;   // the last decision was an attack: maybe rest after it
 
 	TArray<float> Opening; // (4,4,10,48,23)
 	TArray<float> Defense; // (4,9,3,9,5)
