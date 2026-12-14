@@ -1,13 +1,14 @@
 """Layers downloaded game sounds into the duel's blade sounds: python mix_duel_sounds.py
 
 Run after make_duel_sounds.py (which writes the synthesized set): this replaces all of it in Saved/DuelAudio but the
-dodge, the sheathing, the end of a round and the wind. Then import_duel_sounds.py (in the editor).
+wind. Then import_duel_sounds.py (in the editor).
 
 Sources (not in git; put them in Saved/DuelAudio/src/<any folder>/<number>.wav or .mp3):
 https://mixkit.co/free-sound-effects/sword/ under the Mixkit Sound Effects Free License (video games allowed): 2160 Metallic
 sword strike, 2789 Samurai Sword Impact, 2795 Heavy sword smashes metal, 2788 Sword cutting flesh, 2796 Sword gore slash hit,
 2792 Fast sword whoosh; /war/: 2784 Drums of war. https://freesound.org/s/<number>/, all CC0: 442769 Sword Hit (the guard),
-166509 166508 166507 166506 concrete footstep 1-4.
+166509 166508 166507 166506 concrete footstep 1-4, 623710 swishing swoosh and 494797 Jacket/Cloth Rustle (the dodge), 701308 Hit reverb
+(dark) (the end of a round), 381863 Sword put-away and 155174 GunSLide (the sheathing: the blade's slide and the click).
 """
 import os
 import wave
@@ -20,7 +21,8 @@ from make_duel_sounds import SR, SWING_PEAK, at, band, blade, grains, loudness, 
 
 OUT = Path(__file__).resolve().parent.parent / "Saved" / "DuelAudio"
 IDS = {"strike": 2160, "samurai": 2789, "smash": 2795, "flesh": 2788, "gore": 2796, "whoosh": 2792, "block": 442769, "drum": 2784,
-       "step1": 166509, "step2": 166508, "step3": 166507, "step4": 166506}
+       "step1": 166509, "step2": 166508, "step3": 166507, "step4": 166506,
+       "swish": 623710, "cloth": 494797, "hall": 701308, "slide": 381863, "click": 155174}
 # Seconds into each file where the blades (or the blade and the body) meet; what comes before is its own swing.
 CONTACT = {"strike": 0.0215, "samurai": 0.1735, "smash": 0.2020, "flesh": 0.1265, "gore": 0.1060, "block": 0.0}
 
@@ -209,6 +211,19 @@ def step(n):
     return piece(name, 0.0, ratio, 0.08, 0.06)
 
 
+def layers(*parts, ratio=1.0):
+    """parts: (recording, from, to, start, level, pitch, rise, fade), in seconds; each is brought to a peak of 1 first."""
+    cuts = []
+    for name, a, b, start, level, pitch, rise, fade in parts:
+        x = repitch(load(name)[int(a * SR):int(b * SR)], pitch * ratio)
+        t = np.arange(len(x)) / SR
+        cuts.append((start, x / np.max(np.abs(x)) * level * np.minimum(1, t / rise) * np.clip((t[-1] - t) / fade, 0, 1)))
+    out = np.zeros(int(max(start + len(x) / SR for start, x in cuts) * SR) + 1)
+    for start, x in cuts:
+        at(out, start, x)
+    return out
+
+
 def finish(x, ear):
     """To a loudness of ear dBA (loudest 1/8 s); what would pass full scale is rounded off instead of clipped."""
     level = np.abs(x) > 10 ** (-58 / 20) * np.max(np.abs(x))
@@ -243,6 +258,14 @@ def build():
     for n in range(1, 7):
         sounds[f"Step_{n}"] = finish(step(n), -26)
     sounds["Round_Start"] = finish(piece("drum"), -22)
+    for i, ratio in enumerate((1.0, 0.95, 1.05)):  # the body slips away: air, clothes, the foot that pushes off
+        sounds[f"Dodge_{i + 1}"] = finish(layers(("swish", 0, 0.43, 0, 1, 0.92, 0.01, 0.1), ("cloth", 0.04, 0.33, 0.01, 0.45, 1, 0.02, 0.1),
+                                                 ("step1", 0, 0.085, 0, 0.4, 0.9, 0.002, 0.04), ratio=ratio), -19)
+    # One blow in a stone hall, over when the next round starts (3.5 s later) and cuts off what still sounds.
+    sounds["Round_Win"] = finish(layers(("hall", 0, 2.8, 0, 1, 0.8, 0.001, 1.0)), -22)
+    sounds["Round_Lose"] = finish(layers(("hall", 0, 2.3, 0, 1, 0.64, 0.001, 1.0)), -22)
+    # The blade slides home for half a second (as in the sheathing motion), then clicks shut: two contacts 50 ms apart.
+    sounds["Sheath"] = finish(reverb(rng_for("sheath"), layers(("slide", 0.28, 0.73, 0, 0.28, 1, 0.08, 0.07), ("click", 0.10, 0.41, 0.425, 1, 1, 0.004, 0.1)), 0.35, 0.06, 6000), -19.5)
     return sounds
 
 
