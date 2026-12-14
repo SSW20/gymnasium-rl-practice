@@ -9,6 +9,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
+#include "Engine/SkeletalMesh.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
@@ -241,8 +242,21 @@ static TAutoConsoleVariable<float> CVarDuelFxParryScale(TEXT("duel.FxParryScale"
 static TAutoConsoleVariable<float> CVarDuelFxGuardScale(TEXT("duel.FxGuardScale"), 0.6f, TEXT("Size of the guard sparks (a parry's sparks stay at 1)."));
 static TAutoConsoleVariable<float> CVarDuelFxHitScale(TEXT("duel.FxHitScale"), 0.4f, TEXT("Size of the hit cut."));
 
-void Prepare(ACombatCharacter& Character)
+static TAutoConsoleVariable<int32> CVarDuelSkins(TEXT("duel.Skins"), 1, TEXT("1: the boss is a samurai and the player a ninja (/Game/DuelPlay/Skins, grab3d.com, CC0; bound to the mannequin's own bones, so nothing but the look changes); 0: the mannequin. Read at spawn."));
+
+// The look only: the skin has SKM_Quinn's skeleton and reference pose, so animations, sockets, traces and root motion stay as they are.
+void Skin(ACombatCharacter& Character, bool bBoss)
 {
+	if (CVarDuelSkins.GetValueOnGameThread() == 0) return;
+	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, bBoss ? TEXT("/Game/DuelPlay/Skins/SKM_Duel_Samurai.SKM_Duel_Samurai") : TEXT("/Game/DuelPlay/Skins/SKM_Duel_Ninja.SKM_Duel_Ninja"));
+	if (!Mesh || Character.GetMesh()->GetSkeletalMeshAsset() == Mesh) return;
+	Character.GetMesh()->EmptyOverrideMaterials();
+	Character.GetMesh()->SetSkeletalMeshAsset(Mesh);
+}
+
+void Prepare(ACombatCharacter& Character, bool bBoss)
+{
+	Skin(Character, bBoss);
 	if (CVarDuelContactFx.GetValueOnGameThread() != 0)
 	{
 		Character.ParryContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_PowerUp_Burst_01.NS_Slash_PowerUp_Burst_01"));

@@ -109,6 +109,7 @@ Selector "Boss (tk23 Q-table policy)"
 | `duel.Sound` / `duel.SoundVolume` | 1 / 1 | 결투 소리 켜기(0이면 무음) / 전체 음량. 칼·명중·가드·패링·디플렉트·발소리·회피·납도·라운드 시작과 끝. 가드 자세를 잡을 때와 쓰러질 때는 소리 없음. 소리 파일은 `/Game/DuelPlay/Audio` (없으면 조용히 넘어감). 만드는 순서: `Tools/make_duel_sounds.py` → `Tools/mix_duel_sounds.py`(가드 6·패링 6·디플렉트 4·발소리 6 변주) → 에디터에서 `Tools/import_duel_sounds.py` |
 | `duel.SoundSteps` / `duel.SoundWind` | 0.9 / 0.35 | 발소리 음량 / 배경 바람 음량(0이면 없음, 레벨 시작 때 읽음) |
 | `duel.HitStop` / `duel.ParryStop` | 0.06 / 0.08 | 공격이 맞는 순간 / 패리 순간 세계를 잠깐(실시간 초) 거의 멈춤 — 타격감 (0이면 끔) |
+| `duel.Skins` | 1 | 1 = 보스는 붉은 갑옷 사무라이, 플레이어는 남색 닌자(`/Game/DuelPlay/Skins`, grab3d.com, CC0). 겉모습만 바뀌고 동작, 판정, 칼 위치는 그대로. 0 = 마네킹. 판이 시작될 때 읽음 |
 | `duel.HitWaitMax` | 0.15 | 맞음 판정 뒤 칼이 실제로 몸에 닿을 때까지 맞는 소리와 히트스톱을 기다리는 최대 시간(게임 초). 피해와 피격 동작은 그대로. 0 = 판정 즉시 |
 | `duel.VictorySheath` | 1 | 승자가 상대 사망 1초 뒤 칼을 거두는 동작 (Unarm_1) |
 | `duel.CamDeathArm` / `CamDeathPitch` | 760 / -74 | 플레이어 사망 후 카메라가 올라가 쓰러진 몸을 내려다봄 |

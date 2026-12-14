@@ -168,7 +168,7 @@ void ADuelGameMode::SpawnBoss()
 	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	Boss = GetWorld()->SpawnActor<ACombatCharacter>(Fighter, BossSpot, FRotator::ZeroRotator, Parameters);
 	if (!Boss) return;
-	DuelRules::Prepare(*Boss);
+	DuelRules::Prepare(*Boss, true);
 	Boss->bUseControllerRotationYaw = false;
 	BossBrain = GetWorld()->SpawnActor<ADuelBossController>(Parameters);
 	if (BossBrain) BossBrain->Possess(Boss);

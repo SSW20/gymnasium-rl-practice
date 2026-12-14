@@ -92,7 +92,7 @@ namespace DuelRules
 	void SetStance(ACombatCharacter& Fighter, int32 Side);
 
 	/** Root motion from montages only, animation always ticking. Call once after spawning a fighter. */
-	void Prepare(ACombatCharacter& Character);
+	void Prepare(ACombatCharacter& Character, bool bBoss = false);
 
 	/** Plays opening attack `Action` (5..22) with the training damage rules; returns the montage or null. */
 	UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate = 1.f);
