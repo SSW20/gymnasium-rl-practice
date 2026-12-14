@@ -8,6 +8,7 @@
 #include "Duel/DuelBossController.h"
 #include "Duel/DuelHUD.h"
 #include "Duel/DuelPlayerController.h"
+#include "Duel/DuelSound.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkyLight.h"
@@ -91,6 +92,7 @@ ADuelGameMode::ADuelGameMode()
 	if (Fighter.Succeeded()) DefaultPawnClass = Fighter.Class;
 	PlayerControllerClass = ADuelPlayerController::StaticClass();
 	HUDClass = ADuelHUD::StaticClass();
+	Sound = CreateDefaultSubobject<UDuelSound>(TEXT("DuelSound"));
 }
 
 void ADuelGameMode::StartPlay()
@@ -100,6 +102,7 @@ void ADuelGameMode::StartPlay()
 	int32 Port = 0;
 	bHarness = FParse::Value(FCommandLine::Get(), TEXT("BossLockstepPort="), Port) || FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	if (bHarness) return;
+	Sound->Prepare();
 	// Stream every animation the fight uses in the background now (during the fade-in), so attacks, dodges and
 	// locomotion never block the game thread with a synchronous load the first time they play.
 	if (CVarDuelPreload.GetValueOnGameThread() != 0)
@@ -168,6 +171,7 @@ void ADuelGameMode::SpawnBoss()
 	Boss->bUseControllerRotationYaw = false;
 	BossBrain = GetWorld()->SpawnActor<ADuelBossController>(Parameters);
 	if (BossBrain) BossBrain->Possess(Boss);
+	Sound->Play(TEXT("Round_Start"));
 	if (ACombatCharacter* Player = PlayerCharacter()) DuelRules::Prepare(*Player);
 	// Per-side health, posture and stamina (duel.BossStats / duel.PlayerStats: "HP,posture,stamina").
 	const auto Apply = [](ACombatCharacter* Fighter, DuelRules::FFighterLog& Log, const FString& Stats)
@@ -268,6 +272,11 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	{
 		// Fade to black over the last 0.6 s before the level reloads (the controller fades back in on possess).
 		const double Since = GetWorld()->GetTimeSeconds() - OverAt;
+		if (!bEndSound && Since > 0.6)
+		{
+			bEndSound = true;
+			Sound->Play(Player && Player->GetHealthForShowcase() > 0.f ? TEXT("Round_Win") : TEXT("Round_Lose"));
+		}
 		if (Since > 3.4 && !bFadingOut)
 		{
 			bFadingOut = true;
@@ -289,8 +298,18 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 				if (UAnimMontage* Sheath = Clip ? DuelMotion::Play(*Winner, ECombatMotion::Other, Clip, 0.3f, 0.f) : nullptr)
 				{
 					if (FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Sheath)) Playing->bEnableAutoBlendOut = false;
+					SheathSoundAt = GetWorld()->GetTimeSeconds() + 0.84; // the blade slides in from 0.85 to 1.35 s of the clip
 					UE_LOG(LogTemp, Display, TEXT("DuelVictory sheath %s"), *Winner->GetName());
 				}
+			}
+		}
+		if (SheathSoundAt > 0.0 && GetWorld()->GetTimeSeconds() >= SheathSoundAt)
+		{
+			SheathSoundAt = 0.0;
+			if (const ACombatCharacter* Winner = Player && Player->GetHealthForShowcase() > 0.f ? Player : Boss.Get())
+			{
+				const FVector At = Winner->GetMesh()->GetBoneLocation(TEXT("hand_r"));
+				Sound->Play(TEXT("Sheath"), &At);
 			}
 		}
 		if (Since > 4.0) Restart();
@@ -933,6 +952,7 @@ void ADuelGameMode::KeepSpacing()
 
 void ADuelGameMode::ClashImpact()
 {
+	if (ClashFighters[0].IsValid()) Sound->Contact(*ClashFighters[0], ClashAt, bClashParry, bClashDeflect);
 	// The blade-on-blade moment holds for a beat (deflects have their slow motion instead).
 	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
 	if (bClashDeflect || (ScenarioVar && ScenarioVar->GetInt() != 0)) return;
@@ -986,7 +1006,12 @@ void ADuelGameMode::NoteDefend(ACombatCharacter& Defender, ACombatCharacter& Att
 
 void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry, FVector& EffectAt)
 {
-	if (CVarDuelClash.GetValueOnGameThread() == 0) return;
+	const bool bDeflect = bParry && Defender.bLastParryDeflected;
+	if (bDeflect) Sound->NoteDeflect();
+	// The blow before this one was still on its way to the blades' touch: it sounds now instead of never.
+	if (ClashStart >= 0.0 && (bClashWaitCross || (bClashDeflect && ClashDelay > 0.f)) && ClashFighters[0].IsValid())
+		Sound->Contact(*ClashFighters[0], ClashAt, bClashParry, bClashDeflect);
+	if (CVarDuelClash.GetValueOnGameThread() == 0) { Sound->Contact(Defender, EffectAt, bParry, bDeflect); return; }
 	if (ClashFighters[0].Get() != &Defender || ClashFighters[1].Get() != &Attacker)
 	{
 		// Another pair (or roles swapped): let the old one go at once.
@@ -998,13 +1023,12 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 	ClashFighters[1] = &Attacker;
 	FVector Offset[2], Contact;
 	float Gap = 0.f;
-	if (!ClashOffsets(Offset, &Contact, &Gap)) { ClashStart = -1.0; return; }
-	EffectAt = Contact;
+	if (!ClashOffsets(Offset, &Contact, &Gap)) { ClashStart = -1.0; Sound->Contact(Defender, EffectAt, bParry, bDeflect); return; }
+	EffectAt = ClashAt = Contact;
 	bClashParry = bParry;
 	bClashSolved = false; // the reach is worked out after this frame's poses (the reaction clips start now)
 	ClashCutAt = -1.f;
 	bClashReleaseSeen = false;
-	const bool bDeflect = bParry && Defender.bLastParryDeflected;
 	bClashDeflect = bDeflect;
 	ClashHoldFor = bDeflect ? CVarDuelClashHoldDeflect.GetValueOnGameThread() : CVarDuelClashHold.GetValueOnGameThread();
 	ClashStart = GetWorld()->GetRealTimeSeconds();
@@ -1047,11 +1071,13 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 		}
 	}
 	KeepSpacing();
+	if (!bHarness) Sound->Update(Boss, PlayerCharacter());
 	if (ClashStart < 0.0) return;
 	if (ClashDelay > 0.f)
 	{
 		ClashDelay -= DeltaSeconds;
 		ClashStart = World->GetRealTimeSeconds();
+		if (ClashDelay <= 0.f) ClashImpact();
 		return;
 	}
 	if (bClashWaitCross)

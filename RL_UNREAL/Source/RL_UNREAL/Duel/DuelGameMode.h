@@ -8,6 +8,7 @@
 class ACombatCharacter;
 class ADuelBossController;
 class UAnimMontage;
+class UDuelSound;
 
 /**
  * Playable duel: you (third person, same moves as the boss) against the boss driven by the trained Q table through a
@@ -33,6 +34,8 @@ public:
 
 	UPROPERTY(Transient) TObjectPtr<ACombatCharacter> Boss;
 	UPROPERTY(Transient) TObjectPtr<ADuelBossController> BossBrain;
+	/** Every sound of the duel (duel.Sound). */
+	UPROPERTY() TObjectPtr<UDuelSound> Sound;
 
 	/** "" while fighting, otherwise the banner shown by the HUD. */
 	FString Banner;
@@ -59,6 +62,9 @@ private:
 	double OverAt = 0.0;
 	bool bFadingOut = false;
 	bool bSheathed = false;
+	bool bEndSound = false;
+	double SheathSoundAt = 0.0;
+	FVector ClashAt = FVector::ZeroVector; // where the blades of the running clash meet (its sound)
 	// Hit stop: a landed hit freezes the world for duel.HitStop real seconds.
 	float LastHp[2] = {-1.f, -1.f};
 	double HitStopUntil = 0.0;
