@@ -84,6 +84,8 @@ public:
 	 *  one with. A map named Lvl_RuleBoss* always plays it. */
 	static bool IsRules();
 	static bool IsRulesMap(const UWorld* World);
+	/** A map named Lvl_BlindBoss*: each round a brain of duel.BlindBrains, not shown; the player rates it after the round. */
+	static bool IsBlindMap(const UWorld* World);
 	static FString CurrentModel();
 	void SwitchModel(const FString& Model);
 	/** B / Shift+B: the next / previous brain of duel.BossLadder (untrained, then generations of the self-play lineage). */

@@ -37,11 +37,15 @@
 #include "AnimNotifyState_AttackTrace.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/PlatformFileManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 
 FString MotionLabelOf(const UAnimMontage* Montage);
 
+static TAutoConsoleVariable<int32> CVarDuelBlindAutoRate(TEXT("duel.BlindAutoRate"), 0, TEXT("Tests of the blind comparison: rate every round with this score (1-5) by itself; 0 = the player rates."));
 static TAutoConsoleVariable<int32> CVarDuelMetricPostTick(TEXT("duel.MetricPostTick"), 1,
 	TEXT("1: the transition / steady body metrics read the bones after every actor has ticked (the animation of the frame is done); 0: in the game mode's own tick, which ran before the fighters' animation and paired each pose with the next frame's time step (a 110 ms screenshot frame read as 10000-20000 m/s^2)."));
 static TAutoConsoleVariable<FString> CVarDuelBossStats(TEXT("duel.BossStats"), TEXT("7.5,15,150"), TEXT("Boss health, posture and stamina at spawn (\"HP,posture,stamina\"; the trained tables saw 5,10,100)."));
@@ -235,6 +239,7 @@ void ADuelGameMode::SpawnBoss()
 	BossBrain = GetWorld()->SpawnActor<ADuelBossController>(Parameters);
 	if (BossBrain) BossBrain->Possess(Boss);
 	Sound->Play(TEXT("Round_Start"));
+	RoundStartAt = GetWorld()->GetTimeSeconds();
 	if (ACombatCharacter* Player = PlayerCharacter()) DuelRules::Prepare(*Player);
 	// Per-side health, posture and stamina (duel.BossStats / duel.PlayerStats: "HP,posture,stamina").
 	const auto Apply = [](ACombatCharacter* Fighter, DuelRules::FFighterLog& Log, const FString& Stats)
@@ -345,6 +350,12 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		{
 			bEndSound = true;
 			Sound->Play(Player && Player->GetHealthForShowcase() > 0.f ? TEXT("Round_Win") : TEXT("Round_Lose"));
+		}
+		// Blind comparison: the level waits on the rating (the prompt comes after the banner), then fades and reloads.
+		if (AwaitingRating())
+		{
+			if (const int32 Auto = CVarDuelBlindAutoRate.GetValueOnGameThread(); Auto >= 1 && Auto <= 5 && Since > 2.5) Rate(Auto);
+			else if (Since > 3.0) { OverAt = GetWorld()->GetTimeSeconds() - 3.0; return; }
 		}
 		if (Since > 3.4 && !bFadingOut)
 		{
@@ -671,8 +682,37 @@ void ADuelGameMode::UpdateDeflect(float DeltaSeconds)
 	Settings->SetTimeDilation(SlowSaved * FMath::Lerp(Slow, 1.f, Alpha));
 }
 
+bool ADuelGameMode::AwaitingRating() const
+{
+	return bOver && Rating == 0 && !bHarness && ADuelBossController::IsBlindMap(GetWorld());
+}
+
+float ADuelGameMode::OverFor() const { return bOver ? float(GetWorld()->GetTimeSeconds() - OverAt) : 0.f; }
+
+void ADuelGameMode::Rate(int32 Score)
+{
+	if (!AwaitingRating() || Score < 1 || Score > 5 || OverFor() < 1.0f) return;
+	Rating = Score;
+	OverAt = GetWorld()->GetTimeSeconds() - 2.8; // fade out 0.6 s from now, reload 0.6 s later
+	// One row per rated round: Saved/DuelBlind/ratings.csv (Tools/duel_blind_report.py sums it up).
+	static const FString Session = FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S"));
+	static int32 RoundNumber = 0;
+	const FString File = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("DuelBlind"), TEXT("ratings.csv"));
+	const ACombatCharacter* Player = PlayerCharacter();
+	static IConsoleVariable* Auto = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.AutoPlayer"));
+	FString Row;
+	if (!FPaths::FileExists(File)) Row = TEXT("utc,session,round,brain,rating,result,boss_hp,player_hp,seconds,auto\n");
+	Row += FString::Printf(TEXT("%s,%s,%d,%s,%d,%s,%.2f,%.2f,%.1f,%d\n"), *FDateTime::UtcNow().ToIso8601(), *Session, ++RoundNumber,
+		*ADuelBossController::CurrentModel(), Score, *Banner.Replace(TEXT(" "), TEXT("_")), Boss ? Boss->GetHealthForShowcase() : 0.f,
+		Player ? Player->GetHealthForShowcase() : 0.f, float(OverAt + 2.8 - RoundStartAt), Auto ? Auto->GetInt() : 0);
+	FPlatformFileManager::Get().GetPlatformFile().CreateDirectoryTree(*FPaths::GetPath(File));
+	FFileHelper::SaveStringToFile(Row, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+	UE_LOG(LogTemp, Display, TEXT("DuelBlind rated round=%d score=%d"), RoundNumber, Score);
+}
+
 void ADuelGameMode::Restart()
 {
+	if (AwaitingRating()) return; // the rating first
 	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
 }
 

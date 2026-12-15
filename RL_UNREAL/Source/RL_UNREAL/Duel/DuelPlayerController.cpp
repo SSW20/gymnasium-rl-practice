@@ -1103,6 +1103,14 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (!Fighter || !Gm) return;
 	UpdateDrink(*Fighter); // also when a blow kills the drinker
 	FacingSpring.Observe(Fighter->GetActorRotation().Yaw, DeltaSeconds);
+	if (Gm->AwaitingRating())
+	{
+		const FKey Keys[5][2] = {{EKeys::One, EKeys::NumPadOne}, {EKeys::Two, EKeys::NumPadTwo}, {EKeys::Three, EKeys::NumPadThree},
+			{EKeys::Four, EKeys::NumPadFour}, {EKeys::Five, EKeys::NumPadFive}};
+		for (int32 K = 0; K < 5; ++K)
+			if (WasInputKeyJustPressed(Keys[K][0]) || WasInputKeyJustPressed(Keys[K][1])) Gm->Rate(K + 1);
+		return;
+	}
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
 	// B / Shift+B: the boss's next / previous brain (untrained, then generations of its self-play training), mid-fight.
 	if (WasInputKeyJustPressed(EKeys::B) && Gm->BossBrain) Gm->BossBrain->StepBrain(IsInputKeyDown(EKeys::LeftShift) ? -1 : 1);

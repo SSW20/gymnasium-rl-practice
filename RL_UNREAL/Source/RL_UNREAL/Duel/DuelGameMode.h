@@ -43,6 +43,13 @@ public:
 	FString Banner;
 	ACombatCharacter* PlayerCharacter() const;
 	void Restart();
+	/** Blind comparison: the round is over and the player has not rated the boss yet (keys 1-5). */
+	bool AwaitingRating() const;
+	void Rate(int32 Score);
+	/** The rating given this round (0 = none yet). */
+	int32 Rating = 0;
+	/** Seconds the round has been over (for the rating prompt). */
+	float OverFor() const;
 	/** Distance between the fighters as drawn (called by the HUD, after every actor has moved this frame). */
 	void NoteDrawnGap(float Gap) { ++DrawnFrames; DrawnMin = FMath::Min(DrawnMin, Gap); if (Gap < DrawnCloseLimit) ++DrawnClose; }
 	int32 DrawnFrames = 0, DrawnClose = 0;
@@ -62,6 +69,7 @@ private:
 	TArray<TWeakObjectPtr<class UNiagaraSystem>> WarmingEffects;
 	bool bOver = false;
 	double OverAt = 0.0;
+	double RoundStartAt = 0.0;
 	bool bFadingOut = false;
 	bool bSheathed = false;
 	double LoserLow = 1e6; // its head above the floor, last frame

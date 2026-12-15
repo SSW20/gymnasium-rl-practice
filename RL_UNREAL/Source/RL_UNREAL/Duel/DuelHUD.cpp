@@ -280,7 +280,8 @@ void ADuelHUD::DrawHUD()
 	// Everything is laid out for a 1280 x 720 screen and grows with it.
 	const float S = FMath::Clamp(FMath::Min(W / 1280.f, H / 720.f), 0.6f, 3.f);
 	PanelScale = FMath::Min(S, 1.25f);
-	const bool bAnalysis = CVarDuelHudAnalysis.GetValueOnGameThread() != 0;
+	const bool bBlind = ADuelBossController::IsBlindMap(GetWorld()); // nothing may tell which boss this is
+	const bool bAnalysis = CVarDuelHudAnalysis.GetValueOnGameThread() != 0 && !bBlind;
 	const float BarWidth = 440.f * S, BossX = W * 0.5f - BarWidth * 0.5f;
 	const FLinearColor Cream(0.93f, 0.88f, 0.78f);
 
@@ -308,7 +309,7 @@ void ADuelHUD::DrawHUD()
 		}
 	}
 	if (bAnalysis && Boss && Gm->BossBrain && CVarDuelShowMind.GetValueOnGameThread() != 0 && !ADuelBossController::IsRules()) MindPanel(*Gm->BossBrain, W);
-	if (Boss && Gm->BossBrain) BrainPanel(*Gm->BossBrain, W, H);
+	if (Boss && Gm->BossBrain && !bBlind) BrainPanel(*Gm->BossBrain, W, H);
 	if (Controller && Controller->bLockOn && Boss && !Gm->IsOver()) // after the fight the death camera frames the boss under the mark
 	{
 		const FVector At = Project(Boss->GetActorLocation() + FVector(0.f, 0.f, 25.f)); // on the chest
@@ -374,10 +375,11 @@ void ADuelHUD::DrawHUD()
 			TEXT("왼쪽 클릭 콤보   오른쪽 클릭 막기·패리   Space 회피   E 특수 공격   T 포션"),
 			TEXT("WASD 이동   Shift 달리기   Ctrl 앉기   G 약공격   Q 긴 콤보   1 2 3 시작기   R F 반격"),
 			TEXT("Tab 락온   V 시점   B 보스 뇌   H 분석 화면   Enter 다시 시작")};
+		static const TCHAR* BlindLine = TEXT("Tab 락온   V 시점   판이 끝나면 1~5로 점수");
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.6f * Help), W - HelpWidth - 44.f * S, H - 92.f * S, HelpWidth + 28.f * S, 76.f * S);
 		HelpWidth = 0.f;
 		for (int32 I = 0; I < 3; ++I)
-			HelpWidth = FMath::Max(HelpWidth, Label(Lines[I], W - 30.f * S, H - (85.f - 21.f * I) * S, 14.f * S, FLinearColor(Cream.R, Cream.G, Cream.B, Help), 1.f));
+			HelpWidth = FMath::Max(HelpWidth, Label(bBlind && I == 2 ? BlindLine : Lines[I], W - 30.f * S, H - (85.f - 21.f * I) * S, 14.f * S, FLinearColor(Cream.R, Cream.G, Cream.B, Help), 1.f));
 	}
 	if (!Gm->Banner.IsEmpty())
 	{
@@ -388,5 +390,24 @@ void ADuelHUD::DrawHUD()
 		for (int32 I = 0; I < 12; ++I) // a dark band that fades out to the sides
 			DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.05f), W * 0.04f * I, Y - 8.f * S, W * (1.f - 0.08f * I), Px * 1.25f + 16.f * S);
 		Label(Gm->Banner, W * 0.5f, Y, Px, bWon ? FLinearColor(1.f, 0.72f, 0.2f) : FLinearColor(0.6f, 0.02f, 0.015f), 0.5f, true);
+	}
+	if (bBlind && Gm->IsOver() && Gm->OverFor() > 1.0f)
+	{
+		// Blind comparison: how human the boss felt, on 1-5 (Saved/DuelBlind/ratings.csv).
+		const float Alpha = FMath::Clamp((Gm->OverFor() - 1.0f) / 0.4f, 0.f, 1.f);
+		const float Y = H * 0.62f, BoxW = 620.f * S, BoxH = 118.f * S;
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.7f * Alpha), W * 0.5f - BoxW * 0.5f, Y - 12.f * S, BoxW, BoxH);
+		const FLinearColor Text(Cream.R, Cream.G, Cream.B, Alpha), Dim(0.7f, 0.7f, 0.7f, Alpha), Pick(1.f, 0.75f, 0.3f, Alpha);
+		Label(TEXT("방금 보스는 얼마나 사람처럼 싸웠나요?"), W * 0.5f, Y, 20.f * S, Text, 0.5f);
+		for (int32 K = 1; K <= 5; ++K)
+		{
+			const float X = W * 0.5f + (K - 3) * 86.f * S;
+			const bool bOn = Gm->Rating == K;
+			DrawRect(bOn ? FLinearColor(1.f, 0.6f, 0.15f, 0.9f * Alpha) : FLinearColor(1.f, 1.f, 1.f, 0.12f * Alpha), X - 24.f * S, Y + 32.f * S, 48.f * S, 36.f * S);
+			Label(FString::FromInt(K), X, Y + 37.f * S, 20.f * S, bOn ? FLinearColor(0.f, 0.f, 0.f, Alpha) : Text, 0.5f);
+		}
+		Label(TEXT("기계 같음"), W * 0.5f - 2.f * 86.f * S, Y + 74.f * S, 12.f * S, Dim, 0.5f);
+		Label(TEXT("사람 같음"), W * 0.5f + 2.f * 86.f * S, Y + 74.f * S, 12.f * S, Dim, 0.5f);
+		Label(Gm->Rating ? FString::Printf(TEXT("%d점 기록했습니다"), Gm->Rating) : FString(TEXT("숫자 키 1~5")), W * 0.5f, Y + 74.f * S, 12.f * S, Gm->Rating ? Pick : Dim, 0.5f);
 	}
 }

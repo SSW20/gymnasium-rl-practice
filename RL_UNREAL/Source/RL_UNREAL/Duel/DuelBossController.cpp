@@ -146,7 +146,8 @@ namespace
 	FString GLastTrained = TEXT("mk31");
 	const TCHAR* UntrainedModel = TEXT("untrained");
 	const TCHAR* RulesModel = TEXT("rules");
-	FString GBeforeRules; // duel.BossModel before a rule-boss map set it, put back when another map starts
+	FString GBeforeRules; // duel.BossModel before a rule-boss or blind map set it, put back when another map starts
+	TArray<FString> GBlindQueue; // blind comparison: the brains of the next rounds (shuffled blocks, each brain once a block)
 	constexpr int32 OpeningValues = 4 * 4 * 10 * 48 * 23, DefenseValues = 4 * 9 * 3 * 9 * 5, MixValues = 4 * 4 * 3 * 8 * 3;
 
 	/** Path prefix of a model's tables: DuelAI/<name> (shipped with the project), else the training checkpoints. */
@@ -170,6 +171,9 @@ const FDuelAdaptMemory& ADuelBossController::Adapt() { return GAdapt; }
 bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0 && !IsUntrained() && !IsRules(); }
 bool ADuelBossController::IsUntrained() { return CVarDuelBossModel.GetValueOnGameThread() == UntrainedModel; }
 bool ADuelBossController::IsRules() { return CVarDuelBossModel.GetValueOnGameThread() == RulesModel; }
+static TAutoConsoleVariable<FString> CVarDuelBlindBrains(TEXT("duel.BlindBrains"), TEXT("rules,mk31"),
+	TEXT("Blind comparison (a map named Lvl_BlindBoss*): the brains drawn for the rounds, each once per block of rounds in a shuffled order."));
+bool ADuelBossController::IsBlindMap(const UWorld* World) { return World && World->GetMapName().Contains(TEXT("Lvl_BlindBoss")); }
 bool ADuelBossController::IsRulesMap(const UWorld* World) { return World && World->GetMapName().Contains(TEXT("Lvl_RuleBoss")); }
 FString ADuelBossController::CurrentModel() { return CVarDuelBossModel.GetValueOnGameThread(); }
 FDuelBrainStats& ADuelBossController::BrainStats(const FString& Model) { return GBrainStats.FindOrAdd(Model); }
@@ -338,7 +342,7 @@ void ADuelBossController::SwitchModel(const FString& Model)
 
 void ADuelBossController::StepBrain(int32 Direction)
 {
-	if (IsRulesMap(GetWorld())) return; // this map is the rule-based boss
+	if (IsRulesMap(GetWorld()) || IsBlindMap(GetWorld())) return; // these maps choose the boss themselves
 	const TArray<FString> Steps = Ladder();
 	if (Steps.Num() == 0) { SwitchModel(IsUntrained() ? GLastTrained : FString(UntrainedModel)); return; }
 	const int32 At = Steps.IndexOfByKey(CurrentModel());
@@ -403,7 +407,25 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	FParse::Value(FCommandLine::Get(), TEXT("BossRate="), AttackRate);
 	if (IsRulesMap(GetWorld()))
 	{
-		if (!IsRules()) { GBeforeRules = CurrentModel(); CVarDuelBossModel->Set(RulesModel, ECVF_SetByConsole); }
+		if (!IsRules()) { if (GBeforeRules.IsEmpty()) GBeforeRules = CurrentModel(); CVarDuelBossModel->Set(RulesModel, ECVF_SetByConsole); }
+	}
+	else if (IsBlindMap(GetWorld()))
+	{
+		// Blind comparison: the player is not told which brain this round has (the HUD hides every sign of it).
+		if (GBlindQueue.Num() == 0)
+		{
+			CVarDuelBlindBrains.GetValueOnGameThread().ParseIntoArray(GBlindQueue, TEXT(","));
+			for (FString& Brain : GBlindQueue) Brain.TrimStartAndEndInline();
+			GBlindQueue.RemoveAll([](const FString& Brain) { return Brain.IsEmpty(); });
+			GBlindQueue.Append(TArray<FString>(GBlindQueue)); // two of each a block
+			for (int32 I = GBlindQueue.Num() - 1; I > 0; --I) GBlindQueue.Swap(I, FMath::RandRange(0, I));
+		}
+		if (GBlindQueue.Num())
+		{
+			if (GBeforeRules.IsEmpty()) GBeforeRules = CurrentModel();
+			CVarDuelBossModel->Set(*GBlindQueue[0], ECVF_SetByConsole);
+			GBlindQueue.RemoveAt(0);
+		}
 	}
 	else if (!GBeforeRules.IsEmpty())
 	{
