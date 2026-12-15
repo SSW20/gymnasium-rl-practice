@@ -2,19 +2,20 @@
 import subprocess,sys,time,re,os,collections
 N=int(sys.argv[1]);tag=sys.argv[2];P=[]
 EXE=r"E:/Relocated/Engines/Epic/UE_5.7/Engine/Binaries/Win64/UnrealEditor.exe"
-for j in sys.argv[3:]:
+PAR=int(os.environ.get('PAR','3'))  # games at once: six filled the 12 GB card and ran at 1-2 fps, three run at ~45
+def start(j):
     name,mp,style,cv=j.split('|');log=f"E:/EL/RL_UNREAL/Saved/Logs/off_{tag}_{name}_{style}.log"
     if os.path.exists(log): os.remove(log)
     cmds=["duel.AutoPlayer 1","duel.AutoStyle "+style,"t.MaxFPS 60","r.ScreenPercentage 40","r.VSync 0"]+[c.replace('=',' ') for c in cv.split(',') if c]
     p=subprocess.Popen([EXE,"E:/EL/RL_UNREAL/RL_UNREAL.uproject",mp,"-game","-RenderOffscreen","-unattended","-nosound","-nosplash","-windowed","-ResX=640","-ResY=360","-abslog="+log,"-ExecCmds="+",".join(cmds)])
-    P.append((name,style,log,p)); print(name,style,p.pid,flush=True)
+    print(name,style,p.pid,flush=True); return (name,style,log,p,time.time())
 def read(l): return open(l,encoding='utf-8',errors='ignore').read() if os.path.exists(l) else ''
-t0=time.time();open_=list(P)
-while open_ and time.time()-t0<float(os.environ.get('MAXS','1500')):
+todo=list(sys.argv[3:]);open_=[]
+while todo or open_:
+    while todo and len(open_)<PAR: x=start(todo.pop(0)); P.append(x[:4]); open_.append(x)
     time.sleep(3)
     for x in list(open_):
-        if len(re.findall('Display: DuelResult',read(x[2])))>=N or x[3].poll() is not None: x[3].kill(); open_.remove(x)
-for x in open_: x[3].kill()
+        if len(re.findall('Display: DuelResult',read(x[2])))>=N or x[3].poll() is not None or time.time()-x[4]>float(os.environ.get('MAXS','1500')): x[3].kill(); x[3].wait(); open_.remove(x)
 for name,style,log,p in P:
     s=read(log);rs=re.findall(r'Display: DuelResult (\w+) (?:\w+ )?boss=([\d.]+) player=([\d.]+)',s)
     b=re.findall(r'brainstats brain=(\S+) (.*)',s)
