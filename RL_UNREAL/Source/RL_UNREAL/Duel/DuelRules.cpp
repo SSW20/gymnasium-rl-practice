@@ -440,7 +440,7 @@ float CooldownLeft(const UWorld* World, const FFighterLog& Log, int32 Action)
 }
 
 static TAutoConsoleVariable<int32> CVarDuelStamina(TEXT("duel.Stamina"), 1, TEXT("1: stamina for the player (attacks, dodges, running and blocked blows spend it); 0 off."));
-static TAutoConsoleVariable<int32> CVarDuelBossStamina(TEXT("duel.BossStamina"), 1,
+static TAutoConsoleVariable<int32> CVarDuelBossStamina(TEXT("duel.BossStamina"), 0,
 	TEXT("1: the boss has stamina too (with duel.Stamina): without enough its table picks a move instead of an attack or a dodge."));
 static TAutoConsoleVariable<FString> CVarDuelStaminaAttack(TEXT("duel.StaminaAttack"), TEXT("14,12,22,14,20"),
 	TEXT("Stamina an attack costs by kind: combo starter (1 2 3), light, special (SP), counter (R F), full combo (Q)."));
