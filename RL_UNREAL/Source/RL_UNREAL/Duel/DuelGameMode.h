@@ -8,6 +8,7 @@
 class ACombatCharacter;
 class ADuelBossController;
 class UAnimMontage;
+class UDuelSound;
 
 /**
  * Playable duel: you (third person, same moves as the boss) against the boss driven by the trained Q table through a
@@ -19,6 +20,10 @@ class ADuelGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
 public:
+	/** The fighter's sword, from the guard to the tip (world). */
+	static bool Blade(const ACombatCharacter& Fighter, FVector& Base, FVector& Tip);
+	/** The fight is decided (banner shown, restart pending). */
+	bool IsOver() const { return bOver; }
 	ADuelGameMode();
 
 	virtual void StartPlay() override;
@@ -31,15 +36,28 @@ public:
 
 	UPROPERTY(Transient) TObjectPtr<ACombatCharacter> Boss;
 	UPROPERTY(Transient) TObjectPtr<ADuelBossController> BossBrain;
+	/** Every sound of the duel (duel.Sound). */
+	UPROPERTY() TObjectPtr<UDuelSound> Sound;
 
 	/** "" while fighting, otherwise the banner shown by the HUD. */
 	FString Banner;
 	ACombatCharacter* PlayerCharacter() const;
 	void Restart();
+	/** Blind comparison: the round is over and the player has not rated the boss yet (keys 1-5). */
+	bool AwaitingRating() const;
+	void Rate(int32 Score);
+	/** The rating given this round (0 = none yet). */
+	int32 Rating = 0;
+	/** Seconds the round has been over (for the rating prompt). */
+	float OverFor() const;
 	/** Distance between the fighters as drawn (called by the HUD, after every actor has moved this frame). */
 	void NoteDrawnGap(float Gap) { ++DrawnFrames; DrawnMin = FMath::Min(DrawnMin, Gap); if (Gap < DrawnCloseLimit) ++DrawnClose; }
 	int32 DrawnFrames = 0, DrawnClose = 0;
 	float DrawnMin = 1e9f, DrawnCloseLimit = 70.f;
+	/** Closest the two bodies (pelvis / spine_03 / head, 2D) came, frames under duel.BodyGap before the push, pushes. */
+	float BodyMin = 1e9f;
+	int32 BodyPushes = 0;
+	double BodyCloseLogged = -1.0;
 
 private:
 	bool bHarness = false;
@@ -51,8 +69,13 @@ private:
 	TArray<TWeakObjectPtr<class UNiagaraSystem>> WarmingEffects;
 	bool bOver = false;
 	double OverAt = 0.0;
+	double RoundStartAt = 0.0;
 	bool bFadingOut = false;
 	bool bSheathed = false;
+	double LoserLow = 1e6; // its head above the floor, last frame
+	bool bEndSound = false;
+	double SheathSoundAt = 0.0;
+	FVector ClashAt = FVector::ZeroVector; // where the blades of the running clash meet (its sound)
 	// Hit stop: a landed hit freezes the world for duel.HitStop real seconds.
 	float LastHp[2] = {-1.f, -1.f};
 	double HitStopUntil = 0.0;
@@ -60,6 +83,12 @@ private:
 	float SavedDilation = 1.f;
 	bool bHitStopping = false;
 	void UpdateHitStop(ACombatCharacter* Player);
+	// A blow that landed, until its blade gets to the body: the rules take the hit up to ~0.14 s before it is seen to touch.
+	float BlowSize[2] = {0.f, 0.f}; // by victim (boss, player); 0 = none under way
+	float BlowLeft[2] = {0.f, 0.f};
+	float BlowLast[2] = {0.f, 0.f};
+	void UpdateBlows(float DeltaSeconds);
+	void BlowLands(int32 Who);
 public:
 	/** Freezes the world (8% speed) for Seconds of real time; used for landed hits and parries. */
 	void TriggerHitStop(float Seconds);
@@ -99,10 +128,15 @@ private:
 	FVector ClashApplied[2] = {FVector::ZeroVector, FVector::ZeroVector}; // world offset the hands got last frame
 	FVector ClashLocal[2] = {FVector::ZeroVector, FVector::ZeroVector}; // the clash offsets in each fighter's mesh space
 	bool bClashSolved = false;
+	TWeakObjectPtr<UAnimMontage> ClashMontages[2]; // what each fighter played when the release began
+	bool bClashReleaseSeen = false;
+	float ClashCutAt = -1.f; // real seconds into the clash when one of them switched to another motion (-1: not yet)
 	float ClashDelay = 0.f; // game seconds before the arms start to reach
 	/** Parry / guard: the contact fires when the blade touches the defender's body, the blades cross ~0.1 s later. The arms,
 	 *  the hit stop wait for that (natural gap stops shrinking), at most duel.ClashWaitMax game seconds. */
 	bool bClashWaitCross = false;
+	bool bClashSoundDue = false; // the arms are still reaching for the blades' touch
+	void ClashSound();
 	float ClashWaitLeft = 0.f, ClashWaitLast = 0.f, ClashWaited = 0.f;
 	double ClashStart = -1.0; // real seconds
 	float ClashHoldFor = 0.f;
@@ -120,6 +154,8 @@ private:
 	float SlowDilation = 1.f;
 	bool bSlowing = false;
 	void SpawnScenery();
+	/** The temple yard (duel.Garden); false when it is off or missing. */
+	bool SpawnGarden();
 	void SpawnBoss();
 
 	/** Measurements for tuning the animations (logged as "DuelMetric ..."): hit windows that whiff, turning pops. */
@@ -129,6 +165,7 @@ private:
 		int32 Window = -1;
 		float TargetHp = 0.f;
 		float TargetPosture = 0.f;
+		int32 TargetParries = 0;
 		float MinDistance = 0.f;
 		float WindowEnd = 0.f;
 		float LastPosition = 0.f;
@@ -157,6 +194,7 @@ private:
 		// over the 0.3 s after the active montage changes vs. every other frame (pops = unexplained jolts).
 		FVector Bones[3][2];
 		int32 BoneFrames = 0;
+		float BoneDelta = 0.f; // delta time between the two stored frames
 		TWeakObjectPtr<UAnimMontage> LastActive;
 		int32 LastLoco = 0; // base-pose locomotion mode (duel AnimBP)
 		bool bHadActive = false;
@@ -171,7 +209,7 @@ private:
 	void FlushTransition(FTurnTrack& Track, const TCHAR* Who);
 	FWindowTrack BossWindow, PlayerWindow;
 	FTurnTrack BossTurn, PlayerTurn;
-	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {}, Cut[2] = {};
+	int32 Windows[2] = {}, Hits[2] = {}, Guarded[2] = {}, Whiffs[2] = {}, Dodged[2] = {}, Cut[2] = {}, Parried[2] = {};
 	double NextSummary = 0.0;
 	double LastFrameReal = 0.0;
 	int32 Hitches = 0;

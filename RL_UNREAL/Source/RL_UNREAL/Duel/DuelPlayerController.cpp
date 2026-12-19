@@ -1,4 +1,10 @@
 #include "Duel/DuelPlayerController.h"
+
+#include "Duel/DuelSound.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/SkeletalMesh.h"
+#include "Components/StaticMeshComponent.h"
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Camera/PlayerCameraManager.h"
@@ -9,7 +15,9 @@
 #include "Camera/CameraComponent.h"
 #include "CombatCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Duel/DuelGameMode.h"
+#include "Duel/DuelBossController.h"
 #include "Duel/DuelRules.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -25,6 +33,10 @@
 using namespace DuelRules;
 
 static TAutoConsoleVariable<int32> CVarDuelAutoPlayer(TEXT("duel.AutoPlayer"), 0, TEXT("1: a scripted test player drives the player's fighter in the playable duel."));
+static TAutoConsoleVariable<float> CVarDuelAutoReaderLead(TEXT("duel.AutoReaderLead"), 0.13f,
+	TEXT("Parry reader (duel.AutoStyle 2): presses this many seconds before the hit it reads from the wind-up (+-0.03 s). The blade meets ~0.07 s before the montage's hit time, and the player's parry window is duel.PlayerParryWindow (0.16 s)."));
+static TAutoConsoleVariable<int32> CVarDuelAutoStyle(TEXT("duel.AutoStyle"), 0,
+	TEXT("How the autopilot player (duel.AutoPlayer 1) fights: 0 reactive (guards 55% / dodges 30% of the boss's blows, attacks now and then); 1 counter-puncher (guards 90% of the blows and strikes 0.02-0.1 s after the boss's attack ends in range, attacks on its own only after 2 s without a boss attack - the training's turtle / punisher); 2 parry reader (no guard or dodge: once per blow it reads the wind-up and presses a parry timed to the clip's normal tempo, counters a parry at once; a delay or feint makes it parry air and leaves it open 0.4 s; attacks only to counter or after 1.5 s without a boss attack - the training's parry reader)."));
 static TAutoConsoleVariable<int32> CVarDuelScenario(TEXT("duel.Scenario"), 0, TEXT("Test scenario for the playable duel (see ADuelPlayerController::RunScenario)."));
 static TAutoConsoleVariable<float> CVarDuelScenarioSlomo(TEXT("duel.ScenarioSlomo"), 0.25f, TEXT("Time dilation while a test scenario runs (slow motion for frame-by-frame screenshots)."));
 static TAutoConsoleVariable<float> CVarDuelCamArm(TEXT("duel.CamArm"), 340.f, TEXT("Camera boom length (was 480; closer per the user)."));
@@ -32,10 +44,19 @@ static TAutoConsoleVariable<float> CVarDuelCamHeight(TEXT("duel.CamHeight"), 35.
 static TAutoConsoleVariable<float> CVarDuelCamSide(TEXT("duel.CamSide"), 60.f, TEXT("Camera socket shoulder offset."));
 static TAutoConsoleVariable<float> CVarDuelCamPitch(TEXT("duel.CamPitch"), -24.f, TEXT("Lock-on camera pitch (was -34, from higher up)."));
 static TAutoConsoleVariable<float> CVarDuelCamLead(TEXT("duel.CamLead"), 0.f, TEXT("0..1: lock-on camera aims this fraction of the way from the player to the boss in pitch (frames both)."));
+static TAutoConsoleVariable<float> CVarDuelCamFrameWidth(TEXT("duel.CamFrameWidth"), 30.f,
+	TEXT("Lock-on framing: half-width (cm, with a margin) each fighter takes on screen. Close in, the camera looked along the line from the player to the boss, so the boss stood right behind the player's back; the view turns (up to duel.CamFrameMax deg, the boss to the right) until the two are this far apart. 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelCamFrameMax(TEXT("duel.CamFrameMax"), 30.f, TEXT("Most the lock-on framing turns the view off the line to the boss (deg)."));
 static TAutoConsoleVariable<float> CVarDuelCamCloseFollow(TEXT("duel.CamCloseFollow"), 1.5f, TEXT("Lock-on camera follow speed when the fighters are within 80 cm (7 beyond 160 cm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeathArm(TEXT("duel.CamDeathArm"), 760.f, TEXT("Camera arm length after the player dies."));
+static TAutoConsoleVariable<int32> CVarDuelPlayerTurnInPlace(TEXT("duel.PlayerTurnInPlace"), 1,
+	TEXT("1: locked on and standing, the player turns with the turn-in-place clips (feet step round) when the boss is duel.PlayerTurnMin off the facing, instead of pivoting on the spot."));
+static TAutoConsoleVariable<float> CVarDuelPlayerTurnMin(TEXT("duel.PlayerTurnMin"), 30.f, TEXT("Facing error (degrees) from which a standing, locked-on player steps round with a turn clip."));
+static TAutoConsoleVariable<float> CVarDuelPlayerTurnClipRate(TEXT("duel.PlayerTurnClipRate"), 1.4f, TEXT("Play rate of the player's turn-in-place clips."));
 static TAutoConsoleVariable<float> CVarDuelPlayerRecoveryCancel(TEXT("duel.PlayerRecoveryCancel"), 0.35f,
 	TEXT("Montage seconds after an attack's last hit window from which the player can cut the rest (attack, dodge, guard, move); -1 = never (training)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerDodgeCancel(TEXT("duel.PlayerDodgeCancel"), 0.6f,
+	TEXT("Share of a dodge clip (L/R 1.0 s, back 1.67 s; invulnerable 0.15-0.4 s) after which the player can cut its sliding tail (attack, dodge, guard, move); -1 = never."));
 static TAutoConsoleVariable<float> CVarDuelClickComboGrace(TEXT("duel.ClickComboGrace"), 0.1f,
 	TEXT("Left-click combo: montage seconds after a blow's hit window during which a click still carries on to the next blow; then the combo stops."));
 static TAutoConsoleVariable<float> CVarDuelClickComboBlend(TEXT("duel.ClickComboBlend"), 0.35f, TEXT("Left-click combo: blend out when it stops after a blow (s)."));
@@ -44,11 +65,19 @@ static TAutoConsoleVariable<float> CVarDuelInputBuffer(TEXT("duel.InputBuffer"),
 static TAutoConsoleVariable<float> CVarDuelParryMotionLock(TEXT("duel.ParryMotionLock"), 0.35f,
 	TEXT("Montage seconds of the player's parry motion before an attack or dodge may cut it (a guard / re-parry may at any time)."));
 static TAutoConsoleVariable<int32> CVarDuelSnapEvery(TEXT("duel.SnapEvery"), 3, TEXT("Frames between queued screenshots (scenarios, duel.SnapTransitions)."));
+static TAutoConsoleVariable<int32> CVarDuelScenarioSnaps(TEXT("duel.ScenarioSnaps"), 1,
+	TEXT("0: test scenarios queue no screenshots (each is a ~110 ms hitch, and the metrics skip frames that long, so a one-frame pose flip inside one went unseen)."));
 static TAutoConsoleVariable<int32> CVarDuelSnapTransitions(TEXT("duel.SnapTransitions"), 0,
 	TEXT("Inspection: screenshots taken from the start of every motion transition (0 = off; pair with duel.FixedStep and duel.SnapEvery 1-2)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeflectArm(TEXT("duel.CamDeflectArm"), 250.f, TEXT("Camera arm length during a deflect (normal duel.CamArm)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeflectYaw(TEXT("duel.CamDeflectYaw"), 70.f, TEXT("Degrees the deflect camera swings around the clash (side-on view of both fighters)."));
 static TAutoConsoleVariable<float> CVarDuelCamDeflectPitch(TEXT("duel.CamDeflectPitch"), -6.f, TEXT("Camera pitch during a deflect."));
+static TAutoConsoleVariable<int32> CVarDuelCamDeflectCentre(TEXT("duel.CamDeflectCentre"), 1,
+	TEXT("The deflect shot turns about the clash itself; it turned about the boom's own mount, 70 cm above it, so the camera looked over the fighters' heads and they sat at the bottom edge, feet out of the frame (0 = old)."));
+static TAutoConsoleVariable<int32> CVarDuelCamMountFollowsView(TEXT("duel.CamMountFollowsView"), 1,
+	TEXT("The camera boom is mounted 40 cm right of the body, so every turn of the body (a turn in place, a dodge, a hit) swung the whole view around it, up to 80 cm; the mount stays on the view's right instead (0 = on the body)."));
+static TAutoConsoleVariable<float> CVarDuelCamLagMax(TEXT("duel.CamLagMax"), 30.f,
+	TEXT("Most the camera trails the player (cm). Unlimited, a dodge toward the camera (about 9 m/s) brought it 90 cm closer and dropped the player to the bottom edge of the screen (0 = unlimited)."));
 static TAutoConsoleVariable<float> CVarDuelHitEscape(TEXT("duel.HitEscape"), 0.25f,
 	TEXT("Montage seconds of the player's hit reaction (about 1 s) after which a dodge or a guard cuts it, so a combo's next hit can be evaded (-1 = never)."));
 static TAutoConsoleVariable<float> CVarDuelDeflectMotionLock(TEXT("duel.DeflectMotionLock"), 0.7f,
@@ -57,6 +86,12 @@ static TAutoConsoleVariable<float> CVarDuelCamDeathPitch(TEXT("duel.CamDeathPitc
 static TAutoConsoleVariable<float> CVarDuelScenarioLead(TEXT("duel.ScenarioLead"), 0.10f, TEXT("Scenario 5: seconds before the boss's hit the player presses the guard (0.10 = parry; 0.6 = plain block)."));
 static TAutoConsoleVariable<int32> CVarDuelScenarioStance(TEXT("duel.ScenarioStance"), -1, TEXT("Scenario 5 with duel.Stance: the guard side the player takes before each block (0 right, 1 left, 2 the blow's side; -1 untouched)."));
 static TAutoConsoleVariable<int32> CVarDuelDeathWho(TEXT("duel.DeathWho"), 0, TEXT("Scenario 6: 0 the boss dies, 1 the player dies, 2 the player dies from a blow from behind."));
+static TAutoConsoleVariable<float> CVarDuelScenarioDodgeBreak(TEXT("duel.ScenarioDodgeBreak"), -1.f,
+	TEXT("Scenario 7 with duel.DeathWho 1: the player dodges (back, left, right in turn) and loses all posture this many seconds into the dodge clip; -1 = standing."));
+static TAutoConsoleVariable<int32> CVarDuelScenarioDodgeBlow(TEXT("duel.ScenarioDodgeBlow"), 0,
+	TEXT("With duel.ScenarioDodgeBreak: 1 the dodging player takes a light blow from the boss (a hit reaction) instead of losing all posture."));
+static TAutoConsoleVariable<float> CVarDuelScenarioDodgeFromHit(TEXT("duel.ScenarioDodgeFromHit"), -1.f,
+	TEXT("With duel.ScenarioDodgeBreak: the player first takes a light blow and dodges out of its hit reaction this many seconds later (a hit escape); -1 = dodges from the stance."));
 static TAutoConsoleVariable<float> CVarDuelPlayerSnapSmooth(TEXT("duel.PlayerSnapSmooth"), 0.18f, TEXT("Seconds the player's mesh takes to catch up with the instant turn toward the boss when an action starts (0 = the mesh snaps too)."));
 static TAutoConsoleVariable<int32> CVarDuelPlayerReachAssist(TEXT("duel.PlayerReachAssist"), 1,
 	TEXT("1: the player's attacks home in during the wind-up before each hit window: an eased slide toward the boss down to duel.PlayerReach and a turn onto it (only within duel.PlayerAssistRange)."));
@@ -65,6 +100,7 @@ static TAutoConsoleVariable<float> CVarDuelPlayerAssistSpeed(TEXT("duel.PlayerAs
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistMax(TEXT("duel.PlayerAssistMax"), 90.f, TEXT("Most the player's attack homing slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistLead(TEXT("duel.PlayerAssistLead"), 0.3f, TEXT("Montage seconds before a hit window where the player's attack homing starts."));
 static TAutoConsoleVariable<float> CVarDuelPlayerAssistRange(TEXT("duel.PlayerAssistRange"), 380.f, TEXT("Beyond this distance (cm) the player's attacks do not home in."));
+static TAutoConsoleVariable<float> CVarDuelAutoPotion(TEXT("duel.AutoPotion"), 0.f, TEXT("The test player drinks a potion below this share of its health (0 = never)."));
 static TAutoConsoleVariable<int32> CVarDuelFirstPerson(TEXT("duel.FirstPerson"), 0, TEXT("1: first-person view from the player's eyes (V toggles it); 0: third person."));
 static TAutoConsoleVariable<float> CVarDuelFPHeadFollow(TEXT("duel.FPHeadFollow"), 1.0f,
 	TEXT("First person (full body): 0..1, how far the eye follows the head bone through the clips (0 = a steady point above the capsule at head height). Below 1 the eye ended inside the body in dodges."));
@@ -159,6 +195,7 @@ bool ADuelPlayerController::CanCancel(ACombatCharacter& Fighter) const
 	if (!Gm || Fighter.GetHealthForShowcase() <= 0.f || Fighter.bGroggy) return false;
 	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+	if (InDodgeTail(Fighter)) return true;
 	// The parry motion (duel.ParryMode 1) shows its sword beat, then any action may cut its follow-through.
 	if (Fighter.IsParryReaction(Active))
 		return Instance->Montage_GetPosition(Active) >= (Fighter.bLastParryDeflected
@@ -183,6 +220,30 @@ bool ADuelPlayerController::InRecovery(ACombatCharacter& Fighter) const
 	const FFighterLog& Log = Gm->PlayerLog;
 	if (!Active || Active != Log.Attack.Get() || Log.ChainEnds.IsEmpty()) return false;
 	return Instance->Montage_GetPosition(Active) >= Log.ChainEnds.Last() + Cancel;
+}
+
+bool ADuelPlayerController::InDodgeTail(ACombatCharacter& Fighter) const
+{
+	// A dodge slides on 0.6 s (sideways) to 1.3 s (back) past its invulnerability and used to swallow every input to its
+	// end; from duel.PlayerDodgeCancel of the clip (84-91% of its distance covered) any action or movement cuts the rest.
+	const float Cut = CVarDuelPlayerDodgeCancel.GetValueOnGameThread();
+	if (Cut < 0.f || Fighter.bGroggy || Fighter.GetHealthForShowcase() <= 0.f) return false;
+	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	const UAnimMontage* Active = Instance ? Fighter.ActionMontage(Instance) : nullptr;
+	return Fighter.IsDodgeMontage(Active) && Instance->Montage_GetPosition(Active) >= Cut * Active->GetPlayLength();
+}
+
+void ADuelPlayerController::StopCancelled(ACombatCharacter& Fighter, float BlendOut)
+{
+	// What a cancel cuts: the attack, or the dodge's tail (a guard does not start over a playing action).
+	if (ADuelGameMode* Gm = Mode()) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), BlendOut);
+	const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+	const UAnimMontage* Active = Instance ? Fighter.ActionMontage(Instance) : nullptr;
+	if (Fighter.IsDodgeMontage(Active))
+	{
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric dodgecut at=%.2f of=%.2f"), Instance->Montage_GetPosition(Active), Active->GetPlayLength());
+		DuelMotion::Stop(Fighter, const_cast<UAnimMontage*>(Active), BlendOut, true);
+	}
 }
 
 void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSeconds)
@@ -214,6 +275,41 @@ void ADuelPlayerController::FaceBoss(ACombatCharacter& Fighter, float DeltaSecon
 		}
 	}
 	else Fighter.SetActorRotation(FRotator(0.f, FacingSpring.Step(Fighter.GetActorRotation().Yaw, Direction.Rotation().Yaw, DeltaSeconds, Rate), 0.f));
+}
+
+void ADuelPlayerController::UpdateTurnInPlace(ACombatCharacter& Fighter, bool bMoving)
+{
+	// The facing spring alone pivots the standing body on its feet (60-80 deg in 0.3-0.6 s while the boss circles or
+	// dodges); like the boss (duel.BossTurnInPlace) a turn clip steps the feet round while the spring keeps the aim.
+	UAnimInstance* Instance = Anim(Fighter);
+	ADuelGameMode* Gm = Mode();
+	if (!Instance || !Gm || !Gm->Boss) return;
+	const FVector ToBoss = (Gm->Boss->GetActorLocation() - Fighter.GetActorLocation()).GetSafeNormal2D();
+	const float Error = ToBoss.IsNearlyZero() ? 0.f : FRotator::NormalizeAxis(ToBoss.Rotation().Yaw - Fighter.GetActorRotation().Yaw);
+	const bool bCrouch = KeyDown(EKeys::LeftControl) || KeyDown(EKeys::C);
+	UAnimMontage* Turning = Fighter.TurnInPlaceMontage.Get();
+	if (Turning && !Instance->Montage_IsActive(Turning)) { Fighter.TurnInPlaceMontage.Reset(); Turning = nullptr; }
+	if (Turning)
+	{
+		const FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Turning);
+		if (Playing && !Playing->IsStopped() && (bMoving || bCrouch || !bLockOn || Fighter.IsDefending() || FMath::Abs(Error) < 10.f || FMath::Sign(Error) != TurnSign))
+		{
+			DuelMotion::Stop(Fighter, Turning, bMoving ? 0.2f : 0.3f);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace who=player end=%.0f moving=%d"), Error, bMoving ? 1 : 0);
+		}
+		return;
+	}
+	if (CVarDuelPlayerTurnInPlace.GetValueOnGameThread() == 0 || !bLockOn || bMoving || bCrouch || Fighter.IsDefending() || Fighter.bGroggy
+		|| FMath::Abs(Error) < CVarDuelPlayerTurnMin.GetValueOnGameThread() || Instance->GetCurrentActiveMontage()) return;
+	const TCHAR* Clip = Error > 0.f ? (Error > 135.f ? TEXT("TurnR180") : TEXT("TurnR90")) : (Error < -135.f ? TEXT("TurnL180") : TEXT("TurnL90"));
+	const FString Name = FString::Printf(TEXT("GhostSamurai_APose_%s_Root"), Clip);
+	UAnimSequenceBase* Sequence = LoadObject<UAnimSequenceBase>(nullptr,
+		*FString::Printf(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Movement/%s.%s"), *Name, *Name));
+	UAnimMontage* Montage = Sequence ? DuelMotion::Play(Fighter, ECombatMotion::Locomotion, Sequence, 0.2f, 0.3f, CVarDuelPlayerTurnClipRate.GetValueOnGameThread()) : nullptr;
+	if (!Montage) return;
+	Fighter.TurnInPlaceMontage = Montage;
+	TurnSign = FMath::Sign(Error);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric turninplace who=player clip=%s error=%.0f"), Clip, Error);
 }
 
 void ADuelPlayerController::SmoothMeshYaw(ACombatCharacter& Fighter, float DeltaSeconds)
@@ -250,11 +346,13 @@ bool ADuelPlayerController::KeyPressed(const FKey& Key) const
 
 void ADuelPlayerController::Snap(const FString& Name)
 {
+	if (CVarDuelScenario.GetValueOnGameThread() != 0 && CVarDuelScenarioSnaps.GetValueOnGameThread() == 0) return;
 	SnapQueue.Add(Name);
 }
 
 void ADuelPlayerController::SnapBurst(const FString& Prefix, int32 Count, int32 Every, bool bPreempt, AActor* Subject)
 {
+	if (CVarDuelScenario.GetValueOnGameThread() != 0 && CVarDuelScenarioSnaps.GetValueOnGameThread() == 0) return;
 	if (bPreempt) SnapQueue.Reset();
 	if (!SnapQueue.IsEmpty()) return;
 	SnapInterval = Every;
@@ -285,6 +383,8 @@ void ADuelPlayerController::FlushSnaps()
 	if (SnapQueue.IsEmpty()) SnapInterval = 0;
 	LastSnapFrame = GFrameCounter;
 }
+
+FString MotionLabelOf(const UAnimMontage* Montage); // DuelGameMode.cpp
 
 void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenario)
 {
@@ -469,11 +569,34 @@ void ADuelPlayerController::RunScenario(ACombatCharacter& Fighter, int32 Scenari
 		if (!Boss) return;
 		ACombatCharacter* Victim = CVarDuelDeathWho.GetValueOnGameThread() ? &Fighter : Boss;
 		const int32 Round = int32(T / 4.0);
-		if (Round > ScenarioStep && FMath::Fmod(T, 4.0) >= 0.5 && !Victim->bGroggy)
+		const float DodgeBreak = CVarDuelScenarioDodgeBreak.GetValueOnGameThread();
+		const bool bDodgeFirst = DodgeBreak >= 0.f && Victim == &Fighter;
+		if (Round > ScenarioStep && FMath::Fmod(T, 4.0) >= 0.5 && !Victim->bGroggy && (!bDodgeFirst || CanAct(Fighter)))
 		{
 			ScenarioStep = Round;
 			SnapOrigin = StepT0 = Now;
-			Victim->ExtraPostureLoss(100000.f);
+			if (bDodgeFirst && CVarDuelScenarioDodgeFromHit.GetValueOnGameThread() >= 0.f)
+			{
+				static_cast<ICombatDamageable&>(Fighter).ApplyDamage(0.01f, Boss, Fighter.GetActorLocation() + Boss->GetActorForwardVector() * -30.f, FVector::ZeroVector);
+				ScenarioPressAt = Now + CVarDuelScenarioDodgeFromHit.GetValueOnGameThread();
+			}
+			else if (bDodgeFirst) ScenarioPressAt = Now;
+			else Victim->ExtraPostureLoss(100000.f);
+		}
+		static const FKey* DodgeKeys[3] = {nullptr, &EKeys::A, &EKeys::D};
+		if (ScenarioPressAt >= 0.0 && Now >= ScenarioPressAt) { AutoPressed.Add(EKeys::SpaceBar); ScenarioBreakAt = Now; ScenarioPressAt = -1.0; }
+		if (bDodgeFirst && ScenarioStep >= 0 && DodgeKeys[ScenarioStep % 3] && ScenarioBreakAt >= 0.0 && Now - ScenarioBreakAt < 0.2) AutoDown.Add(*DodgeKeys[ScenarioStep % 3]);
+		const UAnimInstance* Instance = Fighter.GetMesh()->GetAnimInstance();
+		const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+		if (ScenarioBreakAt >= 0.0 && (Now >= ScenarioBreakAt + 1.0 || (Fighter.IsDodgeMontage(Active) && Instance->Montage_GetPosition(Active) >= DodgeBreak)))
+		{
+			ScenarioBreakAt = -1.0;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric scenariobreak montage=%s at=%.2f pelvis=%.0f"), *MotionLabelOf(Active), Active ? Instance->Montage_GetPosition(Active) : -1.f,
+				Fighter.GetMesh()->GetSocketLocation(TEXT("pelvis")).Z - Fighter.GetActorLocation().Z + Fighter.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			if (CVarDuelScenarioDodgeBlow.GetValueOnGameThread() != 0) // the duel's knockback: a 250 cm/s shove away from the attacker
+				static_cast<ICombatDamageable&>(Fighter).ApplyDamage(0.01f, Boss, Fighter.GetActorLocation() + Boss->GetActorForwardVector() * -30.f,
+					(Fighter.GetActorLocation() - Boss->GetActorLocation()).GetSafeNormal2D() * 250.f);
+			else Fighter.ExtraPostureLoss(100000.f);
 		}
 		if (ScenarioStep >= 0 && Now >= StepT0 && Now - SnapOrigin < 2.2)
 		{
@@ -493,32 +616,117 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 	const double Now = GetWorld()->GetTimeSeconds();
 	const float Distance = FVector::Dist2D(Boss->GetActorLocation(), Fighter.GetActorLocation());
 
+	const int32 Style = FMath::Clamp(CVarDuelAutoStyle.GetValueOnGameThread(), 0, 2);
 	// The boss's next hit, in seconds, like a player reading the wind-up.
 	float TimeToHit = 99.f, TimeToHitEnd = 0.f;
+	float ReaderTime = -1.f; // the parry reader's estimate: seconds to the next hit at the clip's normal tempo
+	int32 HitOrdinal = -1;
+	bool bBossAttacking = false;
 	if (UAnimInstance* BossAnim = Anim(*Boss))
 	{
 		const UAnimMontage* Active = BossAnim->GetCurrentActiveMontage();
 		if (Active && Active == Gm->BossLog.Attack.Get())
 		{
+			bBossAttacking = true;
 			const float Position = BossAnim->Montage_GetPosition(Active);
-			const float Rate = FMath::Max(0.05f, BossAnim->Montage_GetPlayRate(Active) * Active->RateScale);
+			const float PlayRate = BossAnim->Montage_GetPlayRate(Active);
+			const float Rate = FMath::Max(0.05f, PlayRate * Active->RateScale);
 			float HitEnd = 0.f;
-			const float Hit = UpcomingHit(Active, Position, nullptr, &HitEnd);
+			const float Hit = UpcomingHit(Active, Position, &HitOrdinal, &HitEnd);
 			if (Hit > 0.f)
 			{
 				TimeToHit = FMath::Max(0.f, Hit - Position) / Rate;
 				TimeToHitEnd = FMath::Max(0.f, HitEnd - Position) / Rate;
+				// A held wind-up (a delay or feint plays at ~0.06) still looks like the normal swing to the reader.
+				ReaderTime = FMath::Max(0.f, Hit - Position) / FMath::Max(0.05f, (PlayRate > 0.5f ? PlayRate : 1.f) * Active->RateScale);
 			}
 		}
 	}
+	if (bBossAttacking) AutoBossSeenAt = Now;
+	if (bBossAttacking && !bAutoBossWasAttacking) AutoDecidedOrdinal = -1;
+	// The counter-puncher strikes the moment the boss's attack ends (or is cut) in range.
+	if (Style == 1 && bAutoBossWasAttacking && !bBossAttacking && Distance < 230.f && AutoCounterAt < 0.0)
+		AutoCounterAt = Now + AutoRandom.FRandRange(0.02f, 0.10f);
+	bAutoBossWasAttacking = bBossAttacking;
 
-	if (TimeToHit < 0.5f && Distance < 300.f && Now >= AutoGuardUntil)
+	if (Style == 2)
+	{
+		// Parry reader: judge the last press (did it parry?), then commit to this blow's press from the wind-up.
+		if (AutoReaderCheckAt >= 0.0 && Now >= AutoReaderCheckAt)
+		{
+			AutoReaderCheckAt = -1.0;
+			if (Fighter.DuelParries == AutoReaderParries && !Fighter.IsDefending())
+			{
+				// The press never came out (still in a hit reaction or an attack): no parry, no whiff.
+				AutoReaderHoldUntil = -1.0;
+				UE_LOG(LogTemp, Display, TEXT("DuelAuto reader blocked"));
+			}
+			else if (Fighter.DuelParries == AutoReaderParries)
+			{
+				AutoReaderHoldUntil = -1.0;
+				AutoReaderOpenUntil = Now + 0.4;
+				++AutoReaderWhiffs;
+				UE_LOG(LogTemp, Display, TEXT("DuelAuto reader whiff=%d caught=%d"), AutoReaderWhiffs, AutoReaderCatches);
+			}
+			else
+			{
+				AutoReaderHoldUntil = -1.0;
+				AutoCounterAt = Now + 0.05;
+				++AutoReaderCatches;
+				UE_LOG(LogTemp, Display, TEXT("DuelAuto reader caught=%d whiff=%d"), AutoReaderCatches, AutoReaderWhiffs);
+			}
+		}
+		if (AutoReaderPressAt >= 0.0 && Now >= AutoReaderPressAt)
+		{
+			AutoReaderPressAt = -1.0;
+			if (Now >= AutoReaderOpenUntil)
+			{
+				// Pressed and held: the held guard comes out as soon as the fighter can act (or escape a hit reaction).
+				if (Fighter.IsDefending()) Fighter.ReleaseDefense();
+				AutoPressed.Add(EKeys::RightMouseButton);
+				AutoDown.Add(EKeys::RightMouseButton);
+				AutoReaderHoldUntil = Now + 0.45;
+				AutoReaderCheckAt = Now + 0.15;
+				AutoReaderParries = Fighter.DuelParries;
+				return;
+			}
+		}
+		if (bBossAttacking && Distance < 300.f && AutoReaderPressAt < 0.0 && AutoReaderCheckAt < 0.0 && Now >= AutoReaderOpenUntil
+			&& ReaderTime > 0.f && ReaderTime < 0.30f && HitOrdinal != AutoDecidedOrdinal)
+		{
+			AutoDecidedOrdinal = HitOrdinal;
+			AutoReaderPressAt = Now + FMath::Max(0.0, ReaderTime - CVarDuelAutoReaderLead.GetValueOnGameThread() + AutoRandom.FRandRange(-0.03f, 0.03f));
+			UE_LOG(LogTemp, Display, TEXT("DuelAuto reader commit in=%.2f real=%.2f dist=%.0f blow=%d canact=%d"), ReaderTime, TimeToHit, Distance, HitOrdinal, CanAct(Fighter));
+		}
+		if (Now < AutoReaderHoldUntil) { AutoDown.Add(EKeys::RightMouseButton); return; }
+	}
+
+	// A counter (after the boss's attack, or after a parry): mash the attack until it comes out (0.35 s at most).
+	if (AutoCounterAt >= 0.0 && Now >= AutoCounterAt)
+	{
+		AutoCounterAt = -1.0;
+		AutoCounterUntil = Now + 0.35;
+		AutoGuardUntil = -1.0;
+		AutoReaderHoldUntil = -1.0;
+		AutoMoveKeys.Reset();
+		++AutoCounters;
+		UE_LOG(LogTemp, Display, TEXT("DuelAuto counter style=%d n=%d dist=%.0f"), Style, AutoCounters, Distance);
+	}
+	if (Now < AutoCounterUntil)
+	{
+		const UAnimInstance* Own = Anim(Fighter);
+		if (Own && Own->GetCurrentActiveMontage() && Own->GetCurrentActiveMontage() == Gm->PlayerLog.Attack.Get()) AutoCounterUntil = -1.0;
+		else { AutoPressed.Add(EKeys::LeftMouseButton); return; }
+	}
+
+	if (Style != 2 && TimeToHit < 0.5f && Distance < 300.f && Now >= AutoGuardUntil)
 	{
 		if (AutoReactAt < 0.0)
 		{
 			AutoReactAt = Now + AutoRandom.FRandRange(0.10f, 0.22f);
 			const float Roll = AutoRandom.FRand();
-			AutoChoice = Roll < 0.55f ? 1 : Roll < 0.85f ? 2 : 0; // 1 guard, 2 dodge, 0 eat it
+			// 1 guard, 2 dodge, 0 eat it (the counter-puncher guards nearly everything and answers when it ends).
+			AutoChoice = Style == 1 ? (Roll < 0.9f ? 1 : Roll < 0.95f ? 2 : 0) : (Roll < 0.55f ? 1 : Roll < 0.85f ? 2 : 0);
 			UE_LOG(LogTemp, Display, TEXT("DuelAuto threat in %.2fs dist=%.0f choice=%d canact=%d"), TimeToHit, Distance, AutoChoice, CanAct(Fighter));
 		}
 		if (Now >= AutoReactAt && AutoChoice != 0)
@@ -544,6 +752,8 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 
 	// Left-click combo: usually click on to the next blow (about 70% of blows).
 	if (ClickCombo.IsValid() && !bClickComboNext && AutoRandom.FRand() < 0.05f) AutoPressed.Add(EKeys::LeftMouseButton);
+	// The parry reader is open (no guard, no attack) for a moment after parrying air.
+	if (Style == 2 && Now < AutoReaderOpenUntil) { for (const FKey& Key : AutoMoveKeys) AutoDown.Add(Key); return; }
 	if (Now < AutoGuardUntil)
 	{
 		AutoDown.Add(EKeys::RightMouseButton);
@@ -565,7 +775,8 @@ void ADuelPlayerController::RunAutoPilot(ACombatCharacter& Fighter)
 			AutoMoveUntil = Now + 0.4;
 		}
 		else if (Distance < 110.f) { AutoMoveKeys = {EKeys::S}; AutoMoveUntil = Now + 0.4; }
-		else if (Roll < 0.42f && TimeToHit > 1.f)
+		// Counter-puncher and parry reader wait for the boss: they open only after 2 / 1.5 s without a boss attack.
+		else if (Roll < 0.42f && TimeToHit > 1.f && (Style == 0 || Now - AutoBossSeenAt > (Style == 1 ? 2.0 : 1.5)))
 		{
 			const float Pick = AutoRandom.FRand();
 			const FKey Key = Pick < 0.45f ? EKeys::LeftMouseButton : Pick < 0.7f ? EKeys::E : Pick < 0.8f ? EKeys::One
@@ -703,7 +914,7 @@ bool ADuelPlayerController::Attack(ACombatCharacter& Fighter, int32 Action)
 		LastActionText = TEXT("Out of stamina");
 		return false;
 	}
-	if (bCancel) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
+	if (bCancel) StopCancelled(Fighter, 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
@@ -724,7 +935,7 @@ void ADuelPlayerController::Guard(ACombatCharacter& Fighter)
 	// Mid parry motion the guard can be re-pressed at once to parry the attack's next hit too.
 	const bool bReParry = Fighter.IsParryReaction(Fighter.ActionMontage(Anim(Fighter))) && !Fighter.bLastParryDeflected;
 	if (!CanAct(Fighter) && !bCancel && !bReParry && !EscapeHit(Fighter)) return;
-	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
+	if (bCancel) StopCancelled(Fighter, 0.2f);
 	FaceBoss(Fighter);
 	if (Fighter.PressDefense())
 	{
@@ -744,7 +955,7 @@ bool ADuelPlayerController::Dodge(ACombatCharacter& Fighter, int32 Direction)
 		LastActionText = TEXT("Out of stamina");
 		return false;
 	}
-	if (bCancel && Gm) DuelMotion::Stop(Fighter, Gm->PlayerLog.Attack.Get(), 0.2f);
+	if (bCancel) StopCancelled(Fighter, 0.2f);
 	Fighter.ReleaseDefense();
 	bGuardHeld = false;
 	FaceBoss(Fighter);
@@ -812,7 +1023,8 @@ bool ADuelPlayerController::UpdateLocomotion(ACombatCharacter& Fighter, float Fo
 		// the facing (the guard walk used to play forward whatever the direction).
 		if (bLockOn || bDefending)
 		{
-			Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw - Fighter.GetActorRotation().Yaw);
+			// Locked on, input is relative to the line to the boss, not the framing turn of the view (duel.CamFrameWidth).
+			Relative = FRotator::NormalizeAxis(InputYaw + GetControlRotation().Yaw + (bLockOn ? CamFrameYaw : 0.f) - Fighter.GetActorRotation().Yaw);
 			Dir = (FMath::RoundToInt(Relative / 45.f) + 8) % 8;
 		}
 		else
@@ -889,12 +1101,30 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	ACombatCharacter* Fighter = Cast<ACombatCharacter>(GetPawn());
 	ADuelGameMode* Gm = Mode();
 	if (!Fighter || !Gm) return;
+	UpdateDrink(*Fighter); // also when a blow kills the drinker
 	FacingSpring.Observe(Fighter->GetActorRotation().Yaw, DeltaSeconds);
+	if (Gm->AwaitingRating())
+	{
+		const FKey Keys[5][2] = {{EKeys::One, EKeys::NumPadOne}, {EKeys::Two, EKeys::NumPadTwo}, {EKeys::Three, EKeys::NumPadThree},
+			{EKeys::Four, EKeys::NumPadFour}, {EKeys::Five, EKeys::NumPadFive}};
+		for (int32 K = 0; K < 5; ++K)
+			if (WasInputKeyJustPressed(Keys[K][0]) || WasInputKeyJustPressed(Keys[K][1])) Gm->Rate(K + 1);
+		return;
+	}
 	if (WasInputKeyJustPressed(EKeys::Enter)) { Gm->Restart(); return; }
+	// B / Shift+B: the boss's next / previous brain (untrained, then generations of its self-play training), mid-fight.
+	if (WasInputKeyJustPressed(EKeys::B) && Gm->BossBrain) Gm->BossBrain->StepBrain(IsInputKeyDown(EKeys::LeftShift) ? -1 : 1);
+	// H: the analysis view of the HUD (duel.HudAnalysis).
+	if (WasInputKeyJustPressed(EKeys::H))
+		if (IConsoleVariable* Analysis = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.HudAnalysis"))) Analysis->Set(Analysis->GetInt() != 0 ? 0 : 1, ECVF_SetByConsole);
 	const int32 Scenario = CVarDuelScenario.GetValueOnGameThread();
 	bAuto = Scenario != 0 || CVarDuelAutoPlayer.GetValueOnGameThread() != 0;
 	if (Scenario != 0) RunScenario(*Fighter, Scenario);
-	else if (bAuto) RunAutoPilot(*Fighter);
+	else if (bAuto)
+	{
+		RunAutoPilot(*Fighter);
+		if (Fighter->GetHealthForShowcase() < CVarDuelAutoPotion.GetValueOnGameThread() * Fighter->GetDuelMaxHP()) AutoPressed.Add(EKeys::T);
+	}
 	FlushSnaps();
 	SmoothMeshYaw(*Fighter, DeltaSeconds);
 	// BeginPlay of the combat character resets the boom to a close 100 cm camera after possession, so keep the over-the-shoulder view every frame.
@@ -915,15 +1145,21 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	{
 		// Dead: the camera rises and backs off so the body, which falls under the shoulder camera, stays in view.
 		const float Arm = bDead ? CVarDuelCamDeathArm.GetValueOnGameThread() : CVarDuelCamArm.GetValueOnGameThread();
+		if (MountBoom.Get() != Boom) { MountBoom = Boom; BoomMount = Boom->GetRelativeLocation(); BoomSeenAt = GetWorld()->GetTimeSeconds(); }
 		// The swing to the side leads and the close-in follows (closing in first put the player's back across the frame).
+		// A new fighter's boom starts at the character's own 100 cm: placed at once, not zoomed out through the fade-in.
 		if (Cine > 0.f) Boom->TargetArmLength = FMath::Lerp(Arm, CVarDuelCamDeflectArm.GetValueOnGameThread(), Cine * Cine);
+		else if (GetWorld()->GetTimeSeconds() - BoomSeenAt < 0.5) Boom->TargetArmLength = Arm;
 		else Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, Arm, DeltaSeconds, bDead ? 1.5f : 6.f);
 		// The shoulder offset is in the camera's frame: looking down at the body it would push the body to the bottom edge
 		// (under the HUD), so it eases out when dead and the body is centred.
 		const FVector Shoulder(0.f, CVarDuelCamSide.GetValueOnGameThread(), CVarDuelCamHeight.GetValueOnGameThread());
 		Boom->SocketOffset = bDead ? FMath::VInterpTo(Boom->SocketOffset, FVector::ZeroVector, DeltaSeconds, 1.5f)
 			: FMath::Lerp(Shoulder, FVector(0.f, 0.f, 10.f), Cine);
-		if (!bDead) Boom->TargetOffset = (Gm->DeflectFocus() - Fighter->GetActorLocation()) * Cine;
+		if (!bDead) Boom->TargetOffset = (Gm->DeflectFocus() - (CVarDuelCamDeflectCentre.GetValueOnGameThread() != 0 ? Boom->GetComponentLocation() : Fighter->GetActorLocation())) * Cine;
+		Boom->CameraLagMaxDistance = FMath::Max(0.f, CVarDuelCamLagMax.GetValueOnGameThread());
+		const FRotator BodyYaw(0.f, Fighter->GetActorRotation().Yaw, 0.f), ViewYaw(0.f, GetControlRotation().Yaw, 0.f);
+		Boom->SetRelativeLocation(CVarDuelCamMountFollowsView.GetValueOnGameThread() != 0 ? BodyYaw.UnrotateVector(ViewYaw.RotateVector(BoomMount)) : BoomMount);
 		// A fast camera move smears the shot with motion blur: hold it down while the deflect camera moves.
 		if (UCameraComponent* View = Fighter->GetFollowCamera())
 		{
@@ -969,6 +1205,25 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 				const FVector Aim = Gm->Boss->GetActorLocation() + FVector(0.f, 0.f, CVarDuelFPAimHeight.GetValueOnGameThread()) - PlayerCameraManager->GetCameraLocation();
 				Target.Pitch = FMath::Clamp(Aim.Rotation().Pitch, -40.f, 30.f);
 			}
+		// Framing: the shoulder camera put the boss almost straight behind the player (both left of centre, 3 deg apart at
+		// 1.4 m). Turn the view left until the boss stands clear to the right: on screen the player is atan(Side / Arm) left
+		// of centre whatever the turn; solve the turn Phi that puts the boss Sep further right (a few fixed-point steps).
+		float Phi = 0.f;
+		const float Width = CVarDuelCamFrameWidth.GetValueOnGameThread();
+		if (!bFirst && Width > 0.f)
+			if (const USpringArmComponent* Boom = Fighter->GetCameraBoom())
+			{
+				const float Arm = FMath::Max(50.f, Boom->TargetArmLength), Side = CVarDuelCamSide.GetValueOnGameThread();
+				const float D = FMath::Max(1.f, float(Delta.Size2D()));
+				const float Sep = FMath::Atan(Width / Arm) + FMath::Atan(Width / (D + Arm));
+				const float TanB = FMath::Tan(Sep - FMath::Atan2(Side, Arm));
+				const float Max = FMath::DegreesToRadians(CVarDuelCamFrameMax.GetValueOnGameThread());
+				for (int32 Step = 0; Step < 4; ++Step)
+					Phi = FMath::Asin(FMath::Clamp((TanB * (D * FMath::Cos(Phi) + Arm) + Side) / D, -1.f, FMath::Sin(Max)));
+				Phi = FMath::Clamp(FMath::RadiansToDegrees(Phi), 0.f, CVarDuelCamFrameMax.GetValueOnGameThread());
+			}
+		CamFrameYaw = FMath::FInterpTo(CamFrameYaw, Phi, DeltaSeconds, 3.f);
+		Target.Yaw -= CamFrameYaw;
 		// When the boss is right on top of the player (dash-through attacks pass through), the lock direction flips by up
 		// to 180 degrees in a few frames; follow slowly there so the camera does not whip around.
 		const float Follow = FMath::GetMappedRangeValueClamped(FVector2f(80.f, 160.f), FVector2f(CVarDuelCamCloseFollow.GetValueOnGameThread(), 7.f), float(Delta.Size2D()));
@@ -1014,12 +1269,14 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	const bool bMoveKey = KeyDown(EKeys::W) || KeyDown(EKeys::A) || KeyDown(EKeys::S) || KeyDown(EKeys::D);
 	if (bMoveKey && !CanAct(*Fighter) && InRecovery(*Fighter) && DuelMotion::Settled(*Fighter))
 		DuelMotion::Stop(*Fighter, Gm->PlayerLog.Attack.Get(), 0.25f);
+	else if (bMoveKey && InDodgeTail(*Fighter)) StopCancelled(*Fighter, 0.3f);
 	if (CanAct(*Fighter))
 	{
 		const float Forward = (KeyDown(EKeys::W) ? 1.f : 0.f) - (KeyDown(EKeys::S) ? 1.f : 0.f);
 		const float Right = (KeyDown(EKeys::D) ? 1.f : 0.f) - (KeyDown(EKeys::A) ? 1.f : 0.f);
 		FacingSpring.StopAssist();
 		if (bLockOn) FaceBoss(*Fighter, DeltaSeconds);
+		UpdateTurnInPlace(*Fighter, Forward != 0.f || Right != 0.f);
 		const bool bAnimated = UpdateLocomotion(*Fighter, Forward, Right);
 		if (!bAnimated && !Fighter->IsDefending() && (Forward != 0.f || Right != 0.f)) Fighter->DoMove(Right, Forward);
 		FVector Location = Fighter->GetActorLocation();
@@ -1052,6 +1309,7 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 		Fighter->ReleaseDefense();
 	}
 
+	if (KeyPressed(EKeys::T)) Drink(*Fighter);
 	FlushBufferedPress(*Fighter);
 	if (KeyPressed(EKeys::SpaceBar)) Dodge(*Fighter, KeyDown(EKeys::A) ? 1 : KeyDown(EKeys::D) ? 2 : 0);
 
@@ -1061,10 +1319,8 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::E))
 	{
 		// Heavy: the next special attack in the cycle that is not cooling down (duel.SPCooldown).
-		ADuelGameMode* Duel = Mode();
-		int32 Skip = 0;
-		while (Duel && Skip < 5 && CooldownLeft(GetWorld(), Duel->PlayerLog, 12 + (HeavyIndex + Skip) % 6) > 0.f) ++Skip;
-		if (Attack(*Fighter, 12 + (HeavyIndex + Skip) % 6)) HeavyIndex += Skip + 1;
+		const int32 Special = NextSpecial();
+		if (Attack(*Fighter, Special)) HeavyIndex = Special - 12 + 1;
 	}
 	if (KeyPressed(EKeys::Q)) { Attack(*Fighter, 20 + (ComboIndex++ % 3)); }
 	if (KeyPressed(EKeys::One)) Attack(*Fighter, 5);
@@ -1072,6 +1328,120 @@ void ADuelPlayerController::PlayerTick(float DeltaSeconds)
 	if (KeyPressed(EKeys::Three)) Attack(*Fighter, 7);
 	if (KeyPressed(EKeys::R)) Attack(*Fighter, 18);
 	if (KeyPressed(EKeys::F)) Attack(*Fighter, 19);
+}
+
+namespace
+{
+constexpr float DrinkMouth = 0.45f, DrinkSwallow = 0.8f; // seconds into AS_Duel_Drink (Tools/make_duel_drink.py)
+}
+
+void ADuelPlayerController::Drink(ACombatCharacter& Fighter)
+{
+	ADuelGameMode* Gm = Mode();
+	if (!Gm || Gm->IsOver() || !CanAct(Fighter)) return;
+	if (Gm->PlayerLog.Potions <= 0) { LastActionText = TEXT("No potions left"); return; }
+	if (Fighter.GetHealthForShowcase() >= Fighter.GetDuelMaxHP() - 0.01f) { LastActionText = TEXT("Health is full"); return; }
+	UAnimSequenceBase* Clip = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/DuelPlay/AS_Duel_Drink.AS_Duel_Drink"));
+	if (!Clip) return;
+	Fighter.ReleaseDefense();
+	bGuardHeld = false;
+	DrinkMontage = DuelMotion::Play(Fighter, ECombatMotion::Other, Clip, 0.15f, 0.2f);
+	if (!DrinkMontage) return;
+	bSwallowed = bDrinkSound = false;
+	LastActionText = TEXT("Potion");
+	if (!Gourd && Fighter.GetMesh())
+	{
+		// A gourd along the thumb side of the fist: two bulbs, a red cord between them, and the neck toward the mouth.
+		USkeletalMeshComponent* Body = Fighter.GetMesh();
+		const FReferenceSkeleton& Bones = Body->GetSkeletalMeshAsset()->GetRefSkeleton();
+		const auto InHand = [&Bones](const TCHAR* Bone) // reference position of a finger bone in the hand's space
+		{
+			FTransform At = FTransform::Identity;
+			const int32 Hand = Bones.FindBoneIndex(TEXT("hand_l"));
+			for (int32 I = Bones.FindBoneIndex(Bone); I != INDEX_NONE && I != Hand; I = Bones.GetParentIndex(I)) At = At * Bones.GetRefBonePose()[I];
+			return At.GetLocation();
+		};
+		const FVector Along = InHand(TEXT("middle_01_l")).GetSafeNormal();
+		const FVector Neck = FVector::VectorPlaneProject(InHand(TEXT("index_01_l")) - InHand(TEXT("pinky_01_l")), Along).GetSafeNormal();
+		const FVector Palm = -FVector::CrossProduct(Along, Neck);
+		Gourd = NewObject<USceneComponent>(&Fighter);
+		Gourd->SetupAttachment(Body, TEXT("hand_l"));
+		Gourd->RegisterComponent();
+		Gourd->SetRelativeLocationAndRotation(Along * 8.5 + Palm * 3.5, FRotationMatrix::MakeFromZX(Neck, Along).Rotator());
+		UMaterialInterface* Flat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/DuelPlay/Garden/M_GardenFlat.M_GardenFlat"));
+		const auto Part = [&](const TCHAR* Shape, double Z, const FVector& Size, const FLinearColor& Color)
+		{
+			UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(&Fighter);
+			Piece->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"), Shape, Shape)));
+			Piece->SetupAttachment(Gourd);
+			Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Piece->SetRelativeLocation(FVector(0, 0, Z));
+			Piece->SetRelativeScale3D(Size / 100.0);
+			Piece->RegisterComponent();
+			if (UMaterialInstanceDynamic* Paint = Flat ? Piece->CreateDynamicMaterialInstance(0, Flat) : nullptr)
+			{
+				Paint->SetVectorParameterValue(TEXT("Tint"), Color);
+				Paint->SetScalarParameterValue(TEXT("Rough"), 0.4f);
+			}
+		};
+		const FLinearColor Skin(0.36f, 0.13f, 0.035f), Cord(0.45f, 0.02f, 0.015f);
+		Part(TEXT("Sphere"), -3.5, FVector(10.5, 10.5, 10.5), Skin);
+		Part(TEXT("Sphere"), 4.0, FVector(7, 7, 7), Skin);
+		Part(TEXT("Cylinder"), 1.4, FVector(5.4, 5.4, 1.2), Cord);
+		Part(TEXT("Cylinder"), 8.5, FVector(2.2, 2.2, 5), Skin);
+	}
+	if (Gourd)
+	{
+		// First person shows arms of its own (DuelFPArms): the gourd goes into the hand that is seen.
+		USceneComponent* Hand = Fighter.GetMesh();
+		if (CVarDuelFirstPerson.GetValueOnGameThread() != 0)
+			if (USceneComponent* Arms = FindObjectFast<USceneComponent>(&Fighter, TEXT("FPArms"))) Hand = Arms;
+		Gourd->AttachToComponent(Hand, FAttachmentTransformRules::KeepRelativeTransform, TEXT("hand_l"));
+		Gourd->SetVisibility(true, true);
+	}
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric potion start hp=%.2f left=%d"), Fighter.GetHealthForShowcase(), Gm->PlayerLog.Potions);
+}
+
+void ADuelPlayerController::UpdateDrink(ACombatCharacter& Fighter)
+{
+	ADuelGameMode* Gm = Mode();
+	if (!DrinkMontage || !Gm) return;
+	const UAnimInstance* Instance = DuelRules::Anim(Fighter);
+	const bool bPlaying = Instance && Instance->Montage_IsPlaying(DrinkMontage) && Fighter.GetHealthForShowcase() > 0.f;
+	const float At = bPlaying ? Instance->Montage_GetPosition(DrinkMontage) : 0.f;
+	if (!bDrinkSound && At >= DrinkMouth)
+	{
+		bDrinkSound = true;
+		const FVector Head = Fighter.GetMesh()->GetBoneLocation(TEXT("head"));
+		if (Gm->Sound) Gm->Sound->Play(TEXT("Drink"), &Head);
+	}
+	if (!bSwallowed && At >= DrinkSwallow)
+	{
+		bSwallowed = true;
+		--Gm->PlayerLog.Potions;
+		static IConsoleVariable* Heal = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.PotionHeal"));
+		Gm->PlayerLog.HealLeft = (Heal ? Heal->GetFloat() : 0.4f) * Fighter.GetDuelMaxHP();
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric potion drunk hp=%.2f left=%d"), Fighter.GetHealthForShowcase(), Gm->PlayerLog.Potions);
+	}
+	if (bPlaying) return;
+	if (!bSwallowed) UE_LOG(LogTemp, Display, TEXT("DuelMetric potion interrupted left=%d"), Gm->PlayerLog.Potions);
+	DrinkMontage = nullptr;
+	if (Gourd) Gourd->SetVisibility(false, true);
+}
+
+float ADuelPlayerController::DrinkShare() const
+{
+	const ACombatCharacter* Fighter = Cast<ACombatCharacter>(GetPawn());
+	const UAnimInstance* Instance = Fighter && DrinkMontage && !bSwallowed ? Fighter->GetMesh()->GetAnimInstance() : nullptr;
+	return Instance && Instance->Montage_IsPlaying(DrinkMontage) ? Instance->Montage_GetPosition(DrinkMontage) / DrinkSwallow : -1.f;
+}
+
+int32 ADuelPlayerController::NextSpecial() const
+{
+	const ADuelGameMode* Duel = GetWorld() ? Cast<ADuelGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+	int32 Skip = 0;
+	while (Duel && Skip < 5 && CooldownLeft(GetWorld(), Duel->PlayerLog, 12 + (HeavyIndex + Skip) % 6) > 0.f) ++Skip;
+	return 12 + (HeavyIndex + Skip) % 6;
 }
 
 void ADuelPlayerController::UpdateFirstPerson(ACombatCharacter& Fighter, bool bFirst, float DeltaSeconds)

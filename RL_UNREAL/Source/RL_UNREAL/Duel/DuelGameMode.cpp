@@ -1,5 +1,8 @@
 #include "Duel/DuelGameMode.h"
 
+#include "Misc/PackageName.h"
+#include "Engine/LevelStreamingDynamic.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "CombatCharacter.h"
@@ -8,6 +11,8 @@
 #include "Duel/DuelBossController.h"
 #include "Duel/DuelHUD.h"
 #include "Duel/DuelPlayerController.h"
+#include "Duel/DuelSound.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkyLight.h"
@@ -19,6 +24,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
+#include "NiagaraParameterCollection.h"
+#include "Engine/PostProcessVolume.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -30,11 +37,25 @@
 #include "AnimNotifyState_AttackTrace.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/PlatformFileManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 
+FString MotionLabelOf(const UAnimMontage* Montage);
+
+static TAutoConsoleVariable<int32> CVarDuelBlindAutoRate(TEXT("duel.BlindAutoRate"), 0, TEXT("Tests of the blind comparison: rate every round with this score (1-5) by itself; 0 = the player rates."));
+static TAutoConsoleVariable<int32> CVarDuelMetricPostTick(TEXT("duel.MetricPostTick"), 1,
+	TEXT("1: the transition / steady body metrics read the bones after every actor has ticked (the animation of the frame is done); 0: in the game mode's own tick, which ran before the fighters' animation and paired each pose with the next frame's time step (a 110 ms screenshot frame read as 10000-20000 m/s^2)."));
 static TAutoConsoleVariable<FString> CVarDuelBossStats(TEXT("duel.BossStats"), TEXT("7.5,15,150"), TEXT("Boss health, posture and stamina at spawn (\"HP,posture,stamina\"; the trained tables saw 5,10,100)."));
+static TAutoConsoleVariable<int32> CVarDuelPotions(TEXT("duel.Potions"), 5, TEXT("Potions the player has each round (T drinks one). Read when the boss spawns."));
 static TAutoConsoleVariable<FString> CVarDuelPlayerStats(TEXT("duel.PlayerStats"), TEXT("4,8,80"), TEXT("Player health, posture and stamina at spawn (\"HP,posture,stamina\")."));
+static TAutoConsoleVariable<int32> CVarDuelGarden(TEXT("duel.Garden"), 1, TEXT("1: the duel takes place in a temple yard at sunset (/Game/DuelPlay/Lvl_DuelGarden; Poly Haven materials, CC0); 0: the bare floor. Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelGardenSun(TEXT("duel.GardenSun"), 6.f, TEXT("Strength of the garden's low sun. Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelGardenSky(TEXT("duel.GardenSky"), 2.4f, TEXT("Strength of the garden's light from the sky (how bright the shadows are). Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelGardenExposure(TEXT("duel.GardenExposure"), 0.3f, TEXT("Brightness of the garden's picture in stops (0 = the camera's own). Read when the level starts."));
+static TAutoConsoleVariable<float> CVarDuelFxHue(TEXT("duel.FxHue"), 0.575f, TEXT("Hue shift of every slash, spark and flash: 0 = the bundle's blue, 0.5 yellow, 0.575 orange, 0.65 red. Read when the level starts."));
 static TAutoConsoleVariable<int32> CVarDuelGod(TEXT("duel.God"), 0, TEXT("1: both fighters keep full health and posture (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelGodPosture(TEXT("duel.GodPosture"), 1, TEXT("With duel.God: 1 refill posture too; 0 health only (posture breaks and deflects still happen)."));
 static TAutoConsoleVariable<float> CVarDuelFixedStep(TEXT("duel.FixedStep"), 0.f,
@@ -42,9 +63,12 @@ static TAutoConsoleVariable<float> CVarDuelFixedStep(TEXT("duel.FixedStep"), 0.f
 // Transition numbers run on across rounds (the game mode is recreated with the level), so screenshot names stay unique.
 static int32 GTransitionCount = 0;
 static TAutoConsoleVariable<float> CVarDuelHitStop(TEXT("duel.HitStop"), 0.06f, TEXT("Real seconds the world nearly freezes when a hit lands (0 = off)."));
+static TAutoConsoleVariable<int32> CVarDuelScenarioHitStop(TEXT("duel.ScenarioHitStop"), 0, TEXT("1: hit stops also during test scenarios (duel.Scenario; off so their screenshots keep their timing)."));
 static TAutoConsoleVariable<int32> CVarDuelVictorySheath(TEXT("duel.VictorySheath"), 1, TEXT("1: the winner sheathes the katana (Unarm_1) a second after the kill."));
 static TAutoConsoleVariable<int32> CVarDuelPreload(TEXT("duel.Preload"), 1, TEXT("1: stream all duel animations asynchronously when the level starts (no blocking loads mid-fight)."));
-static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 100.f, TEXT("Minimum distance kept between the two fighters (cm, capsule centres, 0 = off; was 75: the bodies overlapped)."));
+static TAutoConsoleVariable<float> CVarDuelBodyGap(TEXT("duel.BodyGap"), 60.f,
+	TEXT("Minimum distance kept between the two bodies (cm, 2D, closest of pelvis / spine_03 / head of each): lunges and hit recoils lean the torso past the capsule, so at duel.MinGap the bodies still went through each other. 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelMinGap(TEXT("duel.MinGap"), 115.f, TEXT("Minimum distance kept between the two fighters (cm, capsule centres, 0 = off; was 75, then 100: the leaning bodies still overlapped, closest torso bones 23-37 cm; at 115 / spacing 135: 42 cm)."));
 static TAutoConsoleVariable<FString> CVarDuelPostureLossScale(TEXT("duel.PostureLossScale"), TEXT("0.5,1"),
 	TEXT("Posture loss multiplier \"boss,player\": every posture loss (hit, guarded blow, parried attack) of that fighter is multiplied by it. Read when the boss spawns."));
 #include "Animation/AnimMontage.h"
@@ -84,6 +108,7 @@ ADuelGameMode::ADuelGameMode()
 	if (Fighter.Succeeded()) DefaultPawnClass = Fighter.Class;
 	PlayerControllerClass = ADuelPlayerController::StaticClass();
 	HUDClass = ADuelHUD::StaticClass();
+	Sound = CreateDefaultSubobject<UDuelSound>(TEXT("DuelSound"));
 }
 
 void ADuelGameMode::StartPlay()
@@ -93,6 +118,7 @@ void ADuelGameMode::StartPlay()
 	int32 Port = 0;
 	bHarness = FParse::Value(FCommandLine::Get(), TEXT("BossLockstepPort="), Port) || FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	if (bHarness) return;
+	Sound->Prepare();
 	// Stream every animation the fight uses in the background now (during the fade-in), so attacks, dodges and
 	// locomotion never block the game thread with a synchronous load the first time they play.
 	if (CVarDuelPreload.GetValueOnGameThread() != 0)
@@ -107,6 +133,10 @@ void ADuelGameMode::StartPlay()
 		}), FStreamableManager::AsyncLoadHighPriority, true);
 	}
 	SpawnScenery();
+	// One hue turns every slash, spark and flash of the bundle (its shared colour collection); the asset itself is not changed.
+	if (UNiagaraParameterCollection* Colors = LoadObject<UNiagaraParameterCollection>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/NPC/NPC_GlobalColor.NPC_GlobalColor")))
+		if (UNiagaraParameterCollectionInstance* Set = UNiagaraFunctionLibrary::GetNiagaraParameterCollection(this, Colors))
+			Set->SetFloatParameter(TEXT("GlobalHue"), CVarDuelFxHue.GetValueOnGameThread());
 	// The template's floating life bars and the motion blur only get in the way of this duel (the HUD has its own bars).
 	GetWorld()->Exec(GetWorld(), TEXT("r.MotionBlurQuality 0"));
 }
@@ -145,8 +175,55 @@ void ADuelGameMode::SpawnScenery()
 		Light->SetIntensity(1.f);
 		Light->RecaptureSky();
 	}
+	if (SpawnGarden()) return;
 	World->SpawnActor<ASkyAtmosphere>(FVector::ZeroVector, FRotator::ZeroRotator, Parameters);
 	World->SpawnActor<AExponentialHeightFog>(FVector(0, 0, 0), FRotator::ZeroRotator, Parameters);
+}
+
+bool ADuelGameMode::SpawnGarden()
+{
+	// Looks only: /Game/DuelPlay/Lvl_DuelGarden (Tools/import_duel_garden.py) around the same floor; only its unseen edge, which
+	// keeps the fighters on the floor, collides. The sun takes the place of the sky picture's own.
+	const FString Level = TEXT("/Game/DuelPlay/Lvl_DuelGarden");
+	if (CVarDuelGarden.GetValueOnGameThread() == 0 || !FPackageName::DoesPackageExist(Level)) return false;
+	UWorld* World = GetWorld();
+	bool bLoaded = false;
+	ULevelStreamingDynamic* Garden = ULevelStreamingDynamic::LoadLevelInstance(World, Level, FVector::ZeroVector, FRotator::ZeroRotator, bLoaded);
+	if (!bLoaded || !Garden) return false;
+	Garden->bShouldBlockOnLoad = true;
+	World->FlushLevelStreaming();
+	for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+	{
+		UDirectionalLightComponent* Light = Cast<UDirectionalLightComponent>(It->GetLightComponent());
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetWorldRotation(FRotator(-17.0, -70.0, 0.0));
+		Light->SetIntensity(CVarDuelGardenSun.GetValueOnGameThread());
+		Light->SetLightColor(FLinearColor(1.f, 0.78f, 0.58f));
+		Light->SetAtmosphereSunLight(false);
+	}
+	FActorSpawnParameters Parameters;
+	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	for (TActorIterator<ASkyLight> It(World); It; ++It) It->GetLightComponent()->SetIntensity(CVarDuelGardenSky.GetValueOnGameThread());
+	if (AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(FVector(0, 0, -200), FRotator::ZeroRotator, Parameters))
+	{
+		UExponentialHeightFogComponent* Haze = Fog->GetComponent();
+		Haze->SetFogDensity(0.012f);
+		Haze->SetFogHeightFalloff(0.06f);
+		Haze->SetStartDistance(2500.f);
+		Haze->SetFogMaxOpacity(0.85f);
+		Haze->SetFogInscatteringColor(FLinearColor(0.42f, 0.36f, 0.42f));
+		Haze->SetFogCutoffDistance(90000.f); // the sky picture stays clear
+	}
+	if (APostProcessVolume* Mood = World->SpawnActor<APostProcessVolume>(FVector::ZeroVector, FRotator::ZeroRotator, Parameters))
+	{
+		Mood->bUnbound = true;
+		FPostProcessSettings& Look = Mood->Settings;
+		Look.bOverride_AutoExposureBias = true;
+		Look.AutoExposureBias = CVarDuelGardenExposure.GetValueOnGameThread(); // the camera's own exposure turns dusk into noon
+		Look.bOverride_VignetteIntensity = true;
+		Look.VignetteIntensity = 0.5f;
+	}
+	return true;
 }
 
 void ADuelGameMode::SpawnBoss()
@@ -157,10 +234,12 @@ void ADuelGameMode::SpawnBoss()
 	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	Boss = GetWorld()->SpawnActor<ACombatCharacter>(Fighter, BossSpot, FRotator::ZeroRotator, Parameters);
 	if (!Boss) return;
-	DuelRules::Prepare(*Boss);
+	DuelRules::Prepare(*Boss, true);
 	Boss->bUseControllerRotationYaw = false;
 	BossBrain = GetWorld()->SpawnActor<ADuelBossController>(Parameters);
 	if (BossBrain) BossBrain->Possess(Boss);
+	Sound->Play(TEXT("Round_Start"));
+	RoundStartAt = GetWorld()->GetTimeSeconds();
 	if (ACombatCharacter* Player = PlayerCharacter()) DuelRules::Prepare(*Player);
 	// Per-side health, posture and stamina (duel.BossStats / duel.PlayerStats: "HP,posture,stamina").
 	const auto Apply = [](ACombatCharacter* Fighter, DuelRules::FFighterLog& Log, const FString& Stats)
@@ -178,6 +257,7 @@ void ADuelGameMode::SpawnBoss()
 	};
 	Apply(Boss, BossLog, CVarDuelBossStats.GetValueOnGameThread());
 	Apply(PlayerCharacter(), PlayerLog, CVarDuelPlayerStats.GetValueOnGameThread());
+	PlayerLog.Potions = FMath::Max(0, CVarDuelPotions.GetValueOnGameThread());
 	TArray<FString> Scales;
 	CVarDuelPostureLossScale.GetValueOnGameThread().ParseIntoArray(Scales, TEXT(","));
 	if (Boss) Boss->PostureLossScale = Scales.IsValidIndex(0) ? FMath::Max(0.f, FCString::Atof(*Scales[0])) : 1.f;
@@ -261,6 +341,22 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	{
 		// Fade to black over the last 0.6 s before the level reloads (the controller fades back in on possess).
 		const double Since = GetWorld()->GetTimeSeconds() - OverAt;
+		// The round's last sound falls with the body: some falls are over at once, others have the head down 1.2 s after the blow.
+		const ACombatCharacter* Loser = Player && Player->GetHealthForShowcase() > 0.f ? Boss.Get() : Player;
+		const double Low = Loser ? Loser->GetMesh()->GetBoneLocation(TEXT("head")).Z - Loser->GetActorLocation().Z + Loser->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0;
+		const bool bDown = Low < 45.0 && LoserLow - Low < 150.0 * DeltaSeconds;
+		LoserLow = Low;
+		if (!bEndSound && ((bDown && Since > 0.6) || Since > 1.5))
+		{
+			bEndSound = true;
+			Sound->Play(Player && Player->GetHealthForShowcase() > 0.f ? TEXT("Round_Win") : TEXT("Round_Lose"));
+		}
+		// Blind comparison: the level waits on the rating (the prompt comes after the banner), then fades and reloads.
+		if (AwaitingRating())
+		{
+			if (const int32 Auto = CVarDuelBlindAutoRate.GetValueOnGameThread(); Auto >= 1 && Auto <= 5 && Since > 2.5) Rate(Auto);
+			else if (Since > 3.0) { OverAt = GetWorld()->GetTimeSeconds() - 3.0; return; }
+		}
 		if (Since > 3.4 && !bFadingOut)
 		{
 			bFadingOut = true;
@@ -282,8 +378,18 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 				if (UAnimMontage* Sheath = Clip ? DuelMotion::Play(*Winner, ECombatMotion::Other, Clip, 0.3f, 0.f) : nullptr)
 				{
 					if (FAnimMontageInstance* Playing = Instance->GetActiveInstanceForMontage(Sheath)) Playing->bEnableAutoBlendOut = false;
+					SheathSoundAt = GetWorld()->GetTimeSeconds() + 0.97; // the file clicks 0.5 s in; the blade is home 1.5 s into the clip
 					UE_LOG(LogTemp, Display, TEXT("DuelVictory sheath %s"), *Winner->GetName());
 				}
+			}
+		}
+		if (SheathSoundAt > 0.0 && GetWorld()->GetTimeSeconds() >= SheathSoundAt)
+		{
+			SheathSoundAt = 0.0;
+			if (const ACombatCharacter* Winner = Player && Player->GetHealthForShowcase() > 0.f ? Player : Boss.Get())
+			{
+				const FVector At = Winner->GetMesh()->GetBoneLocation(TEXT("hand_r"));
+				Sound->Play(TEXT("Sheath"), &At);
 			}
 		}
 		if (Since > 4.0) Restart();
@@ -305,6 +411,8 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 		const bool bAttacking = Instance && Log.Attack.IsValid() && Instance->Montage_IsPlaying(Log.Attack.Get());
 		if (bAttacking && DuelRules::StaminaOn(Who == 1)) DuelRules::ChargeHitStamina(GetWorld(), Log, Instance->Montage_GetPosition(Log.Attack.Get()));
 		DuelRules::RegenStamina(GetWorld(), Log, DeltaSeconds, Fighter->IsDefending(), bAttacking);
+		DuelRules::RegenPosture(*Fighter, Log, DeltaSeconds);
+		DuelRules::RegenPotion(*Fighter, Log, DeltaSeconds);
 		if (Log.bStaminaBreak)
 		{
 			Log.bStaminaBreak = false;
@@ -334,6 +442,42 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 			Player->SetActorLocation(Player->GetActorLocation() + Push, true);
 			Boss->SetActorLocation(Boss->GetActorLocation() - Push, true);
 		}
+		// The bodies, not only the capsules: the closest pair of torso bones of the two fighters (posed last frame).
+		const float BodyGap = CVarDuelBodyGap.GetValueOnGameThread();
+		if (BodyGap > 0.f && Player->GetHealthForShowcase() > 0.f && Boss->GetHealthForShowcase() > 0.f && Player->GetMesh() && Boss->GetMesh())
+		{
+			static const FName Bones[3] = {TEXT("pelvis"), TEXT("spine_03"), TEXT("head")};
+			float Closest = FLT_MAX;
+			int32 PairA = 0, PairB = 0;
+			for (int32 A = 0; A < 3; ++A)
+				for (int32 B = 0; B < 3; ++B)
+					if (const float D = float(FVector::Dist2D(Player->GetMesh()->GetBoneLocation(Bones[A]), Boss->GetMesh()->GetBoneLocation(Bones[B]))); D < Closest)
+					{ Closest = D; PairA = A; PairB = B; }
+			BodyMin = FMath::Min(BodyMin, Closest);
+			const double BodyNow = GetWorld()->GetTimeSeconds();
+			if (Closest < 45.f && BodyNow - BodyCloseLogged > 0.5)
+			{
+				BodyCloseLogged = BodyNow;
+				const auto Motion = [](ACombatCharacter& F)
+				{
+					const UAnimInstance* I = F.GetMesh()->GetAnimInstance();
+					const UAnimMontage* M = I ? I->GetCurrentActiveMontage() : nullptr;
+					return FString::Printf(TEXT("%s:%s"), DuelMotion::Name(DuelMotion::Current(F)), *MotionLabelOf(M));
+				};
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric bodyclose gap=%.0f capsules=%.0f player=%s/%s boss=%s/%s"), Closest,
+					FVector::Dist2D(Player->GetActorLocation(), Boss->GetActorLocation()), *Bones[PairA].ToString(), *Motion(*Player), *Bones[PairB].ToString(), *Motion(*Boss.Get()));
+			}
+			FVector Apart = Player->GetActorLocation() - Boss->GetActorLocation();
+			Apart.Z = 0.0;
+			if (Closest < BodyGap && Apart.Normalize())
+			{
+				++BodyPushes;
+				// Eased: a third of the shortfall per frame (each side half of it), so a deep lean slides apart instead of jumping.
+				const FVector Push = Apart * FMath::Min(BodyGap - Closest, 30.f) * (1.f / 3.f) * 0.5f;
+				Player->SetActorLocation(Player->GetActorLocation() + Push, true);
+				Boss->SetActorLocation(Boss->GetActorLocation() - Push, true);
+			}
+		}
 	}
 	TrackWindows(*Boss, *Player, BossLog, BossWindow, 0);
 	TrackWindows(*Player, *Boss, PlayerLog, PlayerWindow, 1);
@@ -341,8 +485,11 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	TrackTurn(*Player, PlayerTurn, DeltaSeconds);
 	DuelMotion::Tick(*Boss, DeltaSeconds);
 	DuelMotion::Tick(*Player, DeltaSeconds);
-	TrackSmooth(*Boss, BossTurn, DeltaSeconds);
-	TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
+	if (CVarDuelMetricPostTick.GetValueOnGameThread() == 0)
+	{
+		TrackSmooth(*Boss, BossTurn, DeltaSeconds);
+		TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
+	}
 	if (GetWorld()->GetTimeSeconds() >= NextSummary)
 	{
 		if (NextSummary > 0.0) LogSummary();
@@ -354,10 +501,18 @@ void ADuelGameMode::Tick(float DeltaSeconds)
 	{
 		bOver = true;
 		OverAt = GetWorld()->GetTimeSeconds();
+		FDuelBrainStats& Brain = ADuelBossController::CurrentBrainStats();
+		++Brain.Rounds;
+		Brain.BossWins += bPlayerDown && !bBossDown;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric brainstats brain=%s rounds=%d bosswins=%d bossblows=%d bosshits=%d bosswhiffs=%d bossstopped=%d playerblows=%d playerhits=%d playerstopped=%d"),
+			*ADuelBossController::CurrentModel(), Brain.Rounds, Brain.BossWins, Brain.BossBlows, Brain.BossHits, Brain.BossWhiffs, Brain.BossStopped, Brain.PlayerBlows, Brain.PlayerHits, Brain.PlayerStopped);
 		Banner = bBossDown && !bPlayerDown ? TEXT("VICTORY") : bPlayerDown && !bBossDown ? TEXT("YOU DIED") : TEXT("DRAW");
 		UE_LOG(LogTemp, Display, TEXT("DuelResult %s boss=%.2f player=%.2f"), *Banner, Boss->GetHealthForShowcase(), Player->GetHealthForShowcase());
 	}
 }
+
+static TAutoConsoleVariable<float> CVarDuelHitWaitMax(TEXT("duel.HitWaitMax"), 0.15f,
+	TEXT("Most game seconds a landed blow's sound and hit stop wait for its blade to get to the body (the rules take the hit earlier). 0 = at once."));
 
 void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 {
@@ -367,12 +522,16 @@ void ADuelGameMode::UpdateHitStop(ACombatCharacter* Player)
 	const double RealNow = GetWorld()->GetRealTimeSeconds();
 	if (!Settings || !Player) return;
 	const float Hp[2] = {Boss->GetHealthForShowcase(), Player->GetHealthForShowcase()};
-	const float Stop = CVarDuelHitStop.GetValueOnGameThread();
-	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario")); // looked up once (it was every frame)
-	const bool bScenario = ScenarioVar && ScenarioVar->GetInt() != 0;
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
-		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f && !bScenario) TriggerHitStop(Stop);
+		if (LastHp[Who] >= 0.f && Hp[Who] < LastHp[Who] - 1e-3f)
+		{
+			if (BlowSize[Who] > 0.f) BlowLands(Who); // the one before is still on its way: now instead of never
+			BlowSize[Who] = Hp[Who] <= 0.f ? 100.f : LastHp[Who] - Hp[Who];
+			BlowLeft[Who] = CVarDuelHitWaitMax.GetValueOnGameThread();
+			BlowLast[Who] = 1e6f;
+			if (BlowLeft[Who] <= 0.f) BlowLands(Who);
+		}
 		LastHp[Who] = Hp[Who];
 	}
 	if (bHitStopping && RealNow >= HitStopUntil)
@@ -387,7 +546,7 @@ void ADuelGameMode::TriggerHitStop(float Seconds)
 {
 	AWorldSettings* Settings = GetWorld()->GetWorldSettings();
 	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
-	if (!Settings || Seconds <= 0.f || (ScenarioVar && ScenarioVar->GetInt() != 0)) return;
+	if (!Settings || Seconds <= 0.f || (ScenarioVar && ScenarioVar->GetInt() != 0 && CVarDuelScenarioHitStop.GetValueOnGameThread() == 0)) return;
 	const double RealNow = GetWorld()->GetRealTimeSeconds();
 	if (!bHitStopping)
 	{
@@ -401,7 +560,9 @@ void ADuelGameMode::TriggerHitStop(float Seconds)
 
 static TAutoConsoleVariable<float> CVarDuelDeflectSlowmo(TEXT("duel.DeflectSlowmo"), 0.25f,
 	TEXT("World speed while a deflect plays (the sword knocked away, the sidestep); 0 or 1 = off (the parry hit stop instead)."));
-static TAutoConsoleVariable<float> CVarDuelDeflectSlowHold(TEXT("duel.DeflectSlowHold"), 1.0f, TEXT("Real seconds the deflect slow motion holds before easing back."));
+static TAutoConsoleVariable<float> CVarDuelDeflectSlowHold(TEXT("duel.DeflectSlowHold"), 0.7f, TEXT("Real seconds the deflect slow motion holds before easing back."));
+static TAutoConsoleVariable<float> CVarDuelDeflectLeadSpeed(TEXT("duel.DeflectLeadSpeed"), 0.6f,
+	TEXT("World speed of a deflect until its blades meet (then duel.DeflectSlowmo): at the slow motion's own speed the clash came half a second after the parry."));
 static TAutoConsoleVariable<float> CVarDuelDeflectSlowRamp(TEXT("duel.DeflectSlowRamp"), 0.6f, TEXT("Real seconds the deflect slow motion eases back to full speed."));
 static TAutoConsoleVariable<int32> CVarDuelDeflectAlign(TEXT("duel.DeflectAlign"), 1,
 	TEXT("1: at a deflect both fighters ease (each half way, over duel.DeflectAlignTime game seconds) into the bundle pair's spacing, so the clash and the sidestep line up."));
@@ -444,7 +605,7 @@ bool ADuelGameMode::StartDeflect(ACombatCharacter& Defender, ACombatCharacter& A
 	SlowDilation = Dilation;
 	SlowStart = GetWorld()->GetRealTimeSeconds();
 	bSlowing = true;
-	Settings->SetTimeDilation(SlowSaved * Dilation);
+	Settings->SetTimeDilation(SlowSaved * FMath::Clamp(CVarDuelDeflectLeadSpeed.GetValueOnGameThread(), Dilation, 1.f));
 	DeflectFighters[0] = &Defender;
 	DeflectFighters[1] = &Attacker;
 	if (ACombatCharacter* Player = PlayerCharacter(); Player && Boss)
@@ -516,11 +677,42 @@ void ADuelGameMode::UpdateDeflect(float DeltaSeconds)
 		return;
 	}
 	const float Alpha = T <= Hold || Ramp <= 0.f ? 0.f : FMath::SmoothStep(0.f, 1.f, (T - Hold) / Ramp);
-	Settings->SetTimeDilation(SlowSaved * FMath::Lerp(SlowDilation, 1.f, Alpha));
+	const bool bLead = bClashDeflect && ClashStart >= 0.0 && ClashDelay > 0.f; // the blades have yet to meet
+	const float Slow = bLead ? FMath::Clamp(CVarDuelDeflectLeadSpeed.GetValueOnGameThread(), SlowDilation, 1.f) : SlowDilation;
+	Settings->SetTimeDilation(SlowSaved * FMath::Lerp(Slow, 1.f, Alpha));
+}
+
+bool ADuelGameMode::AwaitingRating() const
+{
+	return bOver && Rating == 0 && !bHarness && ADuelBossController::IsBlindMap(GetWorld());
+}
+
+float ADuelGameMode::OverFor() const { return bOver ? float(GetWorld()->GetTimeSeconds() - OverAt) : 0.f; }
+
+void ADuelGameMode::Rate(int32 Score)
+{
+	if (!AwaitingRating() || Score < 1 || Score > 5 || OverFor() < 1.0f) return;
+	Rating = Score;
+	OverAt = GetWorld()->GetTimeSeconds() - 2.8; // fade out 0.6 s from now, reload 0.6 s later
+	// One row per rated round: Saved/DuelBlind/ratings.csv (Tools/duel_blind_report.py sums it up).
+	static const FString Session = FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S"));
+	static int32 RoundNumber = 0;
+	const FString File = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("DuelBlind"), TEXT("ratings.csv"));
+	const ACombatCharacter* Player = PlayerCharacter();
+	static IConsoleVariable* Auto = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.AutoPlayer"));
+	FString Row;
+	if (!FPaths::FileExists(File)) Row = TEXT("utc,session,round,brain,rating,result,boss_hp,player_hp,seconds,auto\n");
+	Row += FString::Printf(TEXT("%s,%s,%d,%s,%d,%s,%.2f,%.2f,%.1f,%d\n"), *FDateTime::UtcNow().ToIso8601(), *Session, ++RoundNumber,
+		*ADuelBossController::CurrentModel(), Score, *Banner.Replace(TEXT(" "), TEXT("_")), Boss ? Boss->GetHealthForShowcase() : 0.f,
+		Player ? Player->GetHealthForShowcase() : 0.f, float(OverAt + 2.8 - RoundStartAt), Auto ? Auto->GetInt() : 0);
+	FPlatformFileManager::Get().GetPlatformFile().CreateDirectoryTree(*FPaths::GetPath(File));
+	FFileHelper::SaveStringToFile(Row, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+	UE_LOG(LogTemp, Display, TEXT("DuelBlind rated round=%d score=%d"), RoundNumber, Score);
 }
 
 void ADuelGameMode::Restart()
 {
+	if (AwaitingRating()) return; // the rating first
 	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
 }
 
@@ -554,13 +746,19 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 	{
 		// The window closed: what did it do to the target?
 		const bool bHit = Target.GetHealthForShowcase() < Track.TargetHp - 1e-3f;
-		const bool bGuard = !bHit && Target.Posture < Track.TargetPosture - 1e-3f;
+		const bool bParried = !bHit && Target.DuelParries > Track.TargetParries;
+		const bool bGuard = !bHit && !bParried && Target.Posture < Track.TargetPosture - 1e-3f;
 		// "cut": the montage stopped (parried, staggered, combo cut) before the window ran to its end.
 		const bool bRanOut = Active == Track.Montage.Get() && Position >= Track.WindowEnd - 0.01f;
-		const bool bCut = !bHit && !bGuard && !Track.bTargetDodging && !bRanOut && Track.LastPosition < Track.WindowEnd - 0.01f;
-		const TCHAR* Outcome = bHit ? TEXT("hit") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : bCut ? TEXT("cut") : TEXT("whiff");
+		const bool bCut = !bHit && !bParried && !bGuard && !Track.bTargetDodging && !bRanOut && Track.LastPosition < Track.WindowEnd - 0.01f;
+		const TCHAR* Outcome = bHit ? TEXT("hit") : bParried ? TEXT("parried") : bGuard ? TEXT("guarded") : Track.bTargetDodging ? TEXT("dodged") : bCut ? TEXT("cut") : TEXT("whiff");
 		++Windows[Who];
-		(bHit ? Hits[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : bCut ? Cut[Who] : Whiffs[Who])++;
+		(bHit ? Hits[Who] : bParried ? Parried[Who] : bGuard ? Guarded[Who] : Track.bTargetDodging ? Dodged[Who] : bCut ? Cut[Who] : Whiffs[Who])++;
+		// Before / after learning (key B): the same counts per brain, for the HUD's comparison.
+		FDuelBrainStats& Brain = ADuelBossController::CurrentBrainStats();
+		const bool bStopped = !bHit && (bParried || bGuard || Track.bTargetDodging);
+		if (Who == 0) { ++Brain.BossBlows; Brain.BossHits += bHit; Brain.BossStopped += bStopped; Brain.BossWhiffs += !bHit && !bStopped && !bCut; }
+		else { ++Brain.PlayerBlows; Brain.PlayerHits += bHit; Brain.PlayerStopped += bStopped; }
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric window who=%s attack=%s idx=%d outcome=%s mindist=%.0f"),
 			Who == 0 ? TEXT("boss") : TEXT("player"), *GetNameSafe(Track.Montage.Get()), Track.Window, Outcome, Track.MinDistance);
 		Track.Window = -1;
@@ -571,6 +769,7 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 		Track.Window = Window;
 		Track.TargetHp = Target.GetHealthForShowcase();
 		Track.TargetPosture = Target.Posture;
+		Track.TargetParries = Target.DuelParries;
 		Track.MinDistance = Distance;
 		Track.WindowEnd = WindowEnd;
 		Track.bTargetDodging = false;
@@ -581,8 +780,9 @@ void ADuelGameMode::TrackWindows(ACombatCharacter& Attacker, ACombatCharacter& T
 		Track.MinDistance = FMath::Min(Track.MinDistance, Distance);
 		if (UAnimInstance* TargetAnim = Target.GetMesh()->GetAnimInstance())
 		{
+			// Dodges play as dynamic montages (AnimMontage_N): the motion kind tells them apart.
 			const UAnimMontage* TargetActive = TargetAnim->GetCurrentActiveMontage();
-			if (TargetActive && TargetActive->GetName().Contains(TEXT("Dodge"))) Track.bTargetDodging = true;
+			if (TargetActive && ((Target.ActiveMotion == ECombatMotion::Dodge && TargetActive == Target.ActiveMotionMontage.Get()) || TargetActive->GetName().Contains(TEXT("Dodge")))) Track.bTargetDodging = true;
 		}
 	}
 }
@@ -595,7 +795,14 @@ void ADuelGameMode::TrackTurn(ACombatCharacter& Fighter, FTurnTrack& Track, floa
 	{
 		const float Step = FMath::Abs(FRotator::NormalizeAxis(Yaw - Track.LastYaw));
 		Track.MaxStep = FMath::Max(Track.MaxStep, Step);
-		if (Step / DeltaSeconds > 900.f && Step > 12.f) ++Track.Pops;
+		if (Step / DeltaSeconds > 900.f && Step > 12.f)
+		{
+			++Track.Pops;
+			const UAnimInstance* PopAnim = Fighter.GetMesh() ? Fighter.GetMesh()->GetAnimInstance() : nullptr;
+			const UAnimMontage* PopMontage = PopAnim ? PopAnim->GetCurrentActiveMontage() : nullptr;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric turnpop who=%s step=%.1f montage=%s at=%.2f motion=%d"), &Fighter == Boss.Get() ? TEXT("boss") : TEXT("player"), Step,
+				PopMontage ? *PopMontage->GetName() : TEXT("none"), PopMontage ? PopAnim->Montage_GetPosition(PopMontage) : 0.f, int32(Fighter.ActiveMotion));
+		}
 		// In-place turns: rotation while no montage plays (the idle pose's feet do not step).
 		const UAnimInstance* Instance = Fighter.GetMesh() ? Fighter.GetMesh()->GetAnimInstance() : nullptr;
 		const bool bIdle = Instance && !Instance->GetCurrentActiveMontage() && Fighter.GetVelocity().Size2D() < 20.f;
@@ -659,6 +866,10 @@ FString MotionLabel(const UAnimMontage* Montage)
 	return Montage->GetName().Replace(TEXT("AM_Boss_"), TEXT(""));
 }
 
+}
+FString MotionLabelOf(const UAnimMontage* Montage) { return MotionLabel(Montage); }
+namespace
+{
 float Percentile(TArray<float> Values, float P)
 {
 	if (Values.IsEmpty()) return 0.f;
@@ -689,11 +900,15 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 	for (int32 i = 0; i < 3; ++i)
 	{
 		const FVector P = Mesh->GetBoneLocation(Names[i], EBoneSpaces::ComponentSpace);
-		if (Track.BoneFrames >= 2) Accel[i] = float((P - 2.0 * Track.Bones[i][0] + Track.Bones[i][1]).Size() / (DeltaSeconds * DeltaSeconds) / 100.0);
+		// Uneven frame times: (P - 2 P1 + P2) / dt^2 read a body moving at 4 m/s through a 8 -> 16 ms frame as 500 m/s^2.
+		if (Track.BoneFrames >= 2 && Track.BoneDelta > 0.f)
+			Accel[i] = float(((P - Track.Bones[i][0]) / DeltaSeconds - (Track.Bones[i][0] - Track.Bones[i][1]) / Track.BoneDelta).Size()
+				/ (0.5 * (DeltaSeconds + Track.BoneDelta)) / 100.0);
 		Track.Bones[i][1] = Track.Bones[i][0];
 		Track.Bones[i][0] = P;
 	}
 	Track.BoneFrames = FMath::Min(Track.BoneFrames + 1, 2);
+	Track.BoneDelta = DeltaSeconds;
 	const float Body = FMath::Max(Accel[0], Accel[1]), Hand = Accel[2];
 	const double Now = GetWorld()->GetTimeSeconds();
 	UAnimMontage* Active = Instance->GetCurrentActiveMontage();
@@ -708,6 +923,7 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 		Track.TransTo = Label(Active, Loco);
 		Track.TransAt = Now;
 		Track.TransBody = Track.TransHand = 0.f;
+		Track.TransPeakAt = 0.f;
 		Track.TransSeq = ++GTransitionCount;
 		// Inspection: a burst of screenshots from the start of the transition (use with duel.FixedStep so capturing does not
 		// change the animation's timing). Skipped while the previous burst is still being taken.
@@ -723,6 +939,7 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 	if (Track.BoneFrames < 2) return;
 	if (Track.TransAt >= 0.0 && Now - Track.TransAt <= 0.3)
 	{
+		if (Body > Track.TransBody) Track.TransPeakAt = float(Now - Track.TransAt); // seconds into the transition
 		Track.TransBody = FMath::Max(Track.TransBody, Body);
 		Track.TransHand = FMath::Max(Track.TransHand, Hand);
 	}
@@ -736,7 +953,8 @@ void ADuelGameMode::TrackSmooth(ACombatCharacter& Fighter, FTurnTrack& Track, fl
 
 void ADuelGameMode::LogSummary()
 {
-	UE_LOG(LogTemp, Display, TEXT("DuelMetric drawngap frames=%d close=%d min=%.0f"), DrawnFrames, DrawnClose, DrawnMin < 1e8f ? DrawnMin : -1.f);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric drawngap frames=%d close=%d min=%.0f body_min=%.0f body_pushes=%d"), DrawnFrames, DrawnClose,
+		DrawnMin < 1e8f ? DrawnMin : -1.f, BodyMin < 1e8f ? BodyMin : -1.f, BodyPushes);
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& T = Who == 0 ? BossTurn : PlayerTurn;
@@ -751,8 +969,8 @@ void ADuelGameMode::LogSummary()
 	for (int32 Who = 0; Who < 2; ++Who)
 	{
 		const FTurnTrack& Turn = Who == 0 ? BossTurn : PlayerTurn;
-		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f lifts=%d maxrise=%.0f"),
-			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep, Turn.Lifts, Turn.MaxRise);
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric summary who=%s windows=%d hit=%d parried=%d guarded=%d dodged=%d cut=%d whiff=%d turnpops=%d maxturnstep=%.1f lifts=%d maxrise=%.0f"),
+			Who == 0 ? TEXT("boss") : TEXT("player"), Windows[Who], Hits[Who], Parried[Who], Guarded[Who], Dodged[Who], Cut[Who], Whiffs[Who], Turn.Pops, Turn.MaxStep, Turn.Lifts, Turn.MaxRise);
 	}
 }
 
@@ -762,6 +980,8 @@ static TAutoConsoleVariable<float> CVarDuelClashIn(TEXT("duel.ClashIn"), 0.05f, 
 static TAutoConsoleVariable<float> CVarDuelClashHold(TEXT("duel.ClashHold"), 0.12f, TEXT("Real seconds the blades stay together on a guard or parry."));
 static TAutoConsoleVariable<float> CVarDuelClashHoldDeflect(TEXT("duel.ClashHoldDeflect"), 0.25f, TEXT("Real seconds the blades stay together on a deflect (slow motion), before the knock-up parts them."));
 static TAutoConsoleVariable<float> CVarDuelClashOut(TEXT("duel.ClashOut"), 0.3f, TEXT("Real seconds the sword arms take to let go."));
+static TAutoConsoleVariable<float> CVarDuelClashCutFade(TEXT("duel.ClashCutFade"), 0.08f,
+	TEXT("Real seconds the clash reach lets go once either fighter switches to another motion after the arms reached (a combo cut into a strafe, a cancel; 0 = the normal hold and duel.ClashOut): the reach, an offset in the hand's own space, rode on a hand swinging fast to a new pose and shook it 30-75 cm frame to frame."));
 static TAutoConsoleVariable<float> CVarDuelClashReach(TEXT("duel.ClashReach"), 45.f, TEXT("Most a sword hand is moved (cm) to make the blades meet."));
 static TAutoConsoleVariable<float> CVarDuelClashTrack(TEXT("duel.ClashTrack"), 30.f,
 	TEXT("While the blades are held together, how fast (1/game s) the reach follows the blades as the reaction clips move them; 0 = aimed once."));
@@ -798,6 +1018,8 @@ void ApplyClash(ACombatCharacter* Fighter, const FVector& WorldOffset, float Wei
 }
 }
 
+bool ADuelGameMode::Blade(const ACombatCharacter& Fighter, FVector& Base, FVector& Tip) { return BladeOf(Fighter, Base, Tip); }
+
 static TAutoConsoleVariable<int32> CVarDuelHitBySwing(TEXT("duel.HitBySwing"), 1,
 	TEXT("1: the hit reaction's side follows the attacker's swing (blade crossing toward the defender's left -> hit from the right, and the reverse; thrusts and vertical cuts -> front). 0: by where the attacker stands (they face each other, so nearly always one side)."));
 static TAutoConsoleVariable<float> CVarDuelHitSwingSide(TEXT("duel.HitSwingSide"), 0.55f,
@@ -818,10 +1040,10 @@ int32 ADuelGameMode::HitSector(const ACombatCharacter& Defender, const AActor* A
 	return Sector;
 }
 
-static TAutoConsoleVariable<float> CVarDuelMinSpacing(TEXT("duel.MinSpacing"), 120.f,
+static TAutoConsoleVariable<float> CVarDuelMinSpacing(TEXT("duel.MinSpacing"), 135.f,
 	TEXT("The boss's attack travel (clip root motion, lunges) stops this close (cm, capsule centres) to its opponent: the clips' lunges carried the attacker into the defender (window min distance 75 cm), the blades crossed inside the bodies. 0 = off."));
 
-static TAutoConsoleVariable<float> CVarDuelPlayerMinSpacing(TEXT("duel.PlayerMinSpacing"), 0.f, TEXT("duel.MinSpacing for the player's attacks (0 = off)."));
+static TAutoConsoleVariable<float> CVarDuelPlayerMinSpacing(TEXT("duel.PlayerMinSpacing"), 135.f, TEXT("duel.MinSpacing for the player's attacks (0 = off; was off while the boss could not escape hit reactions, see duel.BossHitEscape)."));
 
 void ADuelGameMode::KeepSpacing()
 {
@@ -852,8 +1074,49 @@ void ADuelGameMode::KeepSpacing()
 	}
 }
 
+void ADuelGameMode::BlowLands(int32 Who)
+{
+	const ACombatCharacter* Victim = Who == 0 ? Boss.Get() : PlayerCharacter();
+	if (Victim && !bHarness) Sound->Blow(*Victim, BlowSize[Who] >= 1.2f);
+	BlowSize[Who] = 0.f;
+	TriggerHitStop(CVarDuelHitStop.GetValueOnGameThread());
+}
+
+void ADuelGameMode::UpdateBlows(float DeltaSeconds)
+{
+	const ACombatCharacter* Fighters[2] = {Boss.Get(), PlayerCharacter()};
+	for (int32 Who = 0; Who < 2; ++Who)
+	{
+		if (BlowSize[Who] <= 0.f) continue;
+		FVector Base, Tip, OnBlade, OnBody;
+		const ACombatCharacter* Victim = Fighters[Who];
+		const ACombatCharacter* Attacker = Fighters[1 - Who];
+		BlowLeft[Who] -= DeltaSeconds;
+		float Gap = 0.f;
+		if (Victim && Attacker && BladeOf(*Attacker, Base, Tip))
+		{
+			FMath::SegmentDistToSegmentSafe(Base, Tip, Victim->GetMesh()->GetBoneLocation(TEXT("pelvis")), Victim->GetMesh()->GetBoneLocation(TEXT("head")), OnBlade, OnBody);
+			Gap = FVector::Dist(OnBlade, OnBody);
+		}
+		// In the body, or as near as it gets.
+		const bool bTouch = Gap < 25.f || (BlowLast[Who] < 100.f && Gap > BlowLast[Who] + 3.f) || BlowLeft[Who] <= 0.f;
+		BlowLast[Who] = FMath::Min(BlowLast[Who], Gap);
+		if (!bTouch) continue;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric blow who=%s waited=%.0fms gap=%.0f"), Who == 0 ? TEXT("boss") : TEXT("player"),
+			(CVarDuelHitWaitMax.GetValueOnGameThread() - BlowLeft[Who]) * 1000.f, Gap);
+		BlowLands(Who);
+	}
+}
+
+void ADuelGameMode::ClashSound()
+{
+	bClashSoundDue = false;
+	if (ClashFighters[0].IsValid()) Sound->Contact(*ClashFighters[0], ClashAt, bClashParry, bClashDeflect);
+}
+
 void ADuelGameMode::ClashImpact()
 {
+	bClashSoundDue = true; // when the arms have brought the blades together (duel.ClashIn)
 	// The blade-on-blade moment holds for a beat (deflects have their slow motion instead).
 	static IConsoleVariable* ScenarioVar = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.Scenario"));
 	if (bClashDeflect || (ScenarioVar && ScenarioVar->GetInt() != 0)) return;
@@ -907,7 +1170,11 @@ void ADuelGameMode::NoteDefend(ACombatCharacter& Defender, ACombatCharacter& Att
 
 void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Attacker, bool bParry, FVector& EffectAt)
 {
-	if (CVarDuelClash.GetValueOnGameThread() == 0) return;
+	const bool bDeflect = bParry && Defender.bLastParryDeflected;
+	if (bDeflect) Sound->NoteDeflect();
+	// The blow before this one was still on its way to the blades' touch: it sounds now instead of never.
+	if (bClashSoundDue || (ClashStart >= 0.0 && (bClashWaitCross || (bClashDeflect && ClashDelay > 0.f)))) ClashSound();
+	if (CVarDuelClash.GetValueOnGameThread() == 0) { Sound->Contact(Defender, EffectAt, bParry, bDeflect); return; }
 	if (ClashFighters[0].Get() != &Defender || ClashFighters[1].Get() != &Attacker)
 	{
 		// Another pair (or roles swapped): let the old one go at once.
@@ -919,11 +1186,12 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 	ClashFighters[1] = &Attacker;
 	FVector Offset[2], Contact;
 	float Gap = 0.f;
-	if (!ClashOffsets(Offset, &Contact, &Gap)) { ClashStart = -1.0; return; }
-	EffectAt = Contact;
+	if (!ClashOffsets(Offset, &Contact, &Gap)) { ClashStart = -1.0; Sound->Contact(Defender, EffectAt, bParry, bDeflect); return; }
+	EffectAt = ClashAt = Contact;
 	bClashParry = bParry;
 	bClashSolved = false; // the reach is worked out after this frame's poses (the reaction clips start now)
-	const bool bDeflect = bParry && Defender.bLastParryDeflected;
+	ClashCutAt = -1.f;
+	bClashReleaseSeen = false;
 	bClashDeflect = bDeflect;
 	ClashHoldFor = bDeflect ? CVarDuelClashHoldDeflect.GetValueOnGameThread() : CVarDuelClashHold.GetValueOnGameThread();
 	ClashStart = GetWorld()->GetRealTimeSeconds();
@@ -946,6 +1214,12 @@ void ADuelGameMode::StartClash(ACombatCharacter& Defender, ACombatCharacter& Att
 void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaSeconds)
 {
 	if (World != GetWorld()) return;
+	if (CVarDuelMetricPostTick.GetValueOnGameThread() != 0 && !bHarness && !bOver && Boss)
+		if (ACombatCharacter* Player = PlayerCharacter())
+		{
+			TrackSmooth(*Boss, BossTurn, DeltaSeconds);
+			TrackSmooth(*Player, PlayerTurn, DeltaSeconds);
+		}
 	if (DeltaSeconds > 1e-4f)
 	{
 		const ACombatCharacter* Swingers[2] = {Boss.Get(), PlayerCharacter()};
@@ -960,11 +1234,14 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 		}
 	}
 	KeepSpacing();
+	if (!bHarness) Sound->Update(Boss, PlayerCharacter());
+	UpdateBlows(DeltaSeconds);
 	if (ClashStart < 0.0) return;
 	if (ClashDelay > 0.f)
 	{
 		ClashDelay -= DeltaSeconds;
 		ClashStart = World->GetRealTimeSeconds();
+		if (ClashDelay <= 0.f) ClashImpact();
 		return;
 	}
 	if (bClashWaitCross)
@@ -975,7 +1252,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 		const bool bKnown = ClashOffsets(Unused, nullptr, nullptr, &Natural);
 		ClashWaitLeft -= DeltaSeconds;
 		ClashWaited += DeltaSeconds;
-		const bool bCross = !bKnown || Natural < 12.f || (ClashWaited > 0.f && Natural > ClashWaitLast + 0.5f) || ClashWaitLeft <= 0.f;
+		const bool bCross = !bKnown || Natural < 12.f || (ClashWaitLast < 100.f && Natural > ClashWaitLast + 3.f) || ClashWaitLeft <= 0.f;
 		ClashWaitLast = bKnown ? FMath::Min(ClashWaitLast, Natural) : ClashWaitLast;
 		ClashStart = World->GetRealTimeSeconds();
 		if (!bCross) return;
@@ -994,6 +1271,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 	const float Out = FMath::Max(0.01f, CVarDuelClashOut.GetValueOnGameThread());
 	const float Since = float(World->GetRealTimeSeconds() - ClashStart);
 	bool bDone = !Fighters[0] || !Fighters[1] || Since >= In + ClashHoldFor + Out;
+	if (bClashSoundDue && (bDone || bClashDeflect || Since >= 0.8f * In)) ClashSound(); // a deflect pair meets by itself, before the arms reach
 	const float Track = CVarDuelClashTrack.GetValueOnGameThread();
 	if (!bDone && bClashSolved && Track > 0.f && Since < In + ClashHoldFor)
 	{
@@ -1018,10 +1296,30 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric clashsolve gap=%.0f move_def=%.0f move_att=%.0f"), Gap, Offset[0].Size(), Offset[1].Size());
 		}
 	}
+	// Either fighter leaving the motion it had once the arms had reached (a combo cut into a strafe, a cancel) lets go
+	// quickly (duel.ClashCutFade). The reaction clips start around the impact, so the watch starts after the reach.
+	const float CutFade = CVarDuelClashCutFade.GetValueOnGameThread();
+	if (!bDone && bClashSolved && CutFade > 0.f && ClashCutAt < 0.f && Since >= In)
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const UAnimInstance* Anim = Fighters[i]->GetMesh()->GetAnimInstance();
+			UAnimMontage* Now = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+			if (!bClashReleaseSeen) ClashMontages[i] = Now;
+			else if (Now != ClashMontages[i].Get())
+			{
+				ClashCutAt = Since;
+				UE_LOG(LogTemp, Display, TEXT("DuelMetric clashcut who=%s at=%.2f out=%.2f game=%.2f"), i == 0 ? TEXT("defender") : TEXT("attacker"), Since,
+					Since - In - ClashHoldFor, World->GetTimeSeconds());
+				break;
+			}
+			if (i == 1) bClashReleaseSeen = true;
+		}
+	if (!bDone && ClashCutAt >= 0.f && Since - ClashCutAt >= CutFade) bDone = true;
 	float Weight = 0.f;
 	if (Since < In) Weight = FMath::SmoothStep(0.f, 1.f, Since / In);
 	else if (Since < In + ClashHoldFor) Weight = 1.f;
 	else Weight = 1.f - FMath::SmoothStep(0.f, 1.f, (Since - In - ClashHoldFor) / Out);
+	if (!bDone && ClashCutAt >= 0.f) Weight *= 1.f - FMath::SmoothStep(0.f, 1.f, (Since - ClashCutAt) / CutFade);
 	if (bDone) Weight = 0.f;
 	else if (Since >= In && Since < In + ClashHoldFor)
 	{
@@ -1039,6 +1337,7 @@ void ADuelGameMode::UpdateClash(UWorld* World, ELevelTick TickType, float DeltaS
 		const float Part = (Since - In - ClashHoldFor) / Out;
 		Bounce = Part < 0.25f ? FMath::SmoothStep(0.f, 1.f, Part / 0.25f) : 1.f - FMath::SmoothStep(0.f, 1.f, (Part - 0.25f) / 0.75f);
 	}
+	if (ClashCutAt >= 0.f) Bounce *= 1.f - FMath::SmoothStep(0.f, 1.f, (Since - ClashCutAt) / FMath::Max(CutFade, 0.01f));
 	FVector Away[2] = {FVector::ZeroVector, FVector::ZeroVector};
 	if (Bounce > 0.f)
 	{

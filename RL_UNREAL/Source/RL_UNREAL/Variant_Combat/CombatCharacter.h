@@ -370,12 +370,16 @@ public:
 	bool IsDefending() const { return DefensePressedAt >= 0.; }
 	bool IsGuardMontage(const UAnimMontage* Montage) const { return Montage && (Montage == GuardPoseMontage.Get() || Montage == GuardHitMontage.Get()); }
 	bool IsGuardPoseMontage(const UAnimMontage* Montage) const { return Montage && Montage == GuardPoseMontage.Get(); }
+	bool IsDodgeMontage(const UAnimMontage* Montage) const { return Montage && Montage == ActiveDodge.Get(); }
 	void PlayGuardPose(float BlendInSeconds = 0.f, const UAnimMontage* Outgoing = nullptr, float Start = 0.f);
 	/** Playable duel: looping walk/run/crouch montage. It never counts as an action in progress. */
 	TWeakObjectPtr<UAnimMontage> LocomotionMontage;
+	/** Duel: a turn-in-place clip playing (never blocks an action, see ActionMontage). */
+	TWeakObjectPtr<UAnimMontage> TurnInPlaceMontage;
 	const UAnimMontage* ActionMontage(const UAnimInstance* Instance) const;
 	/** Playable duel: slower guard raise / lower. */
 	void SetParryWindow(float Seconds) { ParryWindowSeconds = Seconds; }
+	float GetParryWindow() const { return ParryWindowSeconds; }
 	float GuardBlendIn = 0.f;
 	float GuardBlendOut = 0.10f;
 	/** Playable duel: optional raise / lower transition clips played around the guard loop (purely visual; guard timing is unchanged). */
@@ -413,6 +417,8 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectParryClip;
 	float DeflectParryStart = 0.f;  // clip time played at the clash (its sweep comes 0.13-0.2 s into the clip)
 	float BreakDeflectBlend = 0.06f; // blend from the attack into the deflect-fail clip
+	float GroggyActionBlend = 0.3f; // blend into the posture-break stagger out of an attack / dodge / parry / hit (duel.GroggyBlend)
+	bool bGroggyEndsWithClip = false; // the posture break ends when its stagger / deflect-fail clip starts blending out (duel.GroggyEndsWithClip)
 	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequenceBase>> DeflectDefenderClips; // [side] as BreakDeflectClips
 	float DeflectRootScale = 1.f;
 	float DeflectPassSeconds = 1.2f;
@@ -453,9 +459,13 @@ public:
 	float GetHealthForShowcase() const { return CurrentHP; }
 	void SetDuelHP(float Value) { MaxHP = Value; CurrentHP = Value; }
 	float GetDuelMaxHP() const { return MaxHP; }
+	/** Gives health back, up to the maximum (a potion); the dead stay dead. */
+	void DuelHeal(float Amount) { if (CurrentHP > 0.f) CurrentHP = FMath::Min(MaxHP, CurrentHP + Amount); }
 	/** Running totals of health / posture this fighter lost (the duel boss's live learning reads what each of its moves did). */
 	float DuelDamageTaken = 0.f;
 	float DuelPostureTaken = 0.f;
+	/** Parries this fighter made (duel measurements). */
+	int32 DuelParries = 0;
 	bool bInterruptOnHitInDuel = false;
 	// Set by the current move when its attacker and defender reactions have been paired.
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> DeflectedAttackerReaction;

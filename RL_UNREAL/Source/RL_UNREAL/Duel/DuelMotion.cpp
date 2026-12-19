@@ -9,6 +9,7 @@
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "NiagaraComponent.h"
+#include "Components/CapsuleComponent.h"
 
 static TAutoConsoleVariable<int32> CVarDuelMotionArbiter(TEXT("duel.MotionArbiter"), 1,
 	TEXT("1: every clip either fighter starts goes through the duel's motion arbiter (priorities, transition blends); 0: played directly as before. Read at spawn."));
@@ -26,6 +27,8 @@ static TAutoConsoleVariable<float> CVarDuelSettleMaxWait(TEXT("duel.SettleMaxWai
 	TEXT("Longest wait (montage seconds after a hit window closed) for the hand to settle before a queued cut runs anyway."));
 static TAutoConsoleVariable<int32> CVarDuelLocoPhaseSync(TEXT("duel.LocoPhaseSync"), 1,
 	TEXT("1: a new walk / run / guard-walk loop starts at the foot phase the previous loop had reached (normalized time) instead of its first frame."));
+static TAutoConsoleVariable<float> CVarDuelHitLowPelvis(TEXT("duel.HitLowPelvis"), 45.f,
+	TEXT("A fighter lying low in a dodge (pelvis under this many cm above the capsule's foot: the back roll ends flat on the ground) takes a blow without the standing hit reaction, which crossfaded in and sprang the body 70 cm up off the ground in 0.2 s (head 1600-2800 m/s^2); the damage, the hit stop and the shake stay. 0 = always react."));
 static TAutoConsoleVariable<float> CVarDuelHitHold(TEXT("duel.HitHold"), 0.3f,
 	TEXT("A hit reaction is not restarted by another hit during its first this-many seconds."));
 static TAutoConsoleVariable<float> CVarDuelRecoverTurnTime(TEXT("duel.RecoverTurnTime"), 0.3f,
@@ -50,6 +53,7 @@ struct FState
 	/** The running inertial blend: requested at (game time), lasts until. */
 	double InertialAt = -1.0;
 	double InertialUntil = -1.0;
+	double CrossfadeStopAt = -1.0; // a crossfaded stop (dodge tail cut): what starts in the same frame crossfades too
 };
 TMap<TWeakObjectPtr<const ACombatCharacter>, FState> States;
 
@@ -67,6 +71,44 @@ UAnimInstance* AnimOf(const ACombatCharacter& Character)
 const TCHAR* Who(const ACombatCharacter& Character)
 {
 	return Character.IsPlayerControlled() ? TEXT("player") : TEXT("boss");
+}
+
+static TAutoConsoleVariable<int32> CVarDuelCrossfadeReactions(TEXT("duel.CrossfadeReactions"), 1,
+	TEXT("1: reactions out of a fast-moving pose crossfade instead of an inertial blend (the inertial blend shortens itself when the old pose moves fast toward the new one, so they snapped in 2-3 frames whatever their time, head 700-3800 m/s^2): a hit or the posture-break stagger out of a dodge, parry, guard hit or hit; the guard raised out of a hit; the guard hit out of a parry swing; the stagger out of anything."));
+
+static TAutoConsoleVariable<int32> CVarDuelDodgeHitBlend(TEXT("duel.DodgeHitBlend"), 2,
+	TEXT("A hit out of a dodge: 0 crossfade while the roll plays on (its local rotations swing past half a turn and the blend flips, hand 2000-4500 m/s^2 ~0.17 s in); 1 inertial (the duel AnimBP's node; Dead Blending coasts the roll out); 2 crossfade with the roll held (duel.DodgeHitRollRate; dodge -> hit body 104-206 against 174-842 rolling on, inertial 858-1058 for the back roll)."));
+static TAutoConsoleVariable<float> CVarDuelDodgeHitRollRate(TEXT("duel.DodgeHitRollRate"), 0.f,
+	TEXT("duel.DodgeHitBlend 2: play rate of the roll while it fades out under the hit (0 holds it)."));
+
+static TAutoConsoleVariable<int32> CVarDuelCrossfadeWalk(TEXT("duel.CrossfadeWalk"), 2,
+	TEXT("1: a walk loop handing over to another walk loop (a new direction; guard walks too) crossfades. Inertial, the new loop's root motion took over at once while the legs still blended out of the old direction, so the planted foot slid (half the walked distance around direction changes). 2: also into a walk loop from anything else (idle, attacks, dodges)."));
+
+/** Transitions that keep their full time as a crossfade (duel.CrossfadeReactions). */
+bool CrossfadeOnly(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion To, const UAnimSequenceBase* Clip)
+{
+	if (CVarDuelCrossfadeWalk.GetValueOnGameThread() >= 2 && (To == ECombatMotion::Locomotion || To == ECombatMotion::Guard) && Clip && Clip->GetName().Contains(TEXT("_Walk_")))
+		return true;
+	if (CVarDuelCrossfadeWalk.GetValueOnGameThread() != 0 && From == To && (To == ECombatMotion::Locomotion || To == ECombatMotion::Guard)
+		&& Clip && Clip->GetName().Contains(TEXT("_Walk_")))
+	{
+		const UAnimInstance* Instance = AnimOf(Character);
+		const UAnimMontage* Now = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
+		const UAnimSequenceBase* Old = Now && Now->SlotAnimTracks.Num() && Now->SlotAnimTracks[0].AnimTrack.AnimSegments.Num()
+			? Now->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference() : nullptr;
+		if (Old && Old->GetName().Contains(TEXT("_Walk_"))) return true;
+	}
+	if (CVarDuelCrossfadeReactions.GetValueOnGameThread() == 0) return false;
+	if (const UWorld* World = Character.GetWorld(); World && FMath::IsNearlyEqual(World->GetTimeSeconds(), StateOf(Character).CrossfadeStopAt, 1e-5)) return true;
+	const bool bFast = From == ECombatMotion::Dodge || From == ECombatMotion::Parry || From == ECombatMotion::GuardHit || From == ECombatMotion::Hit;
+	switch (To)
+	{
+	case ECombatMotion::Groggy: return bFast || (Clip && Clip == Character.GroggyClip.Get()); // not the deflect-fail clips (paired)
+	case ECombatMotion::Hit:    return bFast && !(From == ECombatMotion::Dodge && CVarDuelDodgeHitBlend.GetValueOnGameThread() == 1);
+	case ECombatMotion::Guard:  return From == ECombatMotion::Hit;
+	case ECombatMotion::GuardHit: return From == ECombatMotion::Parry; // a blow on the guard during the parry swing (hand 1900-7000 m/s^2)
+	default:                    return false;
+	}
 }
 
 /** Inertial only on the duel AnimBP (it has the Inertialization node; without one the request would snap). */
@@ -126,11 +168,17 @@ float ChooseBlend(ECombatMotion From, ECombatMotion To, float Requested)
 	case ECombatMotion::Death:      Blend = FMath::Max(Requested, 0.2f); break;
 	// From a hit reaction the stagger clips start from an unrelated pose (the hit's recoil): 0.12 s read as a jump.
 	case ECombatMotion::Groggy:     Blend = FMath::Max(Requested, From == ECombatMotion::Hit || From == ECombatMotion::GuardHit ? 0.2f : 0.12f); break;
-	case ECombatMotion::Hit:        Blend = FMath::Max(Requested, From == ECombatMotion::Hit ? 0.15f : 0.10f); break;
-	case ECombatMotion::GuardHit:   Blend = FMath::Max(Requested, 0.08f); break;
+	// Hit out of a dodge: the roll's speed stopped within 0.10 s (head 900-3000 m/s^2, the hit clip alone 300). Out of a
+	// swing the arms were thrown across in 0.10 s (heavy attack -> hit 700-1200 against 200-540 from a stance).
+	case ECombatMotion::Hit:        Blend = FMath::Max(Requested, From == ECombatMotion::Hit ? 0.15f : From == ECombatMotion::Dodge ? 0.2f
+		: From == ECombatMotion::Attack ? 0.14f : 0.10f); break;
+	// Out of the parry swing the sword was thrown back to the guard in 2-3 frames (hand 1900-7000 m/s^2, a guard hit from the
+	// stance 200-500).
+	case ECombatMotion::GuardHit:   Blend = FMath::Max(Requested, From == ECombatMotion::Parry ? 0.12f : 0.08f); break;
 	case ECombatMotion::Attack:
 	case ECombatMotion::Dodge:      Blend = FMath::Max(Requested, From == ECombatMotion::Locomotion ? 0.22f : 0.15f); break;
-	case ECombatMotion::Guard:      Blend = From == ECombatMotion::Attack || From == ECombatMotion::Dodge ? FMath::Max(Requested, 0.2f) : Requested; break;
+	case ECombatMotion::Guard:      Blend = From == ECombatMotion::Attack || From == ECombatMotion::Dodge ? FMath::Max(Requested, 0.2f)
+		: From == ECombatMotion::Hit ? FMath::Max(Requested, 0.15f) : Requested; break;
 	case ECombatMotion::Locomotion: Blend = FMath::Max(Requested, From == ECombatMotion::Locomotion || From == ECombatMotion::Other ? 0.25f : 0.3f); break;
 	default: break;
 	}
@@ -145,6 +193,11 @@ bool Refuse(const ACombatCharacter& Character, ECombatMotion From, ECombatMotion
 	// The stagger / deflect stays readable for the whole groggy time (a blow on a staggered fighter used to replace it).
 	if (From == ECombatMotion::Groggy && Character.bGroggy && To < ECombatMotion::Groggy) return true;
 	if (From == ECombatMotion::Hit && To == ECombatMotion::Hit && FromPosition < CVarDuelHitHold.GetValueOnGameThread()) return true;
+	if (From == ECombatMotion::Dodge && To == ECombatMotion::Hit && CVarDuelHitLowPelvis.GetValueOnGameThread() > 0.f && Character.GetMesh() && Character.GetCapsuleComponent())
+	{
+		const float Pelvis = float(Character.GetMesh()->GetSocketLocation(TEXT("pelvis")).Z - (Character.GetActorLocation().Z - Character.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
+		if (Pelvis < CVarDuelHitLowPelvis.GetValueOnGameThread()) return true;
+	}
 	return false;
 }
 
@@ -223,8 +276,10 @@ UAnimMontage* Play(ACombatCharacter& Character, ECombatMotion Kind, UAnimSequenc
 	// Changing walk direction (or walk <-> run) swapped loops from their first frame, so the feet jumped to the other step.
 	if (Start <= 0.f && Loops > 1 && CVarDuelLocoPhaseSync.GetValueOnGameThread() != 0 && Clip->GetPlayLength() > 0.f)
 		if (const float Phase = LoopPhase(*Instance); Phase >= 0.f) Start = Phase * Clip->GetPlayLength();
+	if (Kind == ECombatMotion::Hit && From == ECombatMotion::Dodge && CVarDuelDodgeHitBlend.GetValueOnGameThread() == 2)
+		if (UAnimMontage* Roll = Instance->GetCurrentActiveMontage()) Instance->Montage_SetPlayRate(Roll, FMath::Max(0.f, CVarDuelDodgeHitRollRate.GetValueOnGameThread()));
 	UAnimMontage* Montage = Instance->PlaySlotAnimationAsDynamicMontage_WithBlendSettings(Clip, TEXT("DefaultSlot"),
-		[&] { const float In = ChooseBlend(From, Kind, BlendIn); return Settings(In, InertialFor(Character, In)); }(), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
+		[&] { const float In = ChooseBlend(From, Kind, BlendIn); return Settings(In, !CrossfadeOnly(Character, From, Kind, Clip) && InertialFor(Character, In)); }(), Settings(BlendOut, Inertial(Character)), Rate, Loops, -1.f, Start);
 	if (Montage) { Character.ActiveMotion = Kind; Character.ActiveMotionMontage = Montage; StateOf(Character).PendingStop.Reset(); }
 	// Which clip a dynamic montage (AnimMontage_N) plays, for the per-clip measurements.
 	if (Montage && Kind != ECombatMotion::Locomotion)
@@ -238,19 +293,20 @@ UAnimMontage* PlayMontage(ACombatCharacter& Character, ECombatMotion Kind, UAnim
 	ECombatMotion From;
 	if (!Instance || !Montage || !Admit(Character, *Instance, Kind, Montage, From)) return nullptr;
 	const float In = ChooseBlend(From, Kind, Montage->BlendIn.GetBlendTime());
-	if (Instance->Montage_PlayWithBlendSettings(Montage, Settings(In, InertialFor(Character, In)), Rate) <= 0.f) return nullptr;
+	if (Instance->Montage_PlayWithBlendSettings(Montage, Settings(In, !CrossfadeOnly(Character, From, Kind, nullptr) && InertialFor(Character, In)), Rate) <= 0.f) return nullptr;
 	Character.ActiveMotion = Kind;
 	Character.ActiveMotionMontage = Montage;
 	StateOf(Character).PendingStop.Reset();
 	return Montage;
 }
 
-void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut)
+void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut, bool bCrossfade)
 {
 	UAnimInstance* Instance = AnimOf(Character);
 	if (!Instance || !Montage || !Instance->Montage_IsActive(Montage)) return;
 	const float Out = BlendOut * FMath::Max(0.f, CVarDuelMotionBlendScale.GetValueOnGameThread());
-	Instance->Montage_StopWithBlendSettings(Settings(Out, InertialFor(Character, Out)), Montage);
+	if (bCrossfade && Character.GetWorld()) StateOf(Character).CrossfadeStopAt = Character.GetWorld()->GetTimeSeconds();
+	Instance->Montage_StopWithBlendSettings(Settings(Out, !bCrossfade && InertialFor(Character, Out)), Montage);
 }
 
 bool Settled(const ACombatCharacter& Character)

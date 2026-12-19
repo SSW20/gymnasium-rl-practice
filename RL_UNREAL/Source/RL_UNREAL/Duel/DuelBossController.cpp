@@ -14,6 +14,7 @@
 #include "Duel/DuelGameMode.h"
 #include "Duel/DuelPlayerController.h"
 #include "Engine/World.h"
+#include "Engine/Engine.h"
 #include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
@@ -38,8 +39,11 @@ static TAutoConsoleVariable<float> CVarDuelMixPauseWeight(TEXT("duel.MixPauseWei
 static TAutoConsoleVariable<int32> CVarDuelBossMixForce(TEXT("duel.BossMixForce"), -1, TEXT("Tests: -1 by the chance; 0 normal, 1 delay, 2 feint, 3 combo cut, 4 combo pause every time (normal where the attack can't); 5 cycle 0..4."));
 static TAutoConsoleVariable<int32> CVarDuelBossMixTable(TEXT("duel.BossMixTable"), 1, TEXT("1: when the boss model has a trained mix table (<model>_mix.bin, the mk chain), it picks normal / delay / feint for attacks with a wind-up to hold, and normal / combo pause / combo cut on the second blow of combos with a quick first blow, from that table (greedy, then duel.MixKeepDelay / MixKeepFeint) instead of by chance."));
 static TAutoConsoleVariable<float> CVarDuelMixTarget(TEXT("duel.MixTarget"), 0.28f, TEXT("With a mix table: share of all boss attacks that get a mix-up. A table pick is played only while the bout's share is below this (the table says where, this says how often)."));
+static TAutoConsoleVariable<float> CVarDuelMixMinShare(TEXT("duel.MixMinShare"), 0.2f, TEXT("With a mix table: while the bout's share of boss attacks given a mix-up is below this, the table's plain picks become its better mix-up (delay or feint), so a table that learned to mix only against parry readers still mixes (quick openers get no mix decision, so this is the share's floor only roughly). 0: off."));
+static TAutoConsoleVariable<int32> CVarDuelMixKindFromTable(TEXT("duel.MixKindFromTable"), 1,
+	TEXT("With a mix table: 1 a played mix-up is the kind the table picked (delay / feint; in a combo: pause / cut), as in training (the pk chain learned delays against most opponents and feints against the parry reader); 0 the kind is drawn by duel.MixFeintShare (mk31 picked a feint nearly everywhere). duel.MixTarget still says how often."));
 static TAutoConsoleVariable<float> CVarDuelMixFeintShare(TEXT("duel.MixFeintShare"), 0.4f, TEXT("With a mix table: chance that a played mix-up is a feint / combo cut, else a delay / combo pause (0.28 x 0.4: feint 11%, delay 17% of attacks)."));
-static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk31"), TEXT("Boss Q tables DuelAI/<name>_*.bin, read when the boss spawns (mk31: mix-ups and its own defense; mk30: mk29 defense; tk23: the previous boss). -BossTable=<prefix> overrides."));
+static TAutoConsoleVariable<FString> CVarDuelBossModel(TEXT("duel.BossModel"), TEXT("mk31"), TEXT("Boss Q tables DuelAI/<name>_*.bin (else Saved/Training/models/<name>), read when the boss spawns (mk31: mix-ups and its own defense; mk30: mk29 defense; tk23: the previous boss, generation 23; untrained: all-zero tables, random choices - key B / duel.BossBrain switch it live). -BossTable=<prefix> overrides."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeAt(TEXT("duel.SPChargeAt"), 0.55f, TEXT("Special attacks: a mix-up holds the still charging pose at this montage time (at most 0.4 s before the hit) instead of the cocked pose."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeMin(TEXT("duel.SPChargeMin"), 0.5f, TEXT("Special attacks: shortest extra charge of a mix-up (s)."));
 static TAutoConsoleVariable<float> CVarDuelSPChargeMax(TEXT("duel.SPChargeMax"), 1.0f, TEXT("Special attacks: longest extra charge of a mix-up (s)."));
@@ -50,10 +54,25 @@ static TAutoConsoleVariable<float> CVarDuelMixHoldRate(TEXT("duel.MixHoldRate"),
 static TAutoConsoleVariable<float> CVarDuelDelayMin(TEXT("duel.DelayMin"), 0.35f, TEXT("Shortest hold of a delayed strike (s)."));
 static TAutoConsoleVariable<float> CVarDuelDelayMax(TEXT("duel.DelayMax"), 0.7f, TEXT("Longest hold of a delayed strike (s)."));
 static TAutoConsoleVariable<float> CVarDuelDelaySnapRate(TEXT("duel.DelaySnapRate"), 1.15f, TEXT("Play rate from the end of the hold to the hit window (the delayed blow snaps out)."));
+static TAutoConsoleVariable<int32> CVarDuelMixPunish(TEXT("duel.MixPunish"), 1,
+	TEXT("1: a defense press while the boss holds a delayed strike or a feint (or a combo pause / cut) bites: the boss keeps holding until that press's parry window has run out, at least duel.PunishReaction after the press, then snaps the held blow out (a feint becomes a strike). A guard held on from the press is up by then and blocks it; a parry tapped and let go is hit (the -MixPunish training environment). 0: mix-ups ignore presses."));
+static TAutoConsoleVariable<float> CVarDuelPunishReaction(TEXT("duel.PunishReaction"), 0.1f, TEXT("duel.MixPunish: the boss's reaction time to a press during its hold (s)."));
 static TAutoConsoleVariable<float> CVarDuelFeintHold(TEXT("duel.FeintHold"), 0.15f, TEXT("Hold before a feint pulls back (s)."));
 static TAutoConsoleVariable<float> CVarDuelFeintBackRate(TEXT("duel.FeintBackRate"), 0.8f, TEXT("Play rate (backward) of the feint's pull-back."));
 static TAutoConsoleVariable<float> CVarDuelFeintBackSeconds(TEXT("duel.FeintBackSeconds"), 0.3f, TEXT("How long the feint pulls back before letting the attack go (s)."));
 static TAutoConsoleVariable<float> CVarDuelFeintBlendOut(TEXT("duel.FeintBlendOut"), 0.3f, TEXT("Blend from the pulled-back wind-up to standing (s)."));
+static TAutoConsoleVariable<float> CVarDuelBossRepeatPenalty(TEXT("duel.BossRepeatPenalty"), 0.6f,
+	TEXT("Variety: an attack's value drops by this much per recent use (opening choice), so the boss does not open with the same attack again and again. 0 = off."));
+static TAutoConsoleVariable<float> CVarDuelBossRepeatDecay(TEXT("duel.BossRepeatDecay"), 0.6f,
+	TEXT("How much of an attack's recent use is kept after each boss attack (0.6: the last one counts 1, the one before 0.6, ...; an attack used every time weighs up to penalty / (1 - decay) less)."));
+static TAutoConsoleVariable<float> CVarDuelBossPatience(TEXT("duel.BossPatience"), 3.f,
+	TEXT("Seconds without an attack from either fighter after which the boss stops waiting / backing off (twice as long: circling too) and closes in or attacks; against a player standing still the table waited forever (0 = off)."));
+static TAutoConsoleVariable<int32> CVarDuelBossMaxRepeat(TEXT("duel.BossMaxRepeat"), 2,
+	TEXT("Variety: the boss opens with the same attack at most this many times in a row (then the table's next best is taken; 0 = no limit). The learned value could outgrow duel.BossRepeatPenalty: Attack02_6 52 of 100 attacks."));
+static TAutoConsoleVariable<int32> CVarDuelBossGuardDecides(TEXT("duel.BossGuardDecides"), 1,
+	TEXT("1: the boss keeps deciding while it holds its guard (counter, dodge, keep guarding at the next blow); 0: a held guard blocks decisions until the guard pose ends."));
+static TAutoConsoleVariable<int32> CVarDuelBossHitEscape(TEXT("duel.BossHitEscape"), 1,
+	TEXT("1: the boss may cut its hit reaction past duel.HitEscape to guard or dodge the player's next blow, as the player can (0: every blow of a player combo lands)."));
 static TAutoConsoleVariable<int32> CVarDuelBossOnly(TEXT("duel.BossOnly"), 0, TEXT("Tests: 5..22 makes every boss attack this opening action (0 = the table decides)."));
 static TAutoConsoleVariable<int32> CVarDuelBossIdle(TEXT("duel.BossIdle"), 0, TEXT("1: the boss stands still (animation tests)."));
 static TAutoConsoleVariable<int32> CVarDuelBossCycle(TEXT("duel.BossCycle"), 0, TEXT("1: every opening decision plays the next attack 5..22 in order (animation tests)."));
@@ -74,9 +93,18 @@ static TAutoConsoleVariable<float> CVarDuelBossSwingLead(TEXT("duel.BossSwingLea
 // like attack tracking in action games, so swings from 2-3 m no longer cut thin air. The tables were trained without it.
 static TAutoConsoleVariable<int32> CVarDuelBossReachAssist(TEXT("duel.BossReachAssist"), 1, TEXT("1: boss attacks track the player before each hit window."));
 static TAutoConsoleVariable<float> CVarDuelBossReach(TEXT("duel.BossReach"), 160.f, TEXT("Distance (cm) the reach assist closes in to."));
+static TAutoConsoleVariable<float> CVarDuelBossBackAttackRange(TEXT("duel.BossBackAttackRange"), 195.f,
+	TEXT("Dodge_Attack_B (jumps back, then strikes; reach 110 cm) is only opened with within this distance (cm); 0: anywhere. From farther 130 of 131 missed."));
+static TAutoConsoleVariable<int32> CVarDuelBossBackAttackAnswer(TEXT("duel.BossBackAttackAnswer"), 1,
+	TEXT("1: Dodge_Attack_B (jumps ~5 m back by its first hit at ~1.1 s) only answers a player who is winding up or swinging. Opened against a player standing close it missed 16 of 16; against a wind-up it hit 4, was parried 2, dodged 3, missed 4 of 13."));
+static TAutoConsoleVariable<float> CVarDuelBossForwardAttackMin(TEXT("duel.BossForwardAttackMin"), 195.f,
+	TEXT("Dodge_Attack_F (dashes ~7 m forward, strikes at ~1.2 s) is only opened from this distance (cm) or farther; 0: anywhere. From closer it overshot the player: 17 of 36 missed, none of the 7 from close range hit."));
+static TAutoConsoleVariable<int32> CVarDuelBossChaseGroggy(TEXT("duel.BossChaseGroggy"), 1,
+	TEXT("1: a groggy player more than 3 m away is chased (approach) instead of attacked from there (24 of 27 such attacks missed)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistSpeed(TEXT("duel.BossAssistSpeed"), 320.f, TEXT("Reach assist top slide speed (cm per second of montage time; eased in, so it travels about as far as the old constant 240)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistMax(TEXT("duel.BossAssistMax"), 80.f, TEXT("Most the reach assist slides per hit window (cm)."));
 static TAutoConsoleVariable<float> CVarDuelBossAssistLead(TEXT("duel.BossAssistLead"), 0.35f, TEXT("Montage seconds before a hit window where tracking starts."));
+static TAutoConsoleVariable<float> CVarDuelBossDashTrack(TEXT("duel.BossDashTrack"), 360.f, TEXT("Dash attacks (SPAttack01-06, Dodge_Attack_F): degrees per second the boss keeps turning toward the player through the wind-up and a charge hold, until the dash itself starts (0 = off: the dash runs from wherever the boss faced when the attack began)."));
 static TAutoConsoleVariable<float> CVarDuelBossTrackTurn(TEXT("duel.BossTrackTurn"), 360.f, TEXT("Degrees per second the boss turns toward the player while tracking."));
 static TAutoConsoleVariable<int32> CVarDuelBossGuardClips(TEXT("duel.BossGuardClips"), 1, TEXT("1: the boss raises / lowers its guard with the transition clips (read when the boss spawns)."));
 static TAutoConsoleVariable<float> CVarDuelBossLocoGrace(TEXT("duel.BossLocoGrace"), 0.2f, TEXT("Seconds the boss's walk loop carries on after a move decision ends, so the next decision's move continues it instead of restarting it (0 = stop at once)."));
@@ -94,6 +122,8 @@ static TAutoConsoleVariable<int32> CVarDuelAdapt(TEXT("duel.Adapt"), 1, TEXT("1:
 static TAutoConsoleVariable<float> CVarDuelAdaptRate(TEXT("duel.AdaptRate"), 0.3f, TEXT("Live learning: value change per judged move (outcome -1..+1 times this; the trained tables' best and second best differ by about 0.15-0.7)."));
 static TAutoConsoleVariable<float> CVarDuelAdaptMax(TEXT("duel.AdaptMax"), 1.5f, TEXT("Live learning: largest learned value up or down."));
 static TAutoConsoleVariable<float> CVarDuelAdaptDecay(TEXT("duel.AdaptDecay"), 0.97f, TEXT("Live learning: every judged move, all learned values shrink by this factor (old lessons fade, so a changed habit is relearned)."));
+static TAutoConsoleVariable<int32> CVarDuelAdaptByStyle(TEXT("duel.AdaptByStyle"), 1,
+	TEXT("Live learning: 1 keeps two memories - for a player who parries many attacks (45%+ of the last 20 that met the player) and for one who does not (30% or less) - and uses the one that fits now. With one memory, two parried tries erased what beat a parrying player, and when that player came back the boss had not found it again 12 rounds later."));
 static TAutoConsoleVariable<float> CVarDuelAdaptMixGain(TEXT("duel.AdaptMixGain"), 0.15f, TEXT("Live learning: how far delays / feints that work (vs normal attacks) move duel.MixTarget and MixFeintShare."));
 static TAutoConsoleVariable<int32> CVarDuelAdaptKeep(TEXT("duel.AdaptKeep"), 1, TEXT("1: what the boss learned carries over restarts (until the editor closes); 0: every bout starts fresh."));
 static FAutoConsoleCommand CmdDuelAdaptReset(TEXT("duel.AdaptReset"), TEXT("Forget what the boss learned about the player."), FConsoleCommandDelegate::CreateLambda([]()
@@ -102,9 +132,100 @@ static FAutoConsoleCommand CmdDuelAdaptReset(TEXT("duel.AdaptReset"), TEXT("Forg
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt reset"));
 }));
 
-namespace { FDuelAdaptMemory GAdapt; }
+static TAutoConsoleVariable<FString> CVarDuelBossLadder(TEXT("duel.BossLadder"), TEXT("untrained,mk0,mk6,mk12,tk23,mk31,pk32,pk33,pk35,pk36,pk39"),
+	TEXT("Brains key B steps through (Shift+B back): 'untrained' (all-zero Q tables) and generations of the boss's self-play lineage (mk0..mk31 is one line of checkpoints; tk23 is its generation 23; pk32, pk33 continue it with the punish of a bitten mix-up; pk35, pk36 also trained against the game's counter-puncher at the game's tempo; pk39 also with the game's parry reader, mix cap and floor, guard input and parry rule). Tables from DuelAI/, else Saved/Training/models/."));
+static TAutoConsoleVariable<int32> CVarDuelMixWithoutTable(TEXT("duel.MixWithoutTable"), 0,
+	TEXT("A model with no learned mix table (before the mk chain, generation 28 and earlier): 0 plays every blow plainly (it never learned delays / feints); 1 mixes by chance (duel.BossMixChance) as tk23 used to."));
+
+namespace
+{
+	FDuelAdaptMemory GAdapt;
+	TMap<FString, FDuelAdaptMemory> GAdaptStash; // what the boss learned under each model (B switches back and forth)
+	TMap<FString, FDuelBrainStats> GBrainStats;  // what each brain did this session (BOSS BRAIN panel)
+	TMap<FString, int32> GLearnedCount;          // non-zero Q values of each model
+	FString GLastTrained = TEXT("mk31");
+	const TCHAR* UntrainedModel = TEXT("untrained");
+	const TCHAR* RulesModel = TEXT("rules");
+	FString GBeforeRules; // duel.BossModel before a rule-boss or blind map set it, put back when another map starts
+	TArray<FString> GBlindQueue; // blind comparison: the brains of the next rounds (shuffled blocks, each brain once a block)
+	constexpr int32 OpeningValues = 4 * 4 * 10 * 48 * 23, DefenseValues = 4 * 9 * 3 * 9 * 5, MixValues = 4 * 4 * 3 * 8 * 3;
+
+	/** Path prefix of a model's tables: DuelAI/<name> (shipped with the project), else the training checkpoints. */
+	FString ModelPrefix(const FString& Model)
+	{
+		const FString Shipped = FPaths::Combine(FPaths::ProjectDir(), TEXT("DuelAI"), Model);
+		return FPaths::FileExists(Shipped + TEXT("_opening.bin")) ? Shipped : FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Training"), TEXT("models"), Model);
+	}
+
+	/** The live-learning memory of Model (kept per model, so switching brains does not wipe what the trained one learned). */
+	void UseAdaptMemory(const FString& Model)
+	{
+		if (CVarDuelAdaptKeep.GetValueOnGameThread() == 0) { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; return; }
+		if (GAdapt.Model == Model) return;
+		if (!GAdapt.Model.IsEmpty()) GAdaptStash.Add(GAdapt.Model, GAdapt);
+		if (const FDuelAdaptMemory* Kept = GAdaptStash.Find(Model)) GAdapt = *Kept;
+		else { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; }
+	}
+}
 const FDuelAdaptMemory& ADuelBossController::Adapt() { return GAdapt; }
-bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0; }
+bool ADuelBossController::AdaptOn() { return CVarDuelAdapt.GetValueOnGameThread() != 0 && !IsUntrained() && !IsRules(); }
+bool ADuelBossController::IsUntrained() { return CVarDuelBossModel.GetValueOnGameThread() == UntrainedModel; }
+bool ADuelBossController::IsRules() { return CVarDuelBossModel.GetValueOnGameThread() == RulesModel; }
+static TAutoConsoleVariable<FString> CVarDuelBlindBrains(TEXT("duel.BlindBrains"), TEXT("rules,mk31"),
+	TEXT("Blind comparison (a map named Lvl_BlindBoss*): the brains drawn for the rounds, each once per block of rounds in a shuffled order."));
+bool ADuelBossController::IsBlindMap(const UWorld* World) { return World && World->GetMapName().Contains(TEXT("Lvl_BlindBoss")); }
+bool ADuelBossController::IsRulesMap(const UWorld* World) { return World && World->GetMapName().Contains(TEXT("Lvl_RuleBoss")); }
+FString ADuelBossController::CurrentModel() { return CVarDuelBossModel.GetValueOnGameThread(); }
+FDuelBrainStats& ADuelBossController::BrainStats(const FString& Model) { return GBrainStats.FindOrAdd(Model); }
+FDuelBrainStats& ADuelBossController::CurrentBrainStats() { return BrainStats(CurrentModel()); }
+
+TArray<FString> ADuelBossController::Ladder()
+{
+	TArray<FString> Models;
+	CVarDuelBossLadder.GetValueOnGameThread().ParseIntoArray(Models, TEXT(","));
+	for (FString& Model : Models) Model.TrimStartAndEndInline();
+	Models.RemoveAll([](const FString& Model) { return Model.IsEmpty(); });
+	return Models;
+}
+
+int32 ADuelBossController::Generation(const FString& Model)
+{
+	int32 Digits = Model.Len();
+	while (Digits > 0 && FChar::IsDigit(Model[Digits - 1])) --Digits;
+	return Model != UntrainedModel && Digits < Model.Len() ? FCString::Atoi(*Model.Mid(Digits)) : -1;
+}
+
+int32 ADuelBossController::LearnedCount(const FString& Model)
+{
+	if (Model == UntrainedModel || Model == RulesModel) return 0;
+	if (const int32* Known = GLearnedCount.Find(Model)) return *Known;
+	int32 Count = 0;
+	for (const TCHAR* Part : {TEXT("_opening.bin"), TEXT("_defense.bin"), TEXT("_mix.bin")})
+	{
+		TArray<uint8> Bytes;
+		if (!FFileHelper::LoadFileToArray(Bytes, *(ModelPrefix(Model) + Part), FILEREAD_Silent)) continue;
+		const float* Values = reinterpret_cast<const float*>(Bytes.GetData());
+		for (int32 i = 0; i < Bytes.Num() / 4; ++i) Count += Values[i] != 0.f;
+	}
+	return GLearnedCount.Add(Model, Count);
+}
+
+int32 ADuelBossController::TotalCount() { return OpeningValues + DefenseValues + MixValues; }
+
+static FAutoConsoleCommand CmdDuelBossBrain(TEXT("duel.BossBrain"),
+	TEXT("Switches the boss's brain in the middle of a fight: no argument = the next brain of duel.BossLadder (key B), 'prev' = the one before (Shift+B), 'untrained' (all-zero Q tables: random choices), 'trained' (the last trained model, mk31) or a model name."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+{
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		UWorld* World = Context.World();
+		ADuelGameMode* Gm = World && World->IsGameWorld() ? Cast<ADuelGameMode>(World->GetAuthGameMode()) : nullptr;
+		if (!Gm || !Gm->BossBrain) continue;
+		if (Args.Num() == 0) Gm->BossBrain->StepBrain(1);
+		else if (Args[0] == TEXT("prev")) Gm->BossBrain->StepBrain(-1);
+		else Gm->BossBrain->SwitchModel(Args[0] == TEXT("trained") ? GLastTrained : Args[0]);
+	}
+}));
 
 using namespace DuelRules;
 
@@ -131,9 +252,33 @@ ADuelGameMode* ADuelBossController::Mode() const
 
 bool ADuelBossController::LoadTables()
 {
+	if (IsUntrained())
+	{
+		// Before any learning: Q tables of zeros. The greedy pick then ties every allowed action and draws one at random (the
+		// mix table's ties keep the plain attack, so no delays or feints); the hand-written rules (masks, repeat penalty,
+		// patience, stamina) stay, so only what was learned is gone.
+		Opening.Init(0.f, 4 * 4 * 10 * OpeningLows * 23);
+		Defense.Init(0.f, 4 * 9 * 3 * 9 * 5);
+		MixTable.Init(0.f, 4 * 4 * 3 * 8 * 3);
+		LearnedValues = 0;
+		TotalValues = TotalCount();
+		UE_LOG(LogTemp, Display, TEXT("DuelBoss: untrained brain (all-zero Q tables, %d values)"), TotalValues);
+		return true;
+	}
+	if (IsRules())
+	{
+		// The hand-written boss (RuleOpening / RuleDefense / RuleChain) reads no table; its mix-ups are drawn by chance.
+		Opening.Init(0.f, 4 * 4 * 10 * OpeningLows * 23);
+		Defense.Init(0.f, DefenseValues);
+		MixTable.Reset();
+		LearnedValues = 0;
+		TotalValues = TotalCount();
+		UE_LOG(LogTemp, Display, TEXT("DuelBoss: rule-based brain (no Q tables)"));
+		return true;
+	}
 	FString Prefix;
 	if (!FParse::Value(FCommandLine::Get(), TEXT("BossTable="), Prefix))
-		Prefix = FPaths::Combine(FPaths::ProjectDir(), TEXT("DuelAI"), CVarDuelBossModel.GetValueOnGameThread());
+		Prefix = ModelPrefix(CVarDuelBossModel.GetValueOnGameThread());
 	FParse::Value(FCommandLine::Get(), TEXT("BossDelta="), TableDelta);
 	TArray<uint8> OpeningBytes, DefenseBytes;
 	if (!FFileHelper::LoadFileToArray(OpeningBytes, *(Prefix + TEXT("_opening.bin")))
@@ -155,8 +300,55 @@ bool ADuelBossController::LoadTables()
 		MixTable.SetNumUninitialized(MixBytes.Num() / 4);
 		FMemory::Memcpy(MixTable.GetData(), MixBytes.GetData(), MixBytes.Num());
 	}
-	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f, mix table %s)"), *Prefix, TableDelta, MixTable.Num() ? TEXT("yes") : TEXT("no"));
+	else if (CVarDuelMixWithoutTable.GetValueOnGameThread() == 0)
+		MixTable.Init(0.f, MixValues); // never learned mix-ups: its ties keep every blow plain
+	LearnedValues = 0;
+	for (const TArray<float>* Table : {&Opening, &Defense, &MixTable})
+		for (float V : *Table) LearnedValues += V != 0.f;
+	TotalValues = TotalCount();
+	GLastTrained = CVarDuelBossModel.GetValueOnGameThread();
+	GLearnedCount.Add(GLastTrained, LearnedValues);
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss: loaded Q tables %s (delta %.2f, mix table %s, %d of %d values learned)"), *Prefix, TableDelta,
+		MixTable.Num() ? TEXT("yes") : TEXT("no"), LearnedValues, TotalValues);
 	return true;
+}
+
+void ADuelBossController::SwitchModel(const FString& Model)
+{
+	const FString Before = CVarDuelBossModel.GetValueOnGameThread();
+	CVarDuelBossModel->Set(*Model, ECVF_SetByConsole);
+	if (!LoadTables())
+	{
+		CVarDuelBossModel->Set(*Before, ECVF_SetByConsole);
+		bTablesLoaded = LoadTables();
+		return;
+	}
+	bTablesLoaded = true;
+	UseAdaptMemory(Model);
+	MindTop.Reset();
+	MindChosen = -1;
+	const bool bUntrained = IsUntrained();
+	const TArray<FString> Steps = Ladder();
+	const int32 Gen = Generation(Model), Last = Steps.Num() ? Generation(Steps.Last()) : -1;
+	BrainBanner = IsRules() ? FString(TEXT("BOSS BRAIN: RULES")) : bUntrained ? FString(TEXT("BOSS BRAIN: UNTRAINED"))
+		: Gen >= 0 && Last >= Gen ? FString::Printf(TEXT("BOSS BRAIN: GENERATION %d of %d"), Gen, Last)
+		: FString::Printf(TEXT("BOSS BRAIN: %s"), *Model);
+	BrainBannerSub = IsRules() ? FString(TEXT("hand-written rules, nothing learned")) : bUntrained ? FString::Printf(TEXT("empty Q-table (0 of %d values) - every decision is a coin flip"), TotalValues)
+		: FString::Printf(TEXT("%s: %d of %d Q-values learned by self-play%s"), *Model, LearnedValues, TotalValues,
+			MixTable.ContainsByPredicate([](float V) { return V != 0.f; }) ? TEXT(", mix-ups learned") : TEXT(""));
+	BrainBannerAt = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.0;
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric brain model=%s learned=%d/%d"), *Model, LearnedValues, TotalValues);
+}
+
+void ADuelBossController::StepBrain(int32 Direction)
+{
+	if (IsRulesMap(GetWorld()) || IsBlindMap(GetWorld())) return; // these maps choose the boss themselves
+	const TArray<FString> Steps = Ladder();
+	if (Steps.Num() == 0) { SwitchModel(IsUntrained() ? GLastTrained : FString(UntrainedModel)); return; }
+	const int32 At = Steps.IndexOfByKey(CurrentModel());
+	// Off the ladder: forward starts at its first brain (untrained), back at its last.
+	const int32 Next = At == INDEX_NONE ? (Direction > 0 ? 0 : Steps.Num() - 1) : (At + Direction + Steps.Num()) % Steps.Num();
+	SwitchModel(Steps[Next]);
 }
 
 void ADuelBossController::BuildTree()
@@ -213,12 +405,39 @@ void ADuelBossController::OnPossess(APawn* InPawn)
 	if (ACombatCharacter* Opponent = Mode() ? Mode()->PlayerCharacter() : nullptr)
 		Opponent->OnParrySucceeded.AddDynamic(this, &ADuelBossController::OnPlayerParried);
 	FParse::Value(FCommandLine::Get(), TEXT("BossRate="), AttackRate);
+	if (IsRulesMap(GetWorld()))
+	{
+		if (!IsRules()) { if (GBeforeRules.IsEmpty()) GBeforeRules = CurrentModel(); CVarDuelBossModel->Set(RulesModel, ECVF_SetByConsole); }
+	}
+	else if (IsBlindMap(GetWorld()))
+	{
+		// Blind comparison: the player is not told which brain this round has (the HUD hides every sign of it).
+		if (GBlindQueue.Num() == 0)
+		{
+			CVarDuelBlindBrains.GetValueOnGameThread().ParseIntoArray(GBlindQueue, TEXT(","));
+			for (FString& Brain : GBlindQueue) Brain.TrimStartAndEndInline();
+			GBlindQueue.RemoveAll([](const FString& Brain) { return Brain.IsEmpty(); });
+			GBlindQueue.Append(TArray<FString>(GBlindQueue)); // two of each a block
+			for (int32 I = GBlindQueue.Num() - 1; I > 0; --I) GBlindQueue.Swap(I, FMath::RandRange(0, I));
+		}
+		if (GBlindQueue.Num())
+		{
+			if (GBeforeRules.IsEmpty()) GBeforeRules = CurrentModel();
+			CVarDuelBossModel->Set(*GBlindQueue[0], ECVF_SetByConsole);
+			GBlindQueue.RemoveAt(0);
+		}
+	}
+	else if (!GBeforeRules.IsEmpty())
+	{
+		if (IsRules()) CVarDuelBossModel->Set(*GBeforeRules, ECVF_SetByConsole);
+		GBeforeRules.Reset();
+	}
 	bTablesLoaded = LoadTables();
 	if (!bTablesLoaded) return;
-	const FString Model = CVarDuelBossModel.GetValueOnGameThread();
-	if (CVarDuelAdaptKeep.GetValueOnGameThread() == 0 || GAdapt.Model != Model) { GAdapt = FDuelAdaptMemory(); GAdapt.Model = Model; }
+	UseAdaptMemory(CVarDuelBossModel.GetValueOnGameThread());
 	FrozenUntil = GetWorld()->GetTimeSeconds() + StartFreezeSeconds;
 	NextDecision = FrozenUntil + 0.6;
+	QuietSince = FrozenUntil;
 	BuildTree();
 }
 
@@ -246,6 +465,8 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		MixInstance = InstanceId;
 		if (Hit > 0.f && Ordinal == 0) ++MixAttacks;
 		MixPhase = 0;
+		bMixPunishPending = false;
+		MixHoldStart = -1.0;
 		Mix = 0;
 		MixOrdinal = 0;
 		MixFloor = 0.05f;
@@ -274,13 +495,21 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 			for (int32 K = 1; K < 3; ++K)
 				if (MixTable[Row + K] > MixTable[Row + Mix]) Mix = K;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixtable row=%d values=%.3f/%.3f/%.3f"), Row / 3, MixTable[Row], MixTable[Row + 1], MixTable[Row + 2]);
-			// The table says where a mix-up pays; duel.MixTarget / MixFeintShare say how often and which. Trained against a
+			// The table says where a mix-up pays and which (duel.MixKindFromTable; else drawn by MixFeintShare); duel.MixTarget
+			// says how often. Trained against a
 			// reader that always bites, it picks one on a third to a half of all attacks (depending on the opponent), mostly
 			// feints, so a pick is played only while the bout's share of mix-ups actually shown (counted when the hold starts;
 			// a combo cut short before its second blow shows none) is below the target.
 			const int32 Picked = Mix;
 			if (Mix != 0)
 				Mix = MixPlayed >= EffectiveMixTarget() * MixAttacks ? 0
+					: CVarDuelMixKindFromTable.GetValueOnGameThread() != 0 ? Picked
+					: FMath::FRand() < EffectiveFeintShare() ? 2 : 1;
+			// duel.MixMinShare: below the floor (attacks before this one), a plain pick becomes a mix-up. Only half of them did
+			// at first, and gen 12, whose table never picks one against most players, stayed at 15% (a third of the attacks are
+			// quick openers with no mix decision).
+			else if (MixPlayed < CVarDuelMixMinShare.GetValueOnGameThread() * (MixAttacks - 1))
+				Mix = CVarDuelMixKindFromTable.GetValueOnGameThread() != 0 ? (MixTable[Row + 2] > MixTable[Row + 1] ? 2 : 1)
 					: FMath::FRand() < EffectiveFeintShare() ? 2 : 1;
 			UE_LOG(LogTemp, Display, TEXT("DuelMetric mixpick picked=%d played=%d share=%d/%d"), Picked, Mix, MixPlayed, MixAttacks);
 			if (!bOpener && Mix != 0) Mix = Mix == 1 ? 4 : 3;
@@ -330,6 +559,31 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		UE_LOG(LogTemp, Display, TEXT("DuelMetric mix attack=%s kind=%s blow=%d/%d holdat=%.2f"), *AttackName, bMixCharge ? TEXT("charge") : Kinds[Mix], MixOrdinal, Hits.Num(), MixHoldAt);
 	}
 	if (Mix == 0 || MixPhase >= 3) return false;
+	// duel.MixPunish: the player bit on the hold (pressed while the boss holds, or just before a first blow's hold; in a
+	// combo a press before the hold was aimed at the blow before): hold on until that parry window has run out, then strike.
+	if (CVarDuelMixPunish.GetValueOnGameThread() != 0 && !bMixCharge && Player.IsValid() && Ordinal == MixOrdinal)
+	{
+		if (!bMixPunishPending && MixHoldStart >= 0.0 && PlayerPressAt >= MixHoldStart - (MixOrdinal > 0 ? 0.0 : 0.2) && (MixPhase == 1 || (MixPhase == 2 && MixFeintLike())))
+		{
+			bMixPunishPending = true;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric mix bite attack=%s kind=%d pressed=%.2f"), *Attack.GetName(), Mix, Now - PlayerPressAt);
+		}
+		if (bMixPunishPending)
+		{
+			const float ToHit = FMath::Max(0.f, Hit - Position) / FMath::Max(0.1f, CVarDuelDelaySnapRate.GetValueOnGameThread());
+			const double ReleaseAt = FMath::Max(PlayerPressAt + CVarDuelPunishReaction.GetValueOnGameThread(),
+				PlayerPressAt + Player->GetParryWindow() + 0.03 - ToHit);
+			BossAnim.Montage_SetPlayRate(&Attack, CVarDuelMixHoldRate.GetValueOnGameThread());
+			if (Now < ReleaseAt) return true;
+			bMixPunishPending = false;
+			++MixPunishes;
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric mix punish attack=%s kind=%d at=%.2f tohit=%.2f n=%d"), *Attack.GetName(), Mix, Position, ToHit, MixPunishes);
+			if (MixFeintLike()) Mix = Mix == 3 ? 4 : 1;
+			MixPhase = 2;
+			MixT0 = Now;
+			return true;
+		}
+	}
 	switch (MixPhase)
 	{
 	case 0: // normal tempo up to the cocked pose of the chosen blow
@@ -337,6 +591,7 @@ bool ADuelBossController::UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attac
 		if (Ordinal < MixOrdinal || Position < MixHoldAt) return false;
 		MixPhase = 1;
 		MixT0 = Now;
+		MixHoldStart = Now;
 		++MixPlayed;
 		if (PendAttack >= 0) PendMix = MixFeintLike() ? 2 : 1;
 		MixHold = bMixCharge ? FMath::FRandRange(CVarDuelSPChargeMin.GetValueOnGameThread(), CVarDuelSPChargeMax.GetValueOnGameThread())
@@ -526,16 +781,38 @@ void ADuelBossController::Refresh()
 	Distance = Delta.Size2D();
 	Toward = Delta.GetSafeNormal2D();
 	SampleReaction();
+	const bool bPlayerDefending = P.IsDefending();
+	if (bPlayerDefending && !bPlayerWasDefending) PlayerPressAt = Now;
+	bPlayerWasDefending = bPlayerDefending;
 
 	// The player's attack as the boss sees it (training harness: Tick, boss branch).
 	UAnimInstance* PlayerAnim = Anim(P);
 	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
 	bPlayerAttack = Active && Active == Gm->PlayerLog.Attack.Get();
+	if (bPlayerAttack) QuietSince = Now;
 	PlayerPosition = bPlayerAttack ? PlayerAnim->Montage_GetPosition(Active) : 0.f;
 	PlayerOrdinal = 0;
 	PlayerHit = bPlayerAttack ? UpcomingHit(Active, PlayerPosition, &PlayerOrdinal) : 0.f;
 	bThreat = bPlayerAttack && PlayerHit > 0.f && Distance < 225.f && PlayerPosition < PlayerHit + 0.04f
 		&& PlayerHit - PlayerPosition <= 0.45f && SectorOf(P, B) == 0;
+	// The start freeze gives the player time to get ready; it ends as soon as the player engages (an attack, or closing in),
+	// so the first seconds are not free hits on a boss that cannot defend.
+	if (Now < FrozenUntil && (bPlayerAttack || Distance < 200.f))
+	{
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric freezebreak left=%.2f attack=%d dist=%.0f"), FrozenUntil - Now, bPlayerAttack ? 1 : 0, Distance);
+		FrozenUntil = Now;
+		NextDecision = FMath::Min(NextDecision, Now);
+	}
+	// When each blow first became a threat (the reaction time counts from here, not from when the tree got to look at it:
+	// after a decision's 0.28 s cooldown plus the 0.15 s reaction the blow had already landed), and whether it was answered.
+	if (!bThreat) { ThreatMontage.Reset(); ThreatOrdinal = -1; }
+	else if (ThreatMontage.Get() != Active || ThreatOrdinal != PlayerOrdinal)
+	{
+		ThreatMontage = const_cast<UAnimMontage*>(Active);
+		ThreatOrdinal = PlayerOrdinal;
+		ThreatSeenAt = Now;
+		bThreatAnswered = false;
+	}
 	const ADuelPlayerController* PlayerController = Cast<ADuelPlayerController>(P.GetController());
 	const bool bPlayerGuard = PlayerController && (PlayerController->bGuardHeld || P.IsDefending());
 	Phase = bThreat ? int32(PlayerPosition >= PlayerHit - 0.09f)
@@ -560,6 +837,14 @@ void ADuelBossController::Refresh()
 				bTempoLogged = true;
 				UE_LOG(LogTemp, Display, TEXT("DuelMetric tempo attack=%s firsthit=%.2fs tempo=%d"), *Attack->GetName(), float(Now - TempoStart), int32(bTempo));
 			}
+			// Dash attacks run 4-5 m in a straight line from the facing they have when the dash starts, and an attack turns only
+			// from the reach assist on (0.35 s before the hit): a player who stepped aside during the wind-up or a charge hold was
+			// missed by 2-3 m (SPAttack06 missed 47 of 107, SPAttack01 26 of 77). Keep facing the player until the dash starts.
+			if (const float DashTurn = CVarDuelBossDashTrack.GetValueOnGameThread(); DashTurn > 0.f && Hit > 0.f && Ordinal == 0 && !B.bGroggy
+				&& !Toward.IsNearlyZero() && Position < Hit - CVarDuelBossAssistLead.GetValueOnGameThread()
+				&& (Attack->GetName().Contains(TEXT("SPAttack")) || Attack->GetName().Contains(TEXT("Dodge_Attack_F")))
+				&& Attack->ExtractRootMotionFromTrackRange(Position, Position + 0.1f).GetTranslation().Size2D() < 25.f)
+				B.SetActorRotation(FRotator(0.f, Facing.Assist(B.GetActorRotation().Yaw, Toward.Rotation().Yaw, GetWorld()->GetDeltaSeconds(), DashTurn), 0.f));
 			if (CVarDuelBossReachAssist.GetValueOnGameThread() != 0 && Hit > 0.f && !B.bGroggy && !Toward.IsNearlyZero()
 				&& !(MixFeintLike() && MixInstance == InstanceId && Ordinal >= MixOrdinal)) // a feint or cut blow does not close in
 			{
@@ -665,7 +950,22 @@ bool ADuelBossController::IsBlocked()
 	if (Now < FrozenUntil || CVarDuelBossIdle.GetValueOnGameThread() != 0) return true; // the boss stands still for the first seconds of the fight
 	// The guard-lower clip and the turn-in-place clip never block a decision.
 	const UAnimMontage* Action = Instance ? Boss->ActionMontage(Instance) : nullptr;
-	return Boss->bGroggy || (Action && Action != TurnMontage.Get());
+	if (Boss->bGroggy) return true;
+	// Nor does the held guard: the boss kept guarding under a stream of blows (each guard hit returns to the guard pose) and
+	// made no decision for up to 14 s; the tables decide every 0.28 s, guarding included, so it may counter between blows.
+	if (!Action || Action == TurnMontage.Get() || (CVarDuelBossGuardDecides.GetValueOnGameThread() != 0 && Boss->IsGuardPoseMontage(Action))) return false;
+	// Like the player (duel.HitEscape): past the escape point of a hit reaction the boss may answer the next blow of a combo
+	// (guard or dodge, DoDefend) instead of taking every one of them.
+	return !(bThreat && CanEscapeHit());
+}
+
+bool ADuelBossController::CanEscapeHit() const
+{
+	static IConsoleVariable* Escape = IConsoleManager::Get().FindConsoleVariable(TEXT("duel.HitEscape"));
+	if (CVarDuelBossHitEscape.GetValueOnGameThread() == 0 || !Escape || Escape->GetFloat() < 0.f || !Boss.IsValid() || Boss->bGroggy) return false;
+	UAnimInstance* Instance = Anim(*Boss.Get());
+	const UAnimMontage* Active = Instance ? Boss->ActionMontage(Instance) : nullptr;
+	return Active && Boss->IsHitReaction(Active) && Instance->Montage_GetPosition(Active) >= Escape->GetFloat();
 }
 
 bool ADuelBossController::InCooldown()
@@ -689,16 +989,10 @@ bool ADuelBossController::IsChainPoint()
 bool ADuelBossController::IsThreat()
 {
 	Refresh();
-	if (!bValid || !bThreat) { ThreatMontage.Reset(); ThreatOrdinal = -1; return false; }
+	if (!bValid || !bThreat || bThreatAnswered) return false;
 	ADuelGameMode* Gm = Mode();
 	UAnimInstance* PlayerAnim = Anim(*Player.Get());
 	const UAnimMontage* Active = PlayerAnim ? PlayerAnim->GetCurrentActiveMontage() : nullptr;
-	if (ThreatMontage.Get() != Active || ThreatOrdinal != PlayerOrdinal)
-	{
-		ThreatMontage = const_cast<UAnimMontage*>(Active);
-		ThreatOrdinal = PlayerOrdinal;
-		ThreatSeenAt = Now;
-	}
 	const float Remaining = PlayerHit - PlayerPosition;
 	DefenseHitStep = FMath::Clamp(PlayerOrdinal, 0, 2) + 3 * AttackClass(Active);
 	DefenseTimeBucket = Remaining <= 0.12f ? 0 : Remaining <= 0.22f ? 1 : 2;
@@ -733,7 +1027,7 @@ void ADuelBossController::DoChain()
 	Mask.Init(false, 23);
 	for (int32 i = 0; i < 5; ++i) Mask[i] = true;
 	const int32 Row = (((Band * 4 + FMath::Clamp(Steps - 1, 0, 3)) * 10 + (bLanded ? 3 : 2)) * OpeningLows + BossLow()) * 23;
-	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta);
+	int32 Action = IsRules() ? RuleChain(bLanded) : Choose(Opening, Row, 23, Mask, TableDelta);
 	if (CVarDuelBossCycle.GetValueOnGameThread() != 0) Action = 0; // watch whole combos
 	PlayerHpAtDecision = Player->GetHealthForShowcase();
 	static const TCHAR* Names[] = {TEXT("keep combo"), TEXT("cut combo"), TEXT("cut + retreat"), TEXT("cut + strafe left"), TEXT("cut + strafe right")};
@@ -753,6 +1047,7 @@ void ADuelBossController::DoDefend()
 	if (!bValid || !bTablesLoaded) return;
 	Boss->ReleaseDefense();
 	if (Now - ThreatSeenAt < DefenseReaction) return; // human-like reaction time
+	bThreatAnswered = true; // one answer per blow
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
 	const float Share = Boss->Posture / FMath::Max(1.f, Boss->MaxPosture); // the tables were trained with 10 posture
 	const int32 Level = Share <= 0.2f ? 0 : Share <= 0.6f ? 1 : 2;
@@ -763,7 +1058,7 @@ void ADuelBossController::DoDefend()
 	ADuelGameMode* StaminaGm = Mode();
 	const bool bWinded = StaminaGm && !HasStamina(StaminaGm->BossLog, true);
 	if (bWinded) Mask[2] = Mask[3] = Mask[4] = false;
-	const int32 Action = Choose(Defense, Row, 5, Mask, 0.f, AdaptOn() ? GAdapt.Defense : nullptr);
+	const int32 Action = IsRules() ? RuleDefense(Share, bWinded) : Choose(Defense, Row, 5, Mask, 0.f, AdaptOn() ? GAdapt.Defense : nullptr);
 	if (AdaptOn() && PendDefense < 0)
 	{
 		// Judged 0.9 s later (ResolveDefense): parried the player, took the blow, or came out clean.
@@ -780,6 +1075,14 @@ void ADuelBossController::DoDefend()
 	static const TCHAR* Names[] = {TEXT("take it"), TEXT("guard / parry"), TEXT("back dodge"), TEXT("left dodge"), TEXT("right dodge")};
 	LastDecision = FString::Printf(TEXT("defense: %s"), Names[Action]);
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=1 action=%d (%s)"), Action, *LastDecision);
+	if (Action >= 1 && CanEscapeHit())
+	{
+		// Cut the hit reaction (as the player's EscapeHit) so the guard / dodge can play.
+		UAnimInstance* Instance = Anim(*Boss.Get());
+		UAnimMontage* Reaction = Instance ? const_cast<UAnimMontage*>(Boss->ActionMontage(Instance)) : nullptr;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric hitescape who=boss at=%.2f answer=%d"), Reaction ? Instance->Montage_GetPosition(Reaction) : -1.f, Action);
+		DuelMotion::Stop(*Boss.Get(), Reaction, 0.12f);
+	}
 	if (Action == 1) Boss->PressDefense();
 	else if (Action >= 2 && PlayDodge(*Boss.Get(), Action - 2))
 		if (ADuelGameMode* Gm = Mode())
@@ -794,6 +1097,7 @@ void ADuelBossController::DoOpening()
 	Refresh();
 	ADuelGameMode* Gm = Mode();
 	if (!bValid || !Gm || !bTablesLoaded) return;
+	if (PendMove >= 0) ResolveMove();
 	Boss->ReleaseDefense();
 	const int32 Band = Distance <= 120.f ? 0 : Distance <= 195.f ? 1 : Distance <= 300.f ? 2 : 3;
 	TArray<bool> Mask;
@@ -807,25 +1111,76 @@ void ADuelBossController::DoOpening()
 	if (bWinded)
 	{
 		for (int32 A = 5; A < 23; ++A) Mask[A] = false;
+		// Catching its breath it cannot strike, so walking up to the player (close / mid range) only stood it in reach doing
+		// nothing (40 of 125 winded decisions were "approach").
+		if (Band <= 1) Mask[1] = false;
 		DenyStamina(GetWorld(), Gm->BossLog, TEXT("boss"), TEXT("attack"));
+	}
+	// Patience: the table answers a player who stands still at range with "wait" (it never met one in training), so nothing
+	// happened until the player moved. After duel.BossPatience seconds without an attack from either side the boss stops
+	// waiting and backing off; after twice that it stops circling too, so it closes in and strikes.
+	const float Patience = CVarDuelBossPatience.GetValueOnGameThread();
+	const float Quiet = QuietSince >= 0.0 ? float(Now - FMath::Max(QuietSince, FrozenUntil)) : 0.f;
+	if (Patience > 0.f && !bWinded && Quiet > Patience)
+	{
+		Mask[0] = Mask[2] = false;
+		if (Quiet > 2.f * Patience) Mask[3] = Mask[4] = false;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric patience quiet=%.1f band=%d"), Quiet, Band);
+	}
+	// Dodge_Attack_B jumps back before it strikes: opened from 2 m or more it missed 130 of 131 times (the table picked it
+	// mostly in the very far band, rows trained little). Only from close / mid range.
+	if (const float BackRange = CVarDuelBossBackAttackRange.GetValueOnGameThread(); BackRange > 0.f && Distance > BackRange) Mask[18] = false;
+	// Dodge_Attack_F is the mirror: a ~7 m dash-in, so from close / mid range it flew past the player and struck the air
+	// (mindist 210-350 cm on its misses). A gap closer: only from far.
+	if (const float FwdMin = CVarDuelBossForwardAttackMin.GetValueOnGameThread(); FwdMin > 0.f && Distance < FwdMin) Mask[19] = false;
+	// Dodge_Attack_B leaps away and strikes where the player was: only as an answer to a player's attack (wind-up / swing),
+	// whose step carries them after it.
+	if (CVarDuelBossBackAttackAnswer.GetValueOnGameThread() != 0 && Phase != 5 && Phase != 6) Mask[18] = false;
+	// A groggy player in the very far band: every attack from there cut the air (24 of 27 in the mk31 / pk39 parry-reader runs;
+	// the player does not walk in while groggy, so even the reach assist cannot close the gap, and these table rows were
+	// barely trained: their best was often Dodge_Attack_B, which jumps back first). Close in to punish instead.
+	if (CVarDuelBossChaseGroggy.GetValueOnGameThread() != 0 && Band == 3 && Phase == 9 && !bWinded)
+	{
+		for (int32 A = 0; A < 23; ++A) Mask[A] = A == 1;
+		UE_LOG(LogTemp, Display, TEXT("DuelMetric chasegroggy distance=%.0f"), Distance);
+	}
+	// Variety: not the same attack more than duel.BossMaxRepeat times in a row (when another attack is open).
+	if (const int32 MaxRepeat = CVarDuelBossMaxRepeat.GetValueOnGameThread(); MaxRepeat > 0 && LastAttack >= 5 && LastAttackRun >= MaxRepeat && Mask[LastAttack])
+	{
+		bool bOther = false;
+		for (int32 A = 5; A < 23; ++A) bOther |= A != LastAttack && Mask[A];
+		if (bOther) Mask[LastAttack] = false;
 	}
 	const int32 Row = (((Band * 4 + FMath::Clamp(OpponentCue, 0, 3)) * 10 + Phase) * OpeningLows + BossLow()) * 23;
 	const float* Learned = AdaptOn() ? GAdapt.Opening : nullptr;
-	int32 Action = Choose(Opening, Row, 23, Mask, TableDelta, Learned);
+	// Variety: recently used attacks weigh less (duel.BossRepeatPenalty), on top of what the live learning added.
+	// (Not for the untrained brain: on its all-zero table a used attack would stay below the moves until the boss attacked
+	// again, which it then never did.)
+	const float RepeatPenalty = IsUntrained() ? 0.f : FMath::Max(0.f, CVarDuelBossRepeatPenalty.GetValueOnGameThread());
+	float Again[23] = {}, Bias[23] = {};
+	for (int32 A = 0; A < 23; ++A)
+	{
+		Again[A] = A >= 5 ? -RepeatPenalty * RecentUse[A] : 0.f;
+		Bias[A] = (Learned ? Learned[A] : 0.f) + Again[A];
+	}
+	int32 Action = IsRules() ? RuleOpening(Mask, Band) : Choose(Opening, Row, 23, Mask, TableDelta, Bias);
+	if (IsRules()) MindTop.Reset();
+	else
 	{
 		// Mind panel: the three best legal actions of this row, trained value + learned value.
 		TArray<FMindRow> Rows;
 		for (int32 A = 0; A < 23; ++A)
-			if (Mask[A]) Rows.Add({A, Opening[Row + A], Learned ? Learned[A] : 0.f});
-		Rows.Sort([](const FMindRow& X, const FMindRow& Y) { return X.Table + X.Learned > Y.Table + Y.Learned; });
+			if (Mask[A]) Rows.Add({A, Opening[Row + A], Learned ? Learned[A] : 0.f, Again[A]});
+		Rows.Sort([](const FMindRow& X, const FMindRow& Y) { return X.Table + X.Learned + X.Again > Y.Table + Y.Learned + Y.Again; });
 		Rows.SetNum(FMath::Min(3, Rows.Num()));
 		MindTop = Rows;
 		static const TCHAR* Bands[] = {TEXT("close"), TEXT("mid"), TEXT("far"), TEXT("very far")};
 		static const TCHAR* Cues[] = {TEXT("-"), TEXT("guarded"), TEXT("dodged"), TEXT("took it")};
 		static const TCHAR* Phases[] = {TEXT("idle"), TEXT("idle, far"), TEXT("-"), TEXT("-"), TEXT("guarding"), TEXT("winding up"),
 			TEXT("swinging"), TEXT("recovering"), TEXT("-"), TEXT("groggy")};
-		MindState = FString::Printf(TEXT("you: %s, %s | last answer: %s%s"), Bands[Band], Phases[FMath::Clamp(Phase, 0, 9)],
-			Cues[FMath::Clamp(OpponentCue, 0, 3)], BossLow() % 2 ? TEXT(" | my posture low") : TEXT(""));
+		MindState = FString::Printf(TEXT("you: %s, %s | last answer: %s%s%s"), Bands[Band], Phases[FMath::Clamp(Phase, 0, 9)],
+			Cues[FMath::Clamp(OpponentCue, 0, 3)], BossLow() % 2 ? TEXT(" | my posture low") : TEXT(""),
+			AdaptOn() && CVarDuelAdaptByStyle.GetValueOnGameThread() != 0 && GAdapt.Style ? TEXT(" | you parry a lot") : TEXT(""));
 	}
 	if (!Cooling.IsEmpty())
 	{
@@ -847,9 +1202,19 @@ void ADuelBossController::DoOpening()
 	LastDecision = FString::Printf(TEXT("opening: %s%s"), Action < 5 ? Moves[Action] : OpeningAttacks[Action], bWinded ? TEXT("  (catching breath)") : TEXT(""));
 	UE_LOG(LogTemp, Display, TEXT("DuelBoss kind=0 action=%d (%s) band=%d cue=%d phase=%d low=%d"), Action, *LastDecision, Band, OpponentCue, Phase, BossLow());
 	MindChosen = Action;
-	if (Action < 5) Move = Action;
+	if (Action < 5)
+	{
+		Move = Action;
+		if (AdaptOn()) { PendMove = Action; PendMoveDamage = Boss->DuelDamageTaken; }
+	}
 	else if (PlayAttack(*Boss.Get(), Action, Gm->BossLog, AttackRate))
 	{
+		const float Decay = FMath::Clamp(CVarDuelBossRepeatDecay.GetValueOnGameThread(), 0.f, 0.95f);
+		for (float& Use : RecentUse) Use *= Decay;
+		RecentUse[Action] += 1.f;
+		QuietSince = Now;
+		LastAttackRun = Action == LastAttack ? LastAttackRun + 1 : 1;
+		LastAttack = Action;
 		if (StaminaOn(true)) { SpendStamina(GetWorld(), Gm->BossLog, AttackStaminaCost(Action, 1)); Gm->BossLog.StaminaCharged = 0; }
 		if (AdaptOn())
 		{
@@ -865,6 +1230,87 @@ void ADuelBossController::DoOpening()
 			bPendParried = false;
 		}
 	}
+}
+
+static TAutoConsoleVariable<float> CVarDuelRuleAttack(TEXT("duel.RuleAttack"), 0.95f,
+	TEXT("Rule-based boss: chance per decision (0.28 s) that it attacks when an attack reaches the player; else it circles."));
+static TAutoConsoleVariable<float> CVarDuelRuleRest(TEXT("duel.RuleRest"), 0.2f,
+	TEXT("Rule-based boss: chance that it steps away or circles (0.6-1.2 s) after its attack; more when its posture is low."));
+static TAutoConsoleVariable<float> CVarDuelRuleGuard(TEXT("duel.RuleGuard"), 0.7f, TEXT("Rule-based boss: chance to guard / parry a blow."));
+static TAutoConsoleVariable<float> CVarDuelRuleDodge(TEXT("duel.RuleDodge"), 0.25f, TEXT("Rule-based boss: chance to dodge a blow (the rest it takes)."));
+
+float ADuelBossController::RuleReach(int32 Action)
+{
+	// How far a blow opened from standing reaches: the clip's travel up to the end of its first hit window, plus the sword.
+	static TMap<int32, float> Known;
+	if (const float* Reach = Known.Find(Action)) return *Reach;
+	const UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, *FString::Printf(TEXT("/Game/DuelPlay/AM_Boss_%s"), OpeningAttacks[Action]));
+	float End = 0.f;
+	if (Montage) UpcomingHit(Montage, 0.f, nullptr, &End);
+	const float Reach = Montage ? float(FMath::Max(0.0, Montage->ExtractRootMotionFromTrackRange(0.f, End).GetTranslation().Size2D())) + 140.f : 0.f;
+	UE_LOG(LogTemp, Display, TEXT("DuelBoss rule reach %s = %.0f"), OpeningAttacks[Action], Reach);
+	return Known.Add(Action, Reach);
+}
+
+int32 ADuelBossController::RuleOpening(const TArray<bool>& Mask, int32 Band)
+{
+	// What an ordinary hand-written boss does, with what the table boss sees (distance, what the player is doing, its own
+	// posture) and the same masks: hit a groggy or recovering player, step off or circle after an attack, keep out of a
+	// swing, else a weighted random attack that reaches, else walk up.
+	const bool bGroggy = Phase == 9, bRecovering = Phase == 7, bSwinging = Phase == 5 || Phase == 6;
+	const float Share = Boss->Posture / FMath::Max(1.f, Boss->MaxPosture);
+	const auto Hold = [&](int32 What, float Seconds) { RuleMove = What; RuleMoveUntil = Now + Seconds; return What; };
+	const auto Circle = [] { return FMath::RandBool() ? 3 : 4; };
+	if (bGroggy || bRecovering) RuleMoveUntil = 0.0;
+	if (Now < RuleMoveUntil && Mask[RuleMove]) return RuleMove;
+	if (bRuleAttacked)
+	{
+		bRuleAttacked = false;
+		if (!bGroggy && !bRecovering && FMath::FRand() < CVarDuelRuleRest.GetValueOnGameThread() + (Share < 0.35f ? 0.25f : 0.f))
+		{
+			const int32 Away = Band == 0 && Mask[2] && FMath::RandBool() ? 2 : Circle();
+			if (Mask[Away]) return Hold(Away, FMath::FRandRange(0.6f, 1.2f));
+		}
+	}
+	float Weight[23] = {}, Sum = 0.f;
+	for (int32 A = 5; A < 23; ++A)
+	{
+		if (!Mask[A] || RuleReach(A) < Distance) continue;
+		const int32 Kind = A <= 7 ? 0 : A <= 11 ? 1 : A <= 17 ? 2 : A <= 19 ? 3 : 4; // starter, single, special, dodge attack, full combo
+		static const float ByBand[4][5] = {{2.f, 3.f, 0.5f, 2.f, 2.f}, {2.f, 2.5f, 1.f, 2.f, 2.5f}, {1.f, 1.f, 2.f, 2.f, 1.f}, {1.f, 1.f, 1.5f, 2.f, 1.f}};
+		Weight[A] = ByBand[Band][Kind];
+		if (bGroggy) Weight[A] *= Kind == 4 ? 4.f : 1.f;        // the longest punish
+		if (bRecovering) Weight[A] *= Kind <= 1 ? 3.f : 0.5f;   // the quickest one
+		if (Phase == 4) Weight[A] *= Kind == 2 ? 2.5f : 1.f;    // specials break a guard
+		Weight[A] /= 1.f + 2.f * RecentUse[A];
+		Sum += Weight[A];
+	}
+	if (bSwinging && Mask[3] && Band <= 1 && FMath::FRand() < 0.4f) return Hold(Circle(), 0.4f);
+	const float Chance = bGroggy || bRecovering ? 1.f : Band == 3 ? 0.35f : CVarDuelRuleAttack.GetValueOnGameThread();
+	if (Sum > 0.f && FMath::FRand() < Chance)
+	{
+		float Roll = FMath::FRand() * Sum;
+		for (int32 A = 5; A < 23; ++A)
+			if (Weight[A] > 0.f && (Roll -= Weight[A]) <= 0.f) { bRuleAttacked = true; return A; }
+	}
+	if (Band >= 2 && Mask[1]) return 1;
+	if (Mask[3] && (Sum > 0.f || !Mask[1])) return Hold(Circle(), 0.5f);
+	return Mask[1] ? 1 : 0;
+}
+
+int32 ADuelBossController::RuleDefense(float PostureShare, bool bWinded) const
+{
+	float Guard = CVarDuelRuleGuard.GetValueOnGameThread(), Dodge = CVarDuelRuleDodge.GetValueOnGameThread();
+	if (PostureShare < 0.25f && !bWinded) Swap(Guard, Dodge); // a blocked blow would break it
+	const float Roll = FMath::FRand();
+	return Roll < Guard ? 1 : !bWinded && Roll < Guard + Dodge ? FMath::RandRange(2, 4) : 0;
+}
+
+int32 ADuelBossController::RuleChain(bool bLanded) const
+{
+	// A combo that lands goes on; one that does not is cut, sometimes with a step back, more than half of the time.
+	const float Roll = FMath::FRand();
+	return bLanded || Roll < 0.45f ? 0 : Roll < 0.75f ? 1 : 2;
 }
 
 float ADuelBossController::EffectiveMixTarget() const
@@ -918,9 +1364,40 @@ void ADuelBossController::ResolveAttack()
 	float Outcome = bHit ? 1.f : bGuarded ? 0.3f : 0.f;
 	if (bPendParried) Outcome -= 1.f;
 	if (bPunished) Outcome -= 1.f;
-	FString Why = bPendParried ? TEXT("parried") : bPunished ? TEXT("punished") : bHit ? TEXT("hit you") : bGuarded ? TEXT("guarded") : TEXT("");
+	FString Why = bPendParried ? (bHit ? TEXT("hit, then parried") : TEXT("parried")) : bPunished ? (bHit ? TEXT("traded hits") : TEXT("punished")) : bHit ? TEXT("hit you") : bGuarded ? TEXT("guarded") : TEXT("");
 	if (Outcome == 0.f && Why.IsEmpty()) { Outcome = bDodged ? -0.4f : -0.2f; Why = bDodged ? TEXT("dodged") : TEXT("missed"); }
 	Outcome = FMath::Clamp(Outcome, -1.5f, 1.f);
+	// Which kind of player is this now? The share of the last 20 attacks that met the player which it parried: the parry
+	// reader 0.58-0.61 (no 20-attack window below 0.35, even once the boss had found what beats it), the counter-puncher
+	// 0.26 (median window 0.20). Over 12 attacks the reader's share dipped to 0.33 and the boss dropped what it had found;
+	// presses (parry tries) do not tell them apart: 0.87 and 0.66 (the counter-puncher holds its guard).
+	const bool bPressed = bPendParried || PlayerPressAt >= PendAt;
+	if (Why != TEXT("missed"))
+	{
+		constexpr int32 Window = 20;
+		GAdapt.RecentParried = ((GAdapt.RecentParried << 1) | uint32(bPendParried)) & ((1u << Window) - 1);
+		GAdapt.RecentCount = FMath::Min(GAdapt.RecentCount + 1, Window);
+		const float Share = float(FMath::CountBits(uint64(GAdapt.RecentParried))) / float(GAdapt.RecentCount);
+		const int32 Style = GAdapt.RecentCount < 10 ? GAdapt.Style : Share >= 0.45f ? 1 : Share <= 0.3f ? 0 : GAdapt.Style;
+		if (CVarDuelAdaptByStyle.GetValueOnGameThread() != 0 && Style != GAdapt.Style)
+		{
+			// The first time a style shows, it starts from what was learned so far (the first 10 attacks are judged before the
+			// style is known, and they were lost with the switch).
+			if (!(GAdapt.StylesSeen & (1 << Style)))
+			{
+				FMemory::Memcpy(GAdapt.OtherOpening, GAdapt.Opening, sizeof(GAdapt.Opening));
+				FMemory::Memcpy(GAdapt.OtherMix, GAdapt.Mix, sizeof(GAdapt.Mix));
+				FMemory::Memcpy(GAdapt.OtherDefense, GAdapt.Defense, sizeof(GAdapt.Defense));
+				GAdapt.StylesSeen |= 1 << Style;
+			}
+			for (int32 A = 0; A < 23; ++A) Swap(GAdapt.Opening[A], GAdapt.OtherOpening[A]);
+			for (int32 A = 0; A < 3; ++A) Swap(GAdapt.Mix[A], GAdapt.OtherMix[A]);
+			for (int32 A = 0; A < 5; ++A) Swap(GAdapt.Defense[A], GAdapt.OtherDefense[A]);
+			GAdapt.Style = Style;
+			AddLesson(Style ? TEXT("you parry a lot now: back to what worked then") : TEXT("you stopped parrying: back to what worked then"), 0.f);
+			UE_LOG(LogTemp, Display, TEXT("DuelMetric adaptstyle style=%d parried=%.2f"), Style, Share);
+		}
+	}
 	const float Rate = CVarDuelAdaptRate.GetValueOnGameThread(), Max = CVarDuelAdaptMax.GetValueOnGameThread();
 	const float Decay = CVarDuelAdaptDecay.GetValueOnGameThread();
 	for (float& V : GAdapt.Opening) V *= Decay;
@@ -934,8 +1411,8 @@ void ADuelBossController::ResolveAttack()
 	Name.ReplaceInline(TEXT("_ALL"), TEXT(""));
 	const float Delta = GAdapt.Opening[Action] - Before * Decay;
 	AddLesson(FString::Printf(TEXT("%s%s %s  %+.2f"), *Name, Kinds[PendMix], *Why, Delta), Delta);
-	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=attack action=%d mix=%d why=%s outcome=%.2f value=%.2f target=%.2f feint=%.2f"),
-		Action, PendMix, *Why, Outcome, GAdapt.Opening[Action], EffectiveMixTarget(), EffectiveFeintShare());
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=attack action=%d mix=%d why=%s outcome=%.2f value=%.2f target=%.2f feint=%.2f pressed=%d style=%d"),
+		Action, PendMix, *Why, Outcome, GAdapt.Opening[Action], EffectiveMixTarget(), EffectiveFeintShare(), int32(bPressed), GAdapt.Style);
 }
 
 void ADuelBossController::ResolveDefense()
@@ -954,6 +1431,22 @@ void ADuelBossController::ResolveDefense()
 	const TCHAR* Why = bPendDefenseParried ? TEXT("parried you") : bHit ? TEXT("got hit") : bWorn ? TEXT("guard worn") : TEXT("safe");
 	if (Outcome != 0.2f) AddLesson(FString::Printf(TEXT("defense %s: %s  %+.2f"), Names[Action], Why, Rate * Outcome), Rate * Outcome);
 	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=defense action=%d why=%s outcome=%.2f value=%.2f"), Action, Why, Outcome, GAdapt.Defense[Action]);
+}
+
+void ADuelBossController::ResolveMove()
+{
+	// A move is judged at the next decision: -1 if the player hit the boss meanwhile, else nothing. Only attacks were judged,
+	// so against a player who parries most blows every attack sank below the moves and the boss circled while the player hit
+	// it (pk39 against the parry reader, live learning kept: 541 strafes and 170 attacks in 16 rounds, won 3).
+	const int32 Action = PendMove;
+	PendMove = -1;
+	if (!Boss.IsValid() || Action < 0 || Action >= 5 || Boss->DuelDamageTaken - PendMoveDamage <= 0.01f) return;
+	const float Rate = CVarDuelAdaptRate.GetValueOnGameThread(), Max = CVarDuelAdaptMax.GetValueOnGameThread();
+	const float Before = GAdapt.Opening[Action];
+	GAdapt.Opening[Action] = FMath::Clamp(Before - Rate, -Max, Max);
+	static const TCHAR* Moves[] = {TEXT("wait"), TEXT("approach"), TEXT("retreat"), TEXT("strafe left"), TEXT("strafe right")};
+	AddLesson(FString::Printf(TEXT("%s: hit while moving  %+.2f"), Moves[Action], GAdapt.Opening[Action] - Before), GAdapt.Opening[Action] - Before);
+	UE_LOG(LogTemp, Display, TEXT("DuelMetric adapt kind=move action=%d why=hit while moving value=%.2f"), Action, GAdapt.Opening[Action]);
 }
 
 void ADuelBossController::UpdateLocomotion()
@@ -1004,6 +1497,8 @@ bool ADuelBossController::DoHold(float DeltaSeconds)
 {
 	Refresh();
 	if (!bValid || Now >= NextDecision || IsBlocked()) return true;
+	// A blow seen for the reaction time ends the hold (circling / approaching does not keep the boss from answering it).
+	if (bThreat && !bThreatAnswered && Now - ThreatSeenAt >= DefenseReaction) { NextDecision = Now; return true; }
 	UpdateLocomotion();
 	if (Move != 0 && DeltaSeconds > 0.f && !Boss->LocomotionMontage.IsValid() && !DuelRules::AnimLoco(*Boss.Get()))
 	{

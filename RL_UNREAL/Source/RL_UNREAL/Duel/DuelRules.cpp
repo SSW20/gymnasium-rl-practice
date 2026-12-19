@@ -1,5 +1,7 @@
 #include "Duel/DuelRules.h"
 
+#include "Misc/PackageName.h"
+
 #include "Duel/DuelAnimInstance.h"
 #include "Duel/DuelMotion.h"
 #include "Duel/DuelGameMode.h"
@@ -9,6 +11,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
+#include "Engine/SkeletalMesh.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
@@ -236,28 +239,44 @@ static TAutoConsoleVariable<float> CVarDuelSPAreaReach(TEXT("duel.SPAreaReach"),
 	TEXT("Special attacks (SPAttack*): their hit window also sweeps a sphere this far forward from the body (cm), so the slash wave hits what it visibly reaches (the blade sweep alone missed); 0 = blade only."));
 static TAutoConsoleVariable<float> CVarDuelSPAreaRadius(TEXT("duel.SPAreaRadius"), 90.f, TEXT("Radius (cm) of the special attacks' area sweep (duel.SPAreaReach)."));
 static TAutoConsoleVariable<int32> CVarDuelContactFx(TEXT("duel.ContactFx"), 1,
-	TEXT("1: parry, guard and hit each have their own effect: a parry bursts (NS_Slash_PowerUp_Burst_01 + sparks), a guard sparks small (NS_Damage), a landed hit cuts (NS_Slash_Hit_L). Read at spawn."));
+	TEXT("1: parry, guard and hit each have their own effect: a parry bursts (NS_Slash_PowerUp_Burst_01 + sparks), a guard sparks small (NS_Damage), a landed hit draws a short tilted arc cut across the body (NS_Slash_S; NS_Slash_Hit_L flew off across the arena, NS_Slash_Stab_01 read as a beam). Read at spawn."));
 static TAutoConsoleVariable<float> CVarDuelFxParryScale(TEXT("duel.FxParryScale"), 0.6f, TEXT("Size of the parry burst."));
 static TAutoConsoleVariable<float> CVarDuelFxGuardScale(TEXT("duel.FxGuardScale"), 0.6f, TEXT("Size of the guard sparks (a parry's sparks stay at 1)."));
-static TAutoConsoleVariable<float> CVarDuelFxHitScale(TEXT("duel.FxHitScale"), 0.8f, TEXT("Size of the hit slash."));
+static TAutoConsoleVariable<float> CVarDuelFxHitScale(TEXT("duel.FxHitScale"), 0.4f, TEXT("Size of the hit cut."));
 
-void Prepare(ACombatCharacter& Character)
+static TAutoConsoleVariable<int32> CVarDuelSkins(TEXT("duel.Skins"), 1, TEXT("1: the boss is a samurai and the player a ninja (/Game/DuelPlay/Skins, grab3d.com, CC0; bound to the mannequin's own bones, so nothing but the look changes); 0: the mannequin. Read at spawn."));
+
+// The look only: the skin has SKM_Quinn's skeleton and reference pose, so animations, sockets, traces and root motion stay as they are.
+void Skin(ACombatCharacter& Character, bool bBoss)
 {
+	if (CVarDuelSkins.GetValueOnGameThread() == 0) return;
+	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, bBoss ? TEXT("/Game/DuelPlay/Skins/SKM_Duel_Samurai.SKM_Duel_Samurai") : TEXT("/Game/DuelPlay/Skins/SKM_Duel_Ninja.SKM_Duel_Ninja"));
+	if (!Mesh || Character.GetMesh()->GetSkeletalMeshAsset() == Mesh) return;
+	Character.GetMesh()->EmptyOverrideMaterials();
+	Character.GetMesh()->SetSkeletalMeshAsset(Mesh);
+}
+
+void Prepare(ACombatCharacter& Character, bool bBoss)
+{
+	Skin(Character, bBoss);
 	if (CVarDuelContactFx.GetValueOnGameThread() != 0)
 	{
 		Character.ParryContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_PowerUp_Burst_01.NS_Slash_PowerUp_Burst_01"));
-		Character.HitContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_Hit_L.NS_Slash_Hit_L"));
+		Character.HitContactEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/GhostSamurai_Bundle/VFX/Effect/Slash/NS_Slash_S.NS_Slash_S"));
 		Character.ParryEffectScale = CVarDuelFxParryScale.GetValueOnGameThread();
 		Character.GuardEffectScale = CVarDuelFxGuardScale.GetValueOnGameThread();
 		Character.HitEffectScale = CVarDuelFxHitScale.GetValueOnGameThread();
 	}
 	Character.GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	// The duel's AnimBP copy (duel.BuildAnimBP): Inertialization before the output and locomotion in the base pose.
-	static IConsoleVariable* AnimBP = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimBP"), 1,
-		TEXT("1: fighters use /Game/DuelPlay/ABP_Duel_Katana (inertial transitions, blend-space locomotion) when it exists; 0: the bundle's AnimBP. Read at spawn."));
+	static IConsoleVariable* AnimBP = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.AnimBP"), 2,
+		TEXT("1: fighters use /Game/DuelPlay/ABP_Duel_Katana (inertial transitions, blend-space locomotion) when it exists; 2 (default): its Dead Blending variant ABP_Duel_Katana_DB (duel.BuildAnimBP deadblend; a hand cut mid-swing coasts out instead of stopping dead, fast attack ends 1505 -> 654 m/s^2; falls back to 1 when missing; rebuild it after rebuilding ABP_Duel_Katana); 0: the bundle's AnimBP. Read at spawn."));
 	if (AnimBP->GetInt() != 0)
-		if (UClass* Class = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana.ABP_Duel_Katana_C")))
-			if (Character.GetMesh()->GetAnimClass() != Class) Character.GetMesh()->SetAnimInstanceClass(Class);
+	{
+		UClass* Class = AnimBP->GetInt() == 2 ? LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana_DB.ABP_Duel_Katana_DB_C")) : nullptr;
+		if (!Class) Class = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/DuelPlay/ABP_Duel_Katana.ABP_Duel_Katana_C"));
+		if (Class && Character.GetMesh()->GetAnimClass() != Class) Character.GetMesh()->SetAnimInstanceClass(Class);
+	}
 	DuelMotion::Install(Character);
 	// Parried / guarded blows: the blades meet (arm IK) and the sparks fly where they touch.
 	Character.DefendContactHook = [](ACombatCharacter& Defender, AActor* Attacker, bool bParry, FVector& EffectAt)
@@ -274,9 +293,13 @@ void Prepare(ACombatCharacter& Character)
 		const ADuelGameMode* Gm = Defender.GetWorld() ? Defender.GetWorld()->GetAuthGameMode<ADuelGameMode>() : nullptr;
 		return Gm ? Gm->HitSector(Defender, Source) : -1;
 	};
-	// Locomotion in the base pose carries the fighter by its root motion, like the montages it replaces.
+	// Locomotion in the base pose carries the fighter by its root motion, like the montages it replaces. From montages only, the
+	// engine takes the newest montage's root motion at full weight: a walk loop moved the body at full speed from its first
+	// frame while the legs still blended out of the last pose, so the planted foot slid (duel.RootMotionBlend).
+	static IConsoleVariable* RootBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.RootMotionBlend"), 1,
+		TEXT("1: root motion from everything, blended by the montages' weights (a crossfade moves the body as much as it moves the legs); 0: the newest montage's root motion only (the engine default). Read at spawn."));
 	if (UAnimInstance* Instance = Anim(Character))
-		Instance->SetRootMotionMode(AnimLoco(Character) ? ERootMotionMode::RootMotionFromEverything : ERootMotionMode::RootMotionFromMontagesOnly);
+		Instance->SetRootMotionMode(AnimLoco(Character) || RootBlend->GetInt() != 0 ? ERootMotionMode::RootMotionFromEverything : ERootMotionMode::RootMotionFromMontagesOnly);
 	// Death: the bundle's Die clips (falls in about 2.5 s, then lies still) instead of an instant ragdoll.
 	static IConsoleVariable* Clips = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.DeathClips"), 1,
 		TEXT("1: a fighter killed in the duel plays a Die clip (front hit: falls backward, Die04/Die09; from behind: falls forward, Die05/Die06); 0: ragdoll. Read at spawn."));
@@ -289,6 +312,12 @@ void Prepare(ACombatCharacter& Character)
 	Character.GroggyClip = Stagger->GetInt() != 0 ? LoadObject<UAnimSequenceBase>(nullptr,
 		TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Apose/Defense/DefenseR/GhostSamurai_DefenseR_Broken_Root.GhostSamurai_DefenseR_Broken_Root")) : nullptr;
 	Character.GroggyRootScale = StaggerScale->GetFloat();
+	static IConsoleVariable* StaggerBlend = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.GroggyBlend"), 0.3f,
+		TEXT("Blend (a crossfade, duel.CrossfadeReactions) into the guard-break stagger, except out of a walk or the guard (0.12 s). Read at spawn."));
+	Character.GroggyActionBlend = StaggerBlend->GetFloat();
+	static IConsoleVariable* StaggerEnds = IConsoleManager::Get().RegisterConsoleVariable(TEXT("duel.GroggyEndsWithClip"), 1,
+		TEXT("1: a posture break ends when its stagger / deflect-fail clip starts blending out (the 2 s groggy time outlasted the 1.83 s stagger, so the fighter stood up and then ignored input for 0.25-0.42 s); 0: the fixed groggy time. Read at spawn."));
+	Character.bGroggyEndsWithClip = StaggerEnds->GetInt() != 0;
 	// Parry (duel.ParryMode 1): a parry drains the attacker's posture and its attack goes on; only the parry that empties the
 	// posture is a deflect — the attacker's deflect-fail clip (its sword knocked away, then the stumble) for its whole length
 	// instead of the stagger, the defender's big R2L parry. The defender's ordinary parry motion plays slower and cuts in sooner.
@@ -411,7 +440,7 @@ float CooldownLeft(const UWorld* World, const FFighterLog& Log, int32 Action)
 }
 
 static TAutoConsoleVariable<int32> CVarDuelStamina(TEXT("duel.Stamina"), 1, TEXT("1: stamina for the player (attacks, dodges, running and blocked blows spend it); 0 off."));
-static TAutoConsoleVariable<int32> CVarDuelBossStamina(TEXT("duel.BossStamina"), 1,
+static TAutoConsoleVariable<int32> CVarDuelBossStamina(TEXT("duel.BossStamina"), 0,
 	TEXT("1: the boss has stamina too (with duel.Stamina): without enough its table picks a move instead of an attack or a dodge."));
 static TAutoConsoleVariable<FString> CVarDuelStaminaAttack(TEXT("duel.StaminaAttack"), TEXT("14,12,22,14,20"),
 	TEXT("Stamina an attack costs by kind: combo starter (1 2 3), light, special (SP), counter (R F), full combo (Q)."));
@@ -476,6 +505,32 @@ void RegenStamina(const UWorld* World, FFighterLog& Log, float DeltaSeconds, boo
 	Log.Stamina = FMath::Min(Log.Stamina, Max);
 	if (!World || bAttacking || World->GetTimeSeconds() < Log.StaminaRestUntil) return;
 	Log.Stamina = FMath::Min(Max, Log.Stamina + CVarDuelStaminaRegen.GetValueOnGameThread() * (bGuarding ? 0.5f : 1.f) * DeltaSeconds);
+}
+
+static TAutoConsoleVariable<float> CVarDuelPostureRegen(TEXT("duel.PostureRegen"), 0.1f,
+	TEXT("Posture that comes back per second, as a share of the full bar, while a fighter does nothing (half behind a raised guard; 0 = never, as in training)."));
+static TAutoConsoleVariable<float> CVarDuelPostureRest(TEXT("duel.PostureRest"), 0.7f,
+	TEXT("Seconds without attacking, dodging, being hit or losing posture before duel.PostureRegen starts."));
+static TAutoConsoleVariable<float> CVarDuelPotionHeal(TEXT("duel.PotionHeal"), 0.4f, TEXT("Health one potion gives back, as a share of the full bar."));
+
+void RegenPosture(ACombatCharacter& Fighter, FFighterLog& Log, float DeltaSeconds)
+{
+	const float Regen = CVarDuelPostureRegen.GetValueOnGameThread();
+	const double Now = Fighter.GetWorld()->GetTimeSeconds();
+	const ECombatMotion Doing = DuelMotion::Current(Fighter);
+	const bool bIdle = !Fighter.bGroggy && (Doing == ECombatMotion::Locomotion || Doing == ECombatMotion::Guard || Doing == ECombatMotion::Other);
+	if (!bIdle || Fighter.Posture < Log.PostureSeen - 1e-3f) Log.PostureRestUntil = Now + CVarDuelPostureRest.GetValueOnGameThread();
+	if (Regen > 0.f && Fighter.GetHealthForShowcase() > 0.f && Now >= Log.PostureRestUntil)
+		Fighter.Posture = FMath::Min(Fighter.MaxPosture, Fighter.Posture + Regen * Fighter.MaxPosture * (Fighter.IsDefending() ? 0.5f : 1.f) * DeltaSeconds);
+	Log.PostureSeen = Fighter.Posture;
+}
+
+void RegenPotion(ACombatCharacter& Fighter, FFighterLog& Log, float DeltaSeconds)
+{
+	if (Log.HealLeft <= 0.f) return;
+	const float Step = FMath::Min(Log.HealLeft, CVarDuelPotionHeal.GetValueOnGameThread() * Fighter.GetDuelMaxHP() * DeltaSeconds / 0.5f);
+	Fighter.DuelHeal(Step);
+	Log.HealLeft -= Step;
 }
 
 UAnimMontage* PlayAttack(ACombatCharacter& Character, int32 Action, FFighterLog& Log, float Rate)
@@ -554,10 +609,13 @@ TArray<FSoftObjectPath> PreloadPaths()
 		Add(Root + TEXT("Defense/DefenseR/"), FString(TEXT("GhostSamurai_DefenseR_Walk_")) + Dirs[Dir] + TEXT("_Root"));
 	}
 	Add(Root + TEXT("Movement/Crouch/"), TEXT("GhostSamurai_Crouch_Loop_Root"));
+	for (const TCHAR* Turn : {TEXT("TurnL90"), TEXT("TurnR90"), TEXT("TurnL180"), TEXT("TurnR180")})
+		Add(Root + TEXT("Movement/"), FString::Printf(TEXT("GhostSamurai_APose_%s_Root"), Turn));
 	for (int32 Index : {4, 5, 6, 9}) Add(Root + TEXT("Die/"), FString::Printf(TEXT("GhostSamurai_APose_Die%02d_Root"), Index));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Broken_Root"));
 	Add(Root + TEXT("Defense/DefenseR/"), TEXT("GhostSamurai_DefenseR_Parry_R2L_Up_Root"));
 	for (const TCHAR* Clip : {TEXT("LAttack_DeflectR90"), TEXT("RAttack_DeflectL90")}) Add(TEXT("/Game/DuelPlay/"), FString(TEXT("AS_Deflect_Defender_")) + Clip);
+	if (FPackageName::DoesPackageExist(TEXT("/Game/DuelPlay/AS_Duel_Drink"))) Add(TEXT("/Game/DuelPlay/"), TEXT("AS_Duel_Drink"));
 	Add(TEXT("/Game/GhostSamurai_Bundle/GhostSamurai_Bundle_UE5/Katana/Common/EquipAndUnarm/"), TEXT("GhostSamurai_APose_Unarm_1_Root"));
 	// Niagara systems (NS_*) the attack montages and hits fire: slash trails/bursts and the damage effect.
 	Add(TEXT("/Game/Variant_Combat/VFX/"), TEXT("NS_Damage"));

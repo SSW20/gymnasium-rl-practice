@@ -533,10 +533,13 @@ void ACombatCharacter::ApplyDamage(float Damage, AActor* DamageCauser, const FVe
 
 		if (HitContactEffect)
 		{
-			// Duel: a landed blow is marked at the impact (a slash cut across the victim, facing the attacker).
+			// Duel: a landed blow is marked at the impact: a short arc cut across the victim's body, tilted like a diagonal
+			// slash (alternating sides), its plane square to the attacker's line.
 			const FVector At = DamageLocation.IsNearlyZero() ? GetActorLocation() : DamageLocation;
 			const FRotator Facing = DamageCauser ? (DamageCauser->GetActorLocation() - GetActorLocation()).Rotation() : GetActorRotation();
-			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitContactEffect, At, FRotator(0.f, Facing.Yaw, 0.f), FVector(HitEffectScale));
+			static bool bFlip = false;
+			bFlip = !bFlip;
+			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitContactEffect, At, FRotator(0.f, Facing.Yaw + 90.f, bFlip ? 35.f : -35.f), FVector(HitEffectScale));
 		}
 		// pass control to BP to play effects, etc.
 		ReceivedDamage(ActualDamage, DamageLocation, DamageImpulse.GetSafeNormal());
@@ -833,7 +836,7 @@ bool ACombatCharacter::TryGuardContact(AActor* Attacker)
 const UAnimMontage* ACombatCharacter::ActionMontage(const UAnimInstance* Instance) const
 {
 	const UAnimMontage* Active = Instance ? Instance->GetCurrentActiveMontage() : nullptr;
-	return Active && (Active == LocomotionMontage.Get() || Active == GuardExitMontage.Get()) ? nullptr : Active;
+	return Active && (Active == LocomotionMontage.Get() || Active == GuardExitMontage.Get() || Active == TurnInPlaceMontage.Get()) ? nullptr : Active;
 }
 
 bool ACombatCharacter::UsesLeftGuard() const
@@ -877,13 +880,29 @@ void ACombatCharacter::LosePosture(float Amount, UAnimSequenceBase* BreakClip, f
 	UAnimSequenceBase* Clip = BreakClip ? BreakClip : GroggyClip.Get();
 	BreakRate = FMath::Max(BreakRate, 0.1f);
 	float Hold = GroggySeconds;
+	// Unless it comes out of a walk or the guard (poses close to its own guard pose), the stagger blends in over
+	// duel.GroggyBlend: 0.12-0.2 s from an attack, a hit reaction or the idle pose read as a snap (head 740-1150 m/s^2
+	// against 230 from a guard walk).
+	const UAnimMontage* Playing = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+	const bool bFromAction = !(Playing && Playing == ActiveMotionMontage.Get()
+		&& (ActiveMotion == ECombatMotion::Locomotion || ActiveMotion == ECombatMotion::Guard));
 	if (UAnimMontage* Stagger = Anim && Clip ? PlayMotion(ECombatMotion::Groggy, Clip,
-		BreakClip ? BreakDeflectBlend : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
+		BreakClip ? BreakDeflectBlend : bFromAction ? GroggyActionBlend : 0.08f, 0.25f, BreakClip ? BreakRate : 1.f, 1, BreakClip ? BreakStart : 0.f) : nullptr)
 	{
 		// The stagger's 3.6 m slide is scaled down; a deflect clip's stumble is the other half of a pair and plays out.
 		SetAnimRootMotionTranslationScale(BreakClip ? DeflectRootScale : GroggyRootScale);
+		// The stagger ending on its own also ends the posture break (duel.GroggyEndsWithClip): the fixed groggy time outlasted
+		// the clip by 0.25-0.42 s, the fighter stood up again and then ignored every input.
 		FOnMontageBlendingOutStarted Restore;
-		Restore.BindWeakLambda(this, [this](UAnimMontage*, bool) { SetAnimRootMotionTranslationScale(1.f); });
+		Restore.BindWeakLambda(this, [this](UAnimMontage*, bool bInterrupted)
+		{
+			SetAnimRootMotionTranslationScale(1.f);
+			if (!bInterrupted && bGroggy && bGroggyEndsWithClip && CurrentHP > 0)
+			{
+				UE_LOG(LogCombatCharacter, Display, TEXT("Groggy ended with its clip: %s left=%.2f"), *GetName(), GetWorldTimerManager().GetTimerRemaining(GroggyTimer));
+				RecoverPosture();
+			}
+		});
 		Anim->Montage_SetBlendingOutDelegate(Restore, Stagger);
 		// A deflect clip stays helpless to its end: groggy lasts at least that long.
 		if (BreakClip) Hold = FMath::Max(Hold, (BreakClip->GetPlayLength() - BreakStart) / BreakRate);
@@ -1015,6 +1034,7 @@ bool ACombatCharacter::TryParryMeleeContact(AActor* Attacker)
 	}
 	if (bParryKeepsAttack) ParryReactionMontage = ReactionMontage;
 	ReturnToGuardAfter(*Anim, ReactionMontage);
+	++DuelParries;
 	OnParrySucceeded.Broadcast(Attacker);
 	UE_LOG(LogCombatCharacter, Display, TEXT("Parry succeeded: defender=%s montage=%s"),
 		*GetName(), *GetNameSafe(Anim->GetCurrentActiveMontage()));

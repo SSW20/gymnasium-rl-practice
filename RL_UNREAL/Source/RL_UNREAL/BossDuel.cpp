@@ -1,5 +1,6 @@
 #include "BossDuel.h"
 
+#include "Algo/Sort.h"
 #include "Animation/AnimMontage.h"
 #include "AnimNotifyState_AttackTrace.h"
 #include "BossLockstepComponent.h"
@@ -131,6 +132,8 @@ void ABossDuel::BeginPlay()
 	bOpponentHabit = FParse::Param(FCommandLine::Get(), TEXT("OpponentHabit"));
 	bMixDecisions = FParse::Param(FCommandLine::Get(), TEXT("MixDecisions"));
 	bParryReader = FParse::Param(FCommandLine::Get(), TEXT("ParryReader"));
+	bMixPunish = FParse::Param(FCommandLine::Get(), TEXT("MixPunish"));
+	FParse::Value(FCommandLine::Get(), TEXT("PunishReaction="), PunishReaction);
 	bRepeatRead = FParse::Param(FCommandLine::Get(), TEXT("RepeatRead"));
 	FParse::Value(FCommandLine::Get(), TEXT("RepeatScale="), RepeatScale);
 	FParse::Value(FCommandLine::Get(), TEXT("ComboTotalCap="), ComboTotalCap);
@@ -138,7 +141,25 @@ void ABossDuel::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("DodgePunish="), DodgePunish);
 		FParse::Value(FCommandLine::Get(), TEXT("OppPower="), OppPower);
 		bTypedCounter = FParse::Param(FCommandLine::Get(), TEXT("TypedCounter"));
+		bGameCounter = FParse::Param(FCommandLine::Get(), TEXT("GameCounter"));
+		bGameTempo = FParse::Param(FCommandLine::Get(), TEXT("GameTempo"));
+		bGameReader = FParse::Param(FCommandLine::Get(), TEXT("GameReader"));
+		bGameDefense = FParse::Param(FCommandLine::Get(), TEXT("GameDefense"));
+		bGameParry = FParse::Param(FCommandLine::Get(), TEXT("GameParry"));
+		if (bGameParry) bParryCut = false;
+		bGameRange = FParse::Param(FCommandLine::Get(), TEXT("GameRange"));
+		bGameReach = FParse::Param(FCommandLine::Get(), TEXT("GameReach"));
+		bGameStats = FParse::Param(FCommandLine::Get(), TEXT("GameStats"));
+		FParse::Value(FCommandLine::Get(), TEXT("MixCap="), MixCap);
+		FParse::Value(FCommandLine::Get(), TEXT("MixMinShare="), MixMinShare);
 	bHardOpponents = FParse::Param(FCommandLine::Get(), TEXT("HardOpponents"));
+	bLiveAdapt = FParse::Param(FCommandLine::Get(), TEXT("LiveAdapt"));
+	FParse::Value(FCommandLine::Get(), TEXT("AdaptRate="), AdaptRate);
+	FParse::Value(FCommandLine::Get(), TEXT("AdaptDecay="), AdaptDecay);
+	FParse::Value(FCommandLine::Get(), TEXT("MixTarget="), MixTargetBase);
+	FParse::Value(FCommandLine::Get(), TEXT("RepeatPenalty="), RepeatPenalty);
+	FParse::Value(FCommandLine::Get(), TEXT("RepeatDecay="), RepeatDecay);
+	FParse::Value(FCommandLine::Get(), TEXT("MaxRepeat="), MaxRepeat);
 	bRuleBoss = FParse::Param(FCommandLine::Get(), TEXT("RuleBoss"));
 	FParse::Value(FCommandLine::Get(), TEXT("RuleGuard="), RuleGuard);
 	FParse::Value(FCommandLine::Get(), TEXT("RuleDodge="), RuleDodge);
@@ -254,6 +275,17 @@ void ABossDuel::ResetRound()
 	int32 Seed = 1701 + Scenario;
 	OpponentArchetype = 0;
 	bBossWasAttacking = false;
+	bCounterPending = false;
+	bCounterGuard = false;
+	CounterDueAt = -1.0;
+	GameCounters = 0;
+	CapAttacks = 0;
+	CapPlayed = 0;
+	PendAttack = PendMove = PendDefense = -1;
+	OppDodgeAt = -1.0;
+	FMemory::Memzero(RecentUse);
+	LastAttackAction = -1;
+	LastAttackRun = 0;
 	OpponentParryPressAt = -1.f;
 	OpponentDecidedOrdinal = -1;
 	OpponentParryAttempts = 0;
@@ -262,6 +294,7 @@ void ABossDuel::ResetRound()
 	OpponentCue = 0;
 	ReaderCheckAt = -1.0;
 	ReaderRecoverUntil = 0.0;
+	ReaderHoldUntil = -1.0;
 	bReaderCounter = false;
 	ReaderBossSeenAt = 0.0;
 	ReaderWhiffs = 0;
@@ -315,6 +348,10 @@ void ABossDuel::ResetRound()
 	Mix = 0;
 	MixPhase = 3;
 	bMixRequest = false;
+	bMixPunishPending = false;
+	bOppWasDefending = false;
+	OppPressAt = -1.0;
+	MixHoldStart = -1.0;
 	FParse::Value(FCommandLine::Get(), TEXT("OppScriptedShare="), OppScriptedShare);
 	bTableRound = bTableOpponent && !(bTrainingRound && OppScriptedShare > 0.f && OppTieRandom.FRand() < OppScriptedShare);
 	FParse::Value(FCommandLine::Get(), TEXT("OppEpsilon="), OppEpsilon);
@@ -346,6 +383,18 @@ void ABossDuel::ResetRound()
 	if (FParse::Value(FCommandLine::Get(), TEXT("DuelHP="), DuelHP) && DuelHP > 0.f)
 		for (ACombatCharacter* Character : {Boss.Get(), Opponent.Get()})
 			Character->SetDuelHP(DuelHP);
+	// -GameStats: the playable duel's health and posture (duel.BossStats 7.5 HP / 15 posture, duel.PlayerStats 4 / 8) instead of
+	// 5 / 10 for both, and rounds of up to 45 s (the game's rounds: median 24 s, 90% within 44 s; 22 s cut them short). The
+	// chain plays the opponent at the game's power with it (OppPower 1 instead of 1.8, run_pk 'gamestats'). With 5 HP each and
+	// the opponent at 1.8 the parry reader beat pk48 in 47 of 57 rounds; in the game the boss wins 27-32 of 32.
+	if (bGameStats)
+	{
+		Boss->SetDuelHP(7.5f);
+		Boss->MaxPosture = Boss->Posture = 15.f;
+		Opponent->SetDuelHP(4.f);
+		Opponent->MaxPosture = Opponent->Posture = 8.f;
+	}
+	if (bGameParry) Boss->bParryKeepsAttack = Opponent->bParryKeepsAttack = true;
 	Boss->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountBossParry);
 	Opponent->OnParrySucceeded.AddDynamic(this, &ABossDuel::CountOpponentParry);
 	// -ArmorBoth: both fighters keep attacking when hit (hit reaction only when groggy), like the boss.
@@ -437,6 +486,8 @@ void ABossDuel::PlayAttack(ACombatCharacter& Character, const TCHAR* Name, float
 			BossGroup = Group;
 			Mix = 0;
 			MixPhase = 3;
+			bMixPunishPending = false;
+			MixHoldStart = -1.0;
 			float FirstEnd = 0.f;
 			MixHit = UpcomingHit(Montage, 0.f, nullptr, &FirstEnd);
 			MixHoldAt = MixHit > 0.f ? MixHit - 0.2f : -1.f;
@@ -635,11 +686,47 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	// Counter-attackers punish the moment the boss finishes (or whiffs) an attack in range.
 	const auto* BossMontage = Animation(*Boss)->GetCurrentActiveMontage();
 	const bool bBossAttackingNow = BossMontage && BossMontage == BossAttack.Get();
+	const bool bGameCounterType = bGameCounter && bOpponentArchetypes && OpponentArchetype == 3;
 	if (bBossWasAttacking && !bBossAttackingNow && OpponentArchetype != 0 && Distance < 230.f)
-		NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + (bTypedCounter ? OpponentRandom.FRandRange(0.02f, 0.10f)
+	{
+		NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + (bTypedCounter || bGameCounterType ? OpponentRandom.FRandRange(0.02f, 0.10f)
 			: OpponentRandom.FRandRange(0.05f, 0.25f)));
+		if (bGameCounterType) { bCounterPending = true; CounterDueAt = -1.0; }
+	}
 	if (!bBossWasAttacking && bBossAttackingNow) OpponentDecidedOrdinal = -1;
 	bBossWasAttacking = bBossAttackingNow;
+	if (bGameCounterType)
+	{
+		// The game's counter-puncher keeps its guard up while the attack lasts and answers the moment it ends.
+		if (!bBossAttackingNow) bCounterGuard = false;
+		else if (bCounterGuard)
+		{
+			// Mashing the guard: it comes back as soon as a hit reaction lets it.
+			const UAnimMontage* Busy = Opponent->ActionMontage(Animation(*Opponent));
+			if (!Opponent->IsDefending() && !Opponent->bGroggy && (bGameDefense ? FreeOpponentToDefend() : !Busy || Opponent->IsGuardMontage(Busy)))
+				Opponent->PressGuardOnly();
+			GuardUntil = FMath::Max(GuardUntil, Now + 0.2);
+		}
+		if (bCounterPending && Now >= NextOpponentAttack)
+		{
+			// Like the autopilot it mashes the attack for up to 0.35 s (e.g. until a hit reaction ends).
+			if (CounterDueAt < 0.0) CounterDueAt = Now;
+			const UAnimMontage* Busy = Opponent->ActionMontage(Animation(*Opponent));
+			if (Now - CounterDueAt > 0.35 || Distance >= 230.f) { bCounterPending = false; CounterDueAt = -1.0; }
+			else if (!Opponent->bGroggy && Opponent->GetHealthForShowcase() > 0.f && (!Busy || Opponent->IsGuardMontage(Busy)))
+			{
+				bCounterPending = false;
+				CounterDueAt = -1.0;
+				Opponent->ReleaseDefense();
+				GuardUntil = -1;
+				static const TCHAR* PlayerCombos[] = {TEXT("Attack01_4_ALL"), TEXT("Attack02_6_ALL"), TEXT("Attack03_5_ALL")};
+				PlayAttack(*Opponent, PlayerCombos[OpponentRandom.RandRange(0, 2)]);
+				NextOpponentAttack = Now + StudyAttackDelay + 0.35;
+				++GameCounters;
+				return;
+			}
+		}
+	}
 	if (GuardUntil >= 0 && Now >= GuardUntil)
 	{
 		Opponent->ReleaseDefense();
@@ -650,7 +737,12 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	if (bReader && ReaderCheckAt >= 0.0 && Now >= ReaderCheckAt)
 	{
 		ReaderCheckAt = -1.0;
-		if (OpponentParryHits == ReaderHitsAtPress)
+		ReaderHoldUntil = -1.0;
+		if (bGameDefense && OpponentParryHits == ReaderHitsAtPress && !Opponent->IsDefending())
+		{
+			// The press never came out (still in a hit reaction or an attack): no parry, no whiff.
+		}
+		else if (OpponentParryHits == ReaderHitsAtPress)
 		{
 			// The parry caught nothing (a delayed or feinted blow): the guard drops and it cannot defend for a moment.
 			Opponent->ReleaseDefense();
@@ -664,6 +756,47 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		{
 			NextOpponentAttack = FMath::Min(NextOpponentAttack, Now + 0.05); // parried: counter at once
 			bReaderCounter = true;
+		}
+	}
+	if (bReader && bGameDefense)
+	{
+		// Like the autopilot reader: the press is held for 0.45 s and its guard comes out as soon as the fighter may guard.
+		if (Opponent->GetParryWindow() != 0.16f) Opponent->SetParryWindow(0.16f);
+		if (OpponentParryPressAt >= 0.f && Now >= OpponentParryPressAt)
+		{
+			OpponentParryPressAt = -1.f;
+			if (Now >= ReaderRecoverUntil)
+			{
+				if (Opponent->IsDefending()) Opponent->ReleaseDefense();
+				ReaderHoldUntil = Now + 0.45;
+				ReaderCheckAt = Now + 0.15;
+				ReaderHitsAtPress = OpponentParryHits;
+			}
+		}
+		if (Now < ReaderHoldUntil)
+		{
+			if (!Opponent->IsDefending() && FreeOpponentToDefend() && Opponent->PressDefense())
+			{
+				++OpponentParryAttempts;
+				OpponentCue = 1;
+				++OppReaction[1];
+			}
+			GuardUntil = FMath::Max(GuardUntil, ReaderHoldUntil);
+			return;
+		}
+		UAnimMontage* ReadMontage = Animation(*Boss)->GetCurrentActiveMontage();
+		if (bBossAttackingNow && ReadMontage && Distance < 300.f && OpponentParryPressAt < 0.f && ReaderCheckAt < 0.0 && Now >= ReaderRecoverUntil)
+		{
+			const float Position = Animation(*Boss)->Montage_GetPosition(ReadMontage);
+			int32 Ordinal = 0;
+			const float Hit = UpcomingHit(ReadMontage, Position, &Ordinal);
+			const float Rate = Animation(*Boss)->Montage_GetPlayRate(ReadMontage);
+			const float ReadTime = (Hit - Position) / FMath::Max(0.05f, (Rate > 0.5f ? Rate : 1.f) * ReadMontage->RateScale);
+			if (Hit > 0.f && Hit > Position && ReadTime < 0.30f && Ordinal != OpponentDecidedOrdinal)
+			{
+				OpponentDecidedOrdinal = Ordinal;
+				OpponentParryPressAt = Now + FMath::Max(0.f, ReadTime - 0.13f + OpponentRandom.FRandRange(-0.03f, 0.03f));
+			}
 		}
 	}
 	if (Opponent->bGroggy || Animation(*Opponent)->GetCurrentActiveMontage()) return;
@@ -683,7 +816,8 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		return;
 	}
 	auto* Attack = Animation(*Boss)->GetCurrentActiveMontage();
-	if (bReader)
+	if (bReader && bGameDefense) {}
+	else if (bReader)
 	{
 		if (OpponentParryPressAt >= 0.f && Now >= OpponentParryPressAt)
 		{
@@ -700,17 +834,22 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			}
 			return;
 		}
-		if (bBossAttackingNow && Distance < 260.f && OpponentParryPressAt < 0.f && Now >= ReaderRecoverUntil)
+		if (bGameReader && Opponent->GetParryWindow() != 0.16f) Opponent->SetParryWindow(0.16f);
+		if (bBossAttackingNow && Distance < (bGameReader ? 300.f : 260.f) && OpponentParryPressAt < 0.f && Now >= ReaderRecoverUntil)
 		{
 			// Commit once per blow from the wind-up: the press is timed to the clip's normal tempo.
 			const float Position = Animation(*Boss)->Montage_GetPosition(Attack);
 			int32 Ordinal = 0;
 			const float Hit = UpcomingHit(Attack, Position, &Ordinal);
 			const float Remaining = Hit - Position;
-			if (Hit > 0.f && Remaining > 0.f && Remaining < 0.30f && Ordinal != OpponentDecidedOrdinal)
+			// The game's reader reads the clip at its visible play rate (the tempo), but a held wind-up (rate <= 0.5, a delay
+			// or feint hold) still reads as the normal tempo.
+			const float Rate = Animation(*Boss)->Montage_GetPlayRate(Attack);
+			const float ReadTime = bGameReader ? Remaining / FMath::Max(0.05f, (Rate > 0.5f ? Rate : 1.f) * Attack->RateScale) : Remaining;
+			if (Hit > 0.f && Remaining > 0.f && ReadTime < 0.30f && Ordinal != OpponentDecidedOrdinal)
 			{
 				OpponentDecidedOrdinal = Ordinal;
-				OpponentParryPressAt = Now + FMath::Max(0.f, Remaining - 0.05f + OpponentRandom.FRandRange(-0.03f, 0.03f));
+				OpponentParryPressAt = Now + FMath::Max(0.f, ReadTime - (bGameReader ? 0.13f : 0.05f) + OpponentRandom.FRandRange(-0.03f, 0.03f));
 			}
 		}
 	}
@@ -813,6 +952,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 			static const float Dodges[4] = {0.f, 0.f, 0.7f, 0.f};
 			GuardChance = Guards[OpponentArchetype];
 			DodgeChance = Dodges[OpponentArchetype];
+			if (bGameCounterType) { GuardChance = 0.9f; DodgeChance = 0.05f; }
 		}
 		const float Roll = OpponentRandom.FRand();
 		if (Roll < DodgeChance)
@@ -829,6 +969,7 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 		{
 			Opponent->PressGuardOnly();
 			GuardUntil = Now + 0.72;
+			bCounterGuard = bGameCounterType;
 			return;
 		}
 	}
@@ -838,7 +979,8 @@ void ABossDuel::StepOpponent(float DeltaSeconds, float Distance, double Now)
 	{
 		MoveFighter(*Opponent, Toward, (bDefenseStudy || bSplitScenarios ? StudyChaseSpeed : 220.f) * DeltaSeconds);
 	}
-	else if (Now >= NextOpponentAttack && (!bReader || bReaderCounter || Now - ReaderBossSeenAt > 1.5))
+	else if (Now >= NextOpponentAttack && (!bReader || bReaderCounter || Now - ReaderBossSeenAt > 1.5)
+		&& (!bGameCounterType || Now - ReaderBossSeenAt > 2.0))
 	{
 		bReaderCounter = false;
 		static const TCHAR* RuleMoves[] = {TEXT("Attack04"), TEXT("Attack05"), TEXT("Attack06")};
@@ -890,10 +1032,20 @@ void ABossDuel::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!Boss || !Opponent || bWaiting || bRoundEnded) return;
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Boss->GetHealthForShowcase() <= 0 || Opponent->GetHealthForShowcase() <= 0 || Now - RoundStart >= RoundSeconds)
+	if (Boss->GetHealthForShowcase() <= 0 || Opponent->GetHealthForShowcase() <= 0 || Now - RoundStart >= (bGameStats ? 45.f : RoundSeconds))
 	{
 		FinishRound();
 		return;
+	}
+	if (bLiveAdapt)
+	{
+		// As the game: an attack is judged when its montage is over (recovery included), a defense 0.9 s on.
+		if (PendAttack >= 0)
+		{
+			const UAnimInstance* BossAnim = Animation(*Boss);
+			if (!PendMontage.IsValid() || !BossAnim || !BossAnim->Montage_IsPlaying(PendMontage.Get()) || Now - PendAt > 6.0) ResolveAdaptAttack();
+		}
+		if (PendDefense >= 0 && Now - PendDefenseAt > 0.9) ResolveAdaptDefense();
 	}
 	const FVector Delta = Opponent->GetActorLocation() - Boss->GetActorLocation();
 	const float Distance = Delta.Size2D();
@@ -907,6 +1059,8 @@ void ABossDuel::Tick(float DeltaSeconds)
 			OpeningRecoverySeconds += DeltaSeconds;
 	}
 	UpdateMix(Now);
+	if (bGameTempo) ApplyGameTempo(Now, DeltaSeconds);
+	if (bGameReach) ApplyGameReach(DeltaSeconds, Distance, Toward);
 	StepOpponent(DeltaSeconds, Distance, Now);
 	if (bChainDecisions && !Boss->bGroggy && ChainEnds.Num() > 1 && ChainNext < ChainEnds.Num() - 1)
 	{
@@ -1050,13 +1204,16 @@ void ABossDuel::TableDecide(bool bDefense, bool bChain, int32 Band, int32 Sector
 	const int32 Base = bDefense
 		? ((((Band * 9 + DefenseHitStep) * 3 + DefenseTimeBucket) * 9 + (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense) * 5)
 		: ((((Band * 4 + Sector) * 10 + Phase) * 48 + Low) * 23);
+	// -LiveAdapt: the learned values are added as in the game (not to chain decisions, which the game does not have).
+	const bool bLearned = bLiveAdapt && !bChain;
+	auto Value = [&](int32 A) { return Table[Base + A] + (!bLearned ? 0.f : bDefense ? Adapt().Defense[A] : OpeningBias(A)); };
 	float Best = -FLT_MAX;
 	for (int32 A = 0; A < Count; ++A)
-		if (Mask[A]) Best = FMath::Max(Best, Table[Base + A]);
+		if (Mask[A]) Best = FMath::Max(Best, Value(A));
 	const float Threshold = bDefense ? Best : Best - TableDelta;
 	TArray<int32, TInlineAllocator<23>> Ties;
 	for (int32 A = 0; A < Count; ++A)
-		if (Mask[A] && Table[Base + A] >= Threshold) Ties.Add(A);
+		if (Mask[A] && Value(A) >= Threshold) Ties.Add(A);
 	const int32 Action = Ties.Num() ? Ties[BossTieRandom.RandRange(0, Ties.Num() - 1)] : 0;
 	BossHpAtDecision = Boss->GetHealthForShowcase();
 	OpponentHpAtDecision = Opponent->GetHealthForShowcase();
@@ -1065,6 +1222,7 @@ void ABossDuel::TableDecide(bool bDefense, bool bChain, int32 Band, int32 Sector
 
 void ABossDuel::PunishDodge(ACombatCharacter& Attacker)
 {
+	if (&Attacker == Boss.Get()) OppDodgeAt = GetWorld()->GetTimeSeconds(); // -LiveAdapt: the boss attack was dodged
 	// The attacker overextended into a dodge: it loses posture, more for a multi-hit attack.
 	if (DodgePunish <= 0.f) return;
 	// Dodging a feint is the defender's mistake, not the attacker's.
@@ -1110,6 +1268,7 @@ void ABossDuel::RequestChainDecision(float Distance, int32 StepsDone, bool bLand
 void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 {
 	if (bRuleBoss) { RuleDecide(bDefense, false, Distance, false); return; }
+	if (bLiveAdapt && !bDefense && PendMove >= 0) ResolveAdaptMove();
 	bWaiting = true;
 	bChainRequest = false;
 	bDefenseRequest = bDefense;
@@ -1132,15 +1291,30 @@ void ABossDuel::RequestDecision(bool bDefense, int32 Phase, float Distance)
 	if (!bDefense)
 		for (int32 i = 5; i < Mask.Num(); ++i)
 			Mask[i] = OpeningAttacks[i] != nullptr && !(bNoFullCombo && i >= 20);
+	if (bLiveAdapt && !bDefense && MaxRepeat > 0 && LastAttackAction >= 5 && LastAttackRun >= MaxRepeat && Mask[LastAttackAction])
+	{
+		// duel.BossMaxRepeat: not the same opening attack more than MaxRepeat times in a row (when another attack is open).
+		bool bOther = false;
+		for (int32 A = 5; A < 23; ++A) bOther |= A != LastAttackAction && Mask[A];
+		if (bOther) Mask[LastAttackAction] = false;
+	}
+	if (bGameRange && !bDefense)
+	{
+		if (Distance > 195.f || (Phase != 5 && Phase != 6)) Mask[18] = false;	// Dodge_Attack_B jumps back first: only close, answering an attack
+		if (Distance < 195.f) Mask[19] = false;	// Dodge_Attack_F dashes ~7 m in
+		if (Band == 3 && Phase == 9)
+			for (int32 A = 0; A < 23; ++A) Mask[A] = A == 1;
+	}
 	const int32 Low = int32(Boss->Posture <= 2.f) + 2 * OpponentHabit() + (bRepeatRead ? 6 * LastGroup[0] : 0);
 	if (bTableBoss)
 	{
 		TableDecide(bDefense, false, Band, FMath::Clamp(Sector, 0, 3), Phase, Low, Mask);
 		return;
 	}
+	const FString Sent = bLiveAdapt ? Result + AdaptToken(bDefense) : Result;
 	const bool bSent = bDefense && bDefenseV2
-		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense}, Mask, Result)
-		: Link->RequestDuelAction({Band, Sector, Phase, Low}, Mask, Result);
+		? Link->RequestDuelAction({Band, DefenseHitStep, DefenseTimeBucket, (Boss->Posture <= 2.f ? 0 : Boss->Posture <= 6.f ? 1 : 2) * 3 + LastDefense}, Mask, Sent)
+		: Link->RequestDuelAction({Band, Sector, Phase, Low}, Mask, Sent);
 	if (!bSent) Stop(0);
 }
 
@@ -1156,6 +1330,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	{
 		bMixRequest = false;
 		Mix = FMath::Clamp(Action, 0, 2);
+		if (Mix != 0) ++CapPlayed;
 		MixPhase = Mix != 0 ? 0 : 3;
 		MixHold = Mix == 1 ? MixRandom.FRandRange(0.35f, 0.7f) : 0.15f;
 		if (bMixSP && Mix != 0)
@@ -1165,6 +1340,7 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 			MixHoldAt = FMath::Min(0.55f, MixHit - 0.4f);
 			MixHold = MixRandom.FRandRange(0.5f, 1.0f);
 		}
+		if (bLiveAdapt && PendAttack >= 0) PendMix = Mix;
 		return;
 	}
 	if (bChainRequest)
@@ -1192,6 +1368,15 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 	}
 	if (bDefenseRequest)
 	{
+		if (bLiveAdapt)
+		{
+			if (PendDefense >= 0) ResolveAdaptDefense();
+			PendDefense = Action;
+			PendDefenseAt = GetWorld()->GetTimeSeconds();
+			PendDefenseDamage = Boss->DuelDamageTaken;
+			PendDefensePosture = Boss->DuelPostureTaken;
+			bPendDefenseParried = false;
+		}
 		BossCue = Action == 1 ? 1 : Action >= 2 ? 2 : 3; // how the boss answered the opponent's attack
 		LastDefense = Action == 1 ? 1 : Action >= 2 ? 2 : 0;
 		if (Action == 1) Boss->PressDefense();
@@ -1202,10 +1387,30 @@ void ABossDuel::ApplyAction(int32 DecisionId, int32 Action)
 			if (Boss->PlayDodge(LoadObject<UAnimSequenceBase>(nullptr, *Path))) PunishDodge(*Opponent);
 		}
 	}
-	else if (Action < 5) Move = Action;
+	else if (Action < 5)
+	{
+		Move = Action;
+		if (bLiveAdapt) { PendMove = Action; PendMoveDamage = Boss->DuelDamageTaken; }
+	}
 	else if (OpeningAttacks[Action])
 	{
 		PlayAttack(*Boss, OpeningAttacks[Action]);
+		if (bLiveAdapt && BossAttack.IsValid() && Animation(*Boss)->Montage_IsPlaying(BossAttack.Get()))
+		{
+			if (PendAttack >= 0) ResolveAdaptAttack();
+			for (float& Use : RecentUse) Use *= RepeatDecay;
+			RecentUse[Action] += 1.f;
+			LastAttackRun = Action == LastAttackAction ? LastAttackRun + 1 : 1;
+			LastAttackAction = Action;
+			PendAttack = Action;
+			PendMix = 0;
+			PendMontage = BossAttack;
+			PendAt = GetWorld()->GetTimeSeconds();
+			PendOppDamage = Opponent->DuelDamageTaken;
+			PendOppPosture = Opponent->DuelPostureTaken;
+			PendBossDamage = Boss->DuelDamageTaken;
+			bPendParried = false;
+		}
 		if (bMixDecisions && !bRuleBoss && !bTableBoss && BossAttack.IsValid() && MixHoldAt >= 0.2f && !bMixDodge) RequestMixDecision();
 	}
 }
@@ -1227,22 +1432,115 @@ void ABossDuel::RequestMixDecision()
 	ParryCount = 0;
 	TArray<bool> Mask;
 	Mask.Init(true, 3);
+	if (MixMinShare > 0.f && CapPlayed < MixMinShare * CapAttacks && MixRandom.FRand() < 0.5f) Mask[0] = false;
+	++CapAttacks;
+	if (MixCap > 0.f && CapPlayed >= EffectiveMixCap() * CapAttacks) Mask[1] = Mask[2] = false;
+	if (!Mask[0] && !Mask[1] && !Mask[2]) Mask[0] = true;
 	if (!Link->RequestDuelAction({Band, FMath::Clamp(OpponentCue, 0, 3), OpponentHabit(), FMath::Clamp(BossGroup, 0, 7)}, Mask, Result)) Stop(0);
+}
+
+bool ABossDuel::FreeOpponentToDefend()
+{
+	// The playable duel's guard input (ADuelPlayerController::Guard: CanAct, CanCancel, EscapeHit) with its default values.
+	if (Opponent->bGroggy || Opponent->GetHealthForShowcase() <= 0.f) return false;
+	UAnimInstance* Anim = Animation(*Opponent);
+	UAnimMontage* Busy = const_cast<UAnimMontage*>(Opponent->ActionMontage(Anim));
+	if (!Busy || Opponent->IsGuardMontage(Busy) || Opponent->IsParryReaction(Busy)) return true;
+	const float Position = Anim->Montage_GetPosition(Busy);
+	if (Opponent->IsHitReaction(Busy))
+	{
+		if (Position < 0.25f) return false; // duel.HitEscape
+		Anim->Montage_Stop(0.12f, Busy);
+		return true;
+	}
+	if (Busy != OpponentAttack.Get()) return false;
+	float FirstEnd = 0.f, LastEnd = 0.f;
+	int32 Count = 0;
+	for (float From = 0.f; Count < 16; ++Count)
+	{
+		float End = 0.f;
+		if (UpcomingHit(Busy, From, nullptr, &End) <= 0.f && End <= 0.f) break;
+		if (Count == 0) FirstEnd = End;
+		LastEnd = End;
+		From = End + 0.001f;
+	}
+	// Between the first and the last hit window of a combo, or 0.35 s past the last (duel.PlayerRecoveryCancel).
+	if (Count == 0 || !((Count >= 2 && Position >= FirstEnd && Position < LastEnd) || Position >= LastEnd + 0.35f)) return false;
+	Anim->Montage_Stop(0.2f, Busy);
+	return true;
+}
+
+void ABossDuel::ApplyGameTempo(double Now, float DeltaSeconds)
+{
+	// The same phase tempo as ADuelBossController (duel.BossTempo 1), with the game's default values.
+	UAnimInstance* BossAnim = Animation(*Boss);
+	UAnimMontage* Attack = BossAttack.Get();
+	if (!Attack || Boss->bGroggy || BossAnim->GetCurrentActiveMontage() != Attack) return;
+	const FAnimMontageInstance* Playing = BossAnim->GetActiveInstanceForMontage(Attack);
+	const int32 InstanceId = Playing ? Playing->GetInstanceID() : -1;
+	if (InstanceId != TempoInstance) { TempoInstance = InstanceId; TempoStart = Now; bTempoLogged = false; }
+	const float Position = BossAnim->Montage_GetPosition(Attack);
+	int32 Ordinal = 0;
+	const float Hit = UpcomingHit(Attack, Position, &Ordinal);
+	if (!bTempoLogged && Hit > 0.f && Ordinal == 0 && Position >= Hit)
+	{
+		bTempoLogged = true;
+		UE_LOG(LogTemp, Display, TEXT("BossTempo attack=%s firsthit=%.2f"), *Attack->GetName(), float(Now - TempoStart));
+	}
+	// A mix-up's hold, snap or pull-back sets its own rates (its approach to the cocked pose follows the tempo).
+	if (bMixPunishPending || (Mix != 0 && MixPhase >= 1 && MixPhase < 3)) return;
+	constexpr float Lead = 0.12f, Swing = 1.f, Windup = 0.95f, Recover = 1.f, MinReact = 0.5f, MinRate = 0.6f;
+	float Target = Hit <= 0.f ? Recover : Position < Hit - Lead ? Windup : Swing;
+	if (Hit > 0.f && Ordinal == 0 && Position < Hit - Lead)
+	{
+		// Stretch the wind-up so the first hit never lands sooner than MinReact after the attack started.
+		const float WindupLeft = Hit - Lead - Position;
+		const float TimeLeft = MinReact - Lead / Swing - float(Now - TempoStart);
+		if (TimeLeft > 0.01f) Target = FMath::Clamp(WindupLeft / TimeLeft, MinRate, Target);
+		BossAnim->Montage_SetPlayRate(Attack, Target);
+	}
+	else BossAnim->Montage_SetPlayRate(Attack, FMath::FInterpTo(BossAnim->Montage_GetPlayRate(Attack), Target, DeltaSeconds, 25.f));
 }
 
 void ABossDuel::UpdateMix(double Now)
 {
+	// When did the opponent last press defense (each press opens a parry window)?
+	const bool bOppDefending = Opponent && Opponent->IsDefending();
+	if (bOppDefending && !bOppWasDefending) OppPressAt = Now;
+	bOppWasDefending = bOppDefending;
 	if (Mix == 0 || MixPhase >= 3) return;
 	UAnimInstance* BossAnim = Animation(*Boss);
 	UAnimMontage* Playing = BossAttack.Get();
 	if (!Playing || Boss->bGroggy || !BossAnim->Montage_IsActive(Playing)) { MixPhase = 3; return; }
 	const float Position = BossAnim->Montage_GetPosition(Playing);
+	// -MixPunish: the opponent bit on the hold (pressed while the boss holds, or just before a first blow's hold; in a combo
+	// a press before the hold was aimed at the blow before): hold until its parry window has run out, then strike.
+	if (bMixPunish && !bMixSP && !bMixPunishPending && MixHoldStart >= 0.0 && OppPressAt >= MixHoldStart - (bMixCombo ? 0.0 : 0.2)
+		&& (MixPhase == 1 || (MixPhase == 2 && Mix == 2)))
+	{
+		bMixPunishPending = true;
+		UE_LOG(LogTemp, Display, TEXT("BossMix round=%d bite kind=%d pressed=%.2f"), Round + 1, Mix, Now - OppPressAt);
+	}
+	if (bMixPunishPending)
+	{
+		const float ToHit = FMath::Max(0.f, MixHit - Position) / 1.15f;
+		const double ReleaseAt = FMath::Max(OppPressAt + PunishReaction, OppPressAt + Opponent->GetParryWindow() + 0.03 - ToHit);
+		if (Now < ReleaseAt) { BossAnim->Montage_SetPlayRate(Playing, 0.06f); return; }
+		bMixPunishPending = false;
+		UE_LOG(LogTemp, Display, TEXT("BossMix round=%d punish kind=%d at=%.2f tohit=%.2f"), Round + 1, Mix, Position, ToHit);
+		Mix = 1;
+		MixPhase = 2;
+		MixT0 = Now;
+		BossAnim->Montage_SetPlayRate(Playing, 1.15f);
+		return;
+	}
 	switch (MixPhase)
 	{
 	case 0: // normal tempo up to the cocked pose
 		if (Position < MixHoldAt) return;
 		MixPhase = 1;
 		MixT0 = Now;
+		MixHoldStart = Now;
 		BossAnim->Montage_SetPlayRate(Playing, 0.06f);
 		return;
 	case 1: // holding the wind-up
@@ -1273,12 +1571,28 @@ void ABossDuel::UpdateMix(double Now)
 
 void ABossDuel::FinishRound()
 {
+	if (bLiveAdapt)
+	{
+		// The fighters are respawned next round: judge what is still pending now.
+		if (PendAttack >= 0) ResolveAdaptAttack();
+		if (PendMove >= 0) ResolveAdaptMove();
+		if (PendDefense >= 0) ResolveAdaptDefense();
+		const FAdaptMemory& M = Adapt();
+		int32 Order[23];
+		for (int32 A = 0; A < 23; ++A) Order[A] = A;
+		Algo::Sort(Order, [&M](int32 X, int32 Y) { return M.Opening[X] > M.Opening[Y]; });
+		UE_LOG(LogTemp, Display, TEXT("BossAdapt round=%d archetype=%d judged=%d/%d/%d cap=%.2f mix=%.2f/%.2f/%.2f top=%d:%.2f,%d:%.2f,%d:%.2f low=%d:%.2f"),
+			Round + 1, OpponentArchetype, AdaptJudged[0], AdaptJudged[1], AdaptJudged[2], EffectiveMixCap(), M.Mix[0], M.Mix[1], M.Mix[2],
+			Order[0], M.Opening[Order[0]], Order[1], M.Opening[Order[1]], Order[2], M.Opening[Order[2]], Order[22], M.Opening[Order[22]]);
+		AdaptJudged[0] = AdaptJudged[1] = AdaptJudged[2] = 0;
+	}
 	const float BossHP = Boss->GetHealthForShowcase();
 	const float OpponentHP = Opponent->GetHealthForShowcase();
 	const int32 Result = BossHP > 0 && OpponentHP <= 0 ? 1 : BossHP <= 0 && OpponentHP > 0 ? 0 : 2;
 	TerminalTransition = Outcome(Result);
 	UE_LOG(LogTemp, Display, TEXT("Duel round=%d result=%d boss=%.2f opponent=%.2f decisions=%d archetype=%d oppParryTries=%d oppParryHits=%d oppDodges=%d"),
 		Round + 1, Result, BossHP, OpponentHP, PreviousDecision, OpponentArchetype, OpponentParryAttempts, OpponentParryHits, OpponentDodges);
+	if (bGameCounter && OpponentArchetype == 3) UE_LOG(LogTemp, Display, TEXT("GameCounter round=%d counters=%d boss=%.2f"), Round + 1, GameCounters, BossHP);
 	if ((bRuleBoss || bTableBoss) && Round + 1 >= StudyEvaluationRounds)
 	{
 		bRoundEnded = true;
@@ -1300,6 +1614,7 @@ FString ABossDuel::Outcome(int32 Result) const
 void ABossDuel::CountBossParry(AActor* Attacker)
 {
 	++ParryCount;
+	if (PendDefense >= 0) bPendDefenseParried = true;
 	if (bParryCut && Opponent && Animation(*Opponent))
 	{
 		// The boss parried the opponent: cut the opponent's combo and stagger it.
@@ -1312,12 +1627,120 @@ void ABossDuel::CountBossParry(AActor* Attacker)
 void ABossDuel::CountOpponentParry(AActor* Attacker)
 {
 	++OpponentParryHits;
+	if (PendAttack >= 0) bPendParried = true;
 	if (bParryCut && Boss && Animation(*Boss))
 	{
 		// The opponent parried the boss: cut the boss combo, then block its next decision for a stagger.
 		Animation(*Boss)->Montage_Stop(0.10f, BossAttack.Get());
 		NextDecision = FMath::Max(NextDecision, GetWorld()->GetTimeSeconds() + 0.7);
 	}
+}
+
+float ABossDuel::EffectiveMixCap()
+{
+	// -LiveAdapt: the game's EffectiveMixTarget (duel.MixTarget lifted by the mix-ups' learned values, duel.AdaptMixGain 0.15).
+	if (!bLiveAdapt) return MixCap;
+	const FAdaptMemory& M = Adapt();
+	return FMath::Clamp(MixTargetBase + 0.15f * (0.5f * (M.Mix[1] + M.Mix[2]) - M.Mix[0]), 0.15f, 0.55f);
+}
+
+FString ABossDuel::AdaptToken(bool bDefense)
+{
+	// " b=<action>:<value>,..." for the learned values that are not ~0 (the Python learner adds them to the table's).
+	FString Token;
+	for (int32 A = 0, Count = bDefense ? 5 : 23; A < Count; ++A)
+	{
+		const float Value = bDefense ? Adapt().Defense[A] : OpeningBias(A);
+		if (FMath::Abs(Value) >= 0.005f) Token += FString::Printf(TEXT("%s%d:%.2f"), Token.IsEmpty() ? TEXT(" b=") : TEXT(","), A, Value);
+	}
+	return Token;
+}
+
+float ABossDuel::OpeningBias(int32 Action)
+{
+	// The game's opening choice: table + live learning + variety (duel.BossRepeatPenalty per recent use of an attack).
+	return Adapt().Opening[Action] - (Action >= 5 ? RepeatPenalty * RecentUse[Action] : 0.f);
+}
+
+void ABossDuel::ResolveAdaptAttack()
+{
+	// ADuelBossController::ResolveAttack: +1 hit, +0.3 guarded, -1 parried, -1 punished, else -0.4 dodged / -0.2 missed.
+	const int32 Action = PendAttack;
+	PendAttack = -1;
+	if (Action < 5 || !Boss || !Opponent) return;
+	const bool bHit = Opponent->DuelDamageTaken - PendOppDamage > 0.01f;
+	const bool bGuarded = Opponent->DuelPostureTaken - PendOppPosture > 0.01f;
+	const bool bPunished = Boss->DuelDamageTaken - PendBossDamage > 0.01f;
+	float Outcome = bHit ? 1.f : bGuarded ? 0.3f : 0.f;
+	if (bPendParried) Outcome -= 1.f;
+	if (bPunished) Outcome -= 1.f;
+	if (!bHit && !bGuarded && !bPendParried && !bPunished) Outcome = OppDodgeAt >= PendAt ? -0.4f : -0.2f;
+	Outcome = FMath::Clamp(Outcome, -1.5f, 1.f);
+	FAdaptMemory& M = Adapt();
+	for (float& V : M.Opening) V *= AdaptDecay;
+	for (float& V : M.Mix) V *= AdaptDecay;
+	M.Opening[Action] = FMath::Clamp(M.Opening[Action] + AdaptRate * Outcome, -AdaptMax, AdaptMax);
+	M.Mix[FMath::Clamp(PendMix, 0, 2)] = FMath::Clamp(M.Mix[FMath::Clamp(PendMix, 0, 2)] + AdaptRate * Outcome, -AdaptMax, AdaptMax);
+	++AdaptJudged[0];
+}
+
+void ABossDuel::ResolveAdaptMove()
+{
+	// ADuelBossController::ResolveMove: a move the boss was hit during loses AdaptRate.
+	const int32 Action = PendMove;
+	PendMove = -1;
+	if (!Boss || Action < 0 || Action >= 5 || Boss->DuelDamageTaken - PendMoveDamage <= 0.01f) return;
+	Adapt().Opening[Action] = FMath::Clamp(Adapt().Opening[Action] - AdaptRate, -AdaptMax, AdaptMax);
+	++AdaptJudged[1];
+}
+
+void ABossDuel::ResolveAdaptDefense()
+{
+	// ADuelBossController::ResolveDefense: +1 parried, -1 hit, -0.3 guard worn, +0.2 safe.
+	const int32 Action = PendDefense;
+	PendDefense = -1;
+	if (!Boss || Action < 0 || Action >= 5) return;
+	const bool bHit = Boss->DuelDamageTaken - PendDefenseDamage > 0.01f;
+	const bool bWorn = Boss->DuelPostureTaken - PendDefensePosture > 0.01f;
+	const float Outcome = bPendDefenseParried ? 1.f : bHit ? -1.f : bWorn ? -0.3f : 0.2f;
+	FAdaptMemory& M = Adapt();
+	for (float& V : M.Defense) V *= AdaptDecay;
+	M.Defense[Action] = FMath::Clamp(M.Defense[Action] + AdaptRate * Outcome, -AdaptMax, AdaptMax);
+	++AdaptJudged[2];
+}
+
+void ABossDuel::ApplyGameReach(float DeltaSeconds, float Distance, const FVector& Toward)
+{
+	// The same reach assist and dash tracking as ADuelBossController, with the game's default values.
+	UAnimInstance* BossAnim = Animation(*Boss);
+	UAnimMontage* Attack = BossAttack.Get();
+	if (!Attack || Boss->bGroggy || Toward.IsNearlyZero() || BossAnim->GetCurrentActiveMontage() != Attack) return;
+	const FAnimMontageInstance* Playing = BossAnim->GetActiveInstanceForMontage(Attack);
+	const int32 InstanceId = Playing ? Playing->GetInstanceID() : -1;
+	const float Position = BossAnim->Montage_GetPosition(Attack);
+	int32 Ordinal = 0;
+	const float Hit = UpcomingHit(Attack, Position, &Ordinal);
+	if (Hit <= 0.f) return;
+	const float Yaw = Boss->GetActorRotation().Yaw;
+	const auto TurnToward = [&](float DegreesPerSecond)
+	{
+		const float Error = FRotator::NormalizeAxis(Toward.Rotation().Yaw - Yaw);
+		Boss->SetActorRotation(FRotator(0.f, Yaw + FMath::Clamp(Error, -DegreesPerSecond * DeltaSeconds, DegreesPerSecond * DeltaSeconds), 0.f));
+	};
+	constexpr float Lead = 0.35f;
+	if (Position >= Hit - Lead)
+	{
+		if (Mix == 2 && MixPhase < 3 && Ordinal >= (bMixCombo ? 1 : 0)) return; // a feint or cut blow does not close in
+		if (Ordinal != ReachOrdinal || InstanceId != ReachInstance) { ReachOrdinal = Ordinal; ReachInstance = InstanceId; ReachUsed = 0.f; }
+		const float MontageDelta = DeltaSeconds * BossAnim->Montage_GetPlayRate(Attack) * Attack->RateScale;
+		const float Ease = FMath::SmoothStep(Hit - Lead, Hit - Lead * 0.5f, Position);
+		const float Step = FMath::Min3(320.f * MontageDelta * Ease, (Distance - 160.f) * (1.f - FMath::Exp(-12.f * MontageDelta)), 80.f - ReachUsed);
+		if (Step > 0.f) { Boss->SetActorLocation(Boss->GetActorLocation() + Toward * Step, true); ReachUsed += Step; }
+		if (Position < Hit) TurnToward(360.f);
+	}
+	else if (Ordinal == 0 && (Attack->GetName().Contains(TEXT("SPAttack")) || Attack->GetName().Contains(TEXT("Dodge_Attack_F")))
+		&& Attack->ExtractRootMotionFromTrackRange(Position, Position + 0.1f).GetTranslation().Size2D() < 25.f)
+		TurnToward(360.f);
 }
 
 void ABossDuel::Stop(int32 DecisionId)

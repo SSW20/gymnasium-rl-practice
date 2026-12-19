@@ -133,6 +133,97 @@ private:
 	// its dodge) and the aggressor attacks twice as often, so each type punishes a different boss habit.
 	float OppPower = 0.f;
 	bool bTypedCounter = false;
+	// -GameCounter: the punisher (archetype 3) fights like the playable duel's counter-puncher autopilot (duel.AutoStyle 1):
+	// it guards 90% of the boss's attacks for as long as they last (5% back dodge, 5% eats it), drops the guard
+	// 0.02-0.1 s after an attack ends (or is cut) within 230 cm and answers at once with one of the player's combos
+	// (Attack01_4 / 02_6 / 03_5_ALL, full tempo, no need to close in to 150 cm first), and opens on its own only after 2 s
+	// without a boss attack. The old punisher (parries, no guard) never touched the boss's recovery.
+	bool bGameCounter = false;
+	// -GameReader: the parry reader (archetype 4) times its press like the playable duel's autopilot reader (duel.AutoStyle 2):
+	// 0.13 s (duel.AutoReaderLead) before the hit read at the clip's visible play rate (a hold reads as the normal tempo,
+	// so the game tempo does not fool it, only a delay / feint does) instead of 0.05 s at 1.0, commits within 300 cm
+	// instead of 260, and parries with the player's window (duel.PlayerParryWindow 0.16 s instead of 0.10). The training
+	// reader pressed after the blade had already met (it lands ~0.07 s before the clip's hit time) and was much weaker than
+	// the game's: gen 36 beat it 57 / 57 in training and only 12 / 16 in the game.
+	bool bGameReader = false;
+	// -GameDefense: the counter-puncher and the parry reader defend through the playable duel's input rules
+	// (ADuelPlayerController::Guard): a guard may cut a hit reaction past duel.HitEscape (0.25 s) and the fighter's own
+	// combo between its first and last hit windows or 0.35 s past its last (duel.PlayerRecoveryCancel); and the reader, like
+	// the autopilot reader, commits to a blow even while busy (its own counter, a hit reaction) and holds the button for
+	// 0.45 s, so the guard comes out as soon as it may; a press that never came out by the 0.15 s check is no whiff. Before,
+	// a press while busy was lost: the training reader was never fooled on a combo's later blow (8 bites in 57 rounds) while
+	// the game's reader whiffed 90 times against gen 36's mix-ups in 17 rounds.
+	bool bGameDefense = false;
+	// -GameParry: parries follow the playable duel's duel.ParryMode 1 instead of -ParryCut: an ordinary parry costs the
+	// attacker posture but leaves its attack running (a combo's later blows still come; the posture break ends it), and the
+	// defender's parry reaction may be re-pressed at once for the next blow. With -ParryCut a parried boss combo was cut
+	// and its next decision held 0.7 s, so mix-ups on a combo's later blows were rarely played against the parry reader
+	// (gen 36: 30 of 73 mix-up decisions), while in the game the parried boss keeps attacking.
+	bool bGameParry = false;
+	// -GameRange: the game's distance rules for openings - Dodge_Attack_B only within 195 cm and against a wind-up / swing
+	// (duel.BossBackAttackRange / BossBackAttackAnswer),
+	// Dodge_Attack_F only from 195 cm (duel.BossForwardAttackMin), a groggy opponent more than 3 m away is approached
+	// (duel.BossChaseGroggy).
+	bool bGameRange = false;
+	double ReaderHoldUntil = -1.0;
+	/** -GameDefense: may the opponent guard now? Cuts an escapable hit reaction or a cancellable own attack. */
+	bool FreeOpponentToDefend();
+	// -MixCap=<x>: like the playable duel (duel.MixTarget, lifted by live learning to ~0.3 against most players and ~0.55
+	// against a parry reader), a mix-up may only be picked while this round's share of mixed attacks is below x; above it
+	// the mix decision allows only a plain blow. Without it the table mixed nearly every attack in training (gen 36 feinted
+	// 357 of 395 attacks against the reader), which the game never lets it do.
+	float MixCap = 0.f;
+	// -MixMinShare=<x>: the other side, like the game's duel.MixMinShare: while the round's share of mixed attacks is below
+	// x, half of the mix decisions allow only a delay or a feint (the table picks which). With the cap alone gen 37 learned
+	// to mix only against the parry reader (2 of ~245 attacks against each other type), below the boss's 20% mix target.
+	float MixMinShare = 0.f;
+	int32 CapAttacks = 0;
+	int32 CapPlayed = 0;
+	// -LiveAdapt: the playable duel's live learning (duel.Adapt 1, duel.AdaptKeep 1) in training. Each finished boss
+	// attack is judged as in ADuelBossController::ResolveAttack (+1 hit, +0.3 guarded, -1 parried, -1 punished, -0.4
+	// dodged, -0.2 missed; all values decay by -AdaptDecay= each judgement), a move the boss was hit during loses
+	// -AdaptRate=, a defense is judged 0.9 s on (+1 parried, -1 hit, -0.3 guard worn, +0.2 safe). The learned values are
+	// added to the table's when choosing (sent to the Python learner with each request, used by the table boss here), and
+	// the mix-ups' values lift the mix cap as the game's duel.MixTarget (base -MixTarget=, 0.28) is lifted. One memory per
+	// opponent archetype, kept across rounds like the same player coming back. In the game a parry reader is beaten by what
+	// live learning finds within the bout (mk31 settles on Attack07 with feints), which training tables could not learn
+	// since they cannot tell the reader apart.
+	bool bLiveAdapt = false;
+	float AdaptRate = 0.3f, AdaptDecay = 0.97f, AdaptMax = 1.5f, MixTargetBase = 0.28f;
+	// With -LiveAdapt also the game's variety rules (live learning alone snowballed in training: mk31 opened 99% of its
+	// attacks against each scripted type with one attack and won 2 of 57 against the counter-puncher): an opening attack's
+	// value drops by -RepeatPenalty= (duel.BossRepeatPenalty 0.6) per recent use (decayed by -RepeatDecay=, 0.6, per
+	// attack), and the same attack opens at most -MaxRepeat= (duel.BossMaxRepeat 2) times in a row.
+	float RepeatPenalty = 0.6f, RepeatDecay = 0.6f;
+	int32 MaxRepeat = 2;
+	float RecentUse[23] = {};
+	int32 LastAttackAction = -1, LastAttackRun = 0;
+	struct FAdaptMemory { float Opening[23] = {}; float Defense[5] = {}; float Mix[3] = {}; };
+	FAdaptMemory AdaptMemory[8];
+	FAdaptMemory& Adapt() { return AdaptMemory[FMath::Clamp(OpponentArchetype, 0, 7)]; }
+	float EffectiveMixCap();
+	FString AdaptToken(bool bDefense);
+	float OpeningBias(int32 Action);
+	int32 PendAttack = -1, PendMix = 0;
+	TWeakObjectPtr<UAnimMontage> PendMontage;
+	double PendAt = 0.0;
+	float PendOppDamage = 0.f, PendOppPosture = 0.f, PendBossDamage = 0.f;
+	bool bPendParried = false;
+	int32 PendMove = -1;
+	float PendMoveDamage = 0.f;
+	int32 PendDefense = -1;
+	double PendDefenseAt = 0.0;
+	float PendDefenseDamage = 0.f, PendDefensePosture = 0.f;
+	bool bPendDefenseParried = false;
+	double OppDodgeAt = -1.0;
+	int32 AdaptJudged[3] = {};
+	void ResolveAdaptAttack();
+	void ResolveAdaptMove();
+	void ResolveAdaptDefense();
+	bool bCounterPending = false;
+	bool bCounterGuard = false;
+	double CounterDueAt = -1.0;
+	int32 GameCounters = 0;
 	void PunishDodge(ACombatCharacter& Attacker);
 	int32 OpponentHabit() const;
 	int32 LastDefense = 0;
@@ -201,6 +292,16 @@ private:
 	float MixFloor = 0.05f;
 	float MixHold = 0.f;
 	double MixT0 = 0.0;
+	/** -MixPunish: a defense press while the boss holds a delay / feint bites. The boss keeps holding until that press's
+	 *  parry window has run out (and at least -PunishReaction after the press), then snaps the held blow out (a feint
+	 *  becomes a strike). A held guard is up GuardStartupSeconds after the press and still blocks it; a reader that
+	 *  parried air and dropped its guard is hit. */
+	bool bMixPunish = false;
+	float PunishReaction = 0.1f;
+	bool bMixPunishPending = false;
+	bool bOppWasDefending = false;
+	double OppPressAt = -1.0;
+	double MixHoldStart = -1.0;
 	int32 BossGroup = 0;
 	FRandomStream MixRandom;
 	void RequestMixDecision();
@@ -216,4 +317,24 @@ private:
 	bool bReaderCounter = false;
 	double ReaderBossSeenAt = 0.0;
 	void UpdateMix(double Now);
+	// -GameTempo: the boss's attack play rate follows the playable duel's tempo (duel.BossTempo 1 with its defaults: wind-up
+	// 0.95, swing 1.0 from 0.12 s before a hit window, recovery 1.0, a first hit no sooner than 0.5 s after the attack starts
+	// with the wind-up stretched down to 0.6 at most), so blows land when they do in the game. Without it every clip plays at
+	// 1.0 (a quick opener hit 0.25 s after it started, 0.35 s in the game).
+	void ApplyGameTempo(double Now, float DeltaSeconds);
+	bool bGameTempo = false;
+	int32 TempoInstance = -1;
+	double TempoStart = 0.0;
+	bool bTempoLogged = false;
+	// -GameReach: the playable duel's reach assist (duel.BossReachAssist 1 with its defaults: from 0.35 s before each hit
+	// window the boss turns toward the opponent at 360 deg/s and slides up to 80 cm, closing toward 160 cm; not on a feint's
+	// blow) and dash tracking (duel.BossDashTrack 360: the SP attacks and Dodge_Attack_F keep turning toward the opponent
+	// through the wind-up and a charge hold until the dash starts). Without it a training attack turned only between attacks,
+	// so a step aside made a dash or a late blow miss where the game's boss reaches.
+	void ApplyGameReach(float DeltaSeconds, float Distance, const FVector& Toward);
+	bool bGameReach = false;
+	bool bGameStats = false; // -GameStats: the game's health / posture per side and 45 s rounds (see BeginPlay)
+	int32 ReachInstance = -1;
+	int32 ReachOrdinal = -1;
+	float ReachUsed = 0.f;
 };

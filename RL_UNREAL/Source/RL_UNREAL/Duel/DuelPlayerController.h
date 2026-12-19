@@ -19,6 +19,7 @@ class UAnimSequenceBase;
  *   Q                full combo, cycles the 3 long combos Space            dodge (A left, D right, otherwise back)
  *   1 2 3            combo starters Attack01_1/02_1/03_1  R / F            counter strike after a dodge (B / F)
  *   Shift            run                                  Ctrl / C         crouch (hold)
+ *   T                drink a potion                       H                analysis view
  *   Enter            restart the fight                    V                first / third person
  *
  * A guard, parry or dodge can also cancel a multi-hit attack after its first hit window, like the boss's combo cuts.
@@ -39,7 +40,11 @@ public:
 
 	/** HUD: last action name and the current movement state (walk, run, crouch, guard walk). */
 	FString LastActionText;
+	/** The special attack (12-17) that E starts next: the next in the cycle that is not cooling down. */
+	int32 NextSpecial() const;
 	FString StateText;
+	/** How far into drinking a potion the player is (0..1; negative when it is not). */
+	float DrinkShare() const;
 	/** Parry window the player gets: wider than the default 0.10 s so a human can time it. */
 	float PlayerParryWindow = 0.30f;
 
@@ -56,9 +61,23 @@ private:
 	/** Deflect camera: the yaw the camera held before the deflect took over. */
 	int32 SnapInterval = 0; // frames between the current burst's shots (0 = duel.SnapEvery)
 	bool bDeflectCam = false;
+	/** Lock-on framing (duel.CamFrameWidth): degrees the view is turned left of the line to the boss (eased). */
+	float CamFrameYaw = 0.f;
+	/** The boom's mount on the body (BP: 40 cm right, 70 up), kept on the view's side instead (duel.CamMountFollowsView). */
+	TWeakObjectPtr<class USpringArmComponent> MountBoom;
+	FVector BoomMount = FVector::ZeroVector;
+	double BoomSeenAt = -1.0;
 	FRotator DeflectCamFrom = FRotator::ZeroRotator;
 	ADuelGameMode* Mode() const;
 	bool CanAct(ACombatCharacter& Fighter) const;
+	/** T: a potion (duel.Potions a round). The gourd is at the mouth half a second in; a blow before the swallow stops it and the potion is kept. */
+	void Drink(ACombatCharacter& Fighter);
+	void UpdateDrink(ACombatCharacter& Fighter);
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> DrinkMontage;
+	/** The gourd in the left hand, made on first use. */
+	UPROPERTY(Transient) TObjectPtr<class USceneComponent> Gourd;
+	bool bSwallowed = false;
+	bool bDrinkSound = false;
 	bool CanCancel(ACombatCharacter& Fighter) const;
 	void FaceBoss(ACombatCharacter& Fighter, float DeltaSeconds = -1.f);
 	/** Real keyboard / mouse, or the autopilot's virtual keys when duel.AutoPlayer is on. */
@@ -74,6 +93,7 @@ private:
 	int32 ScenarioActive = 0;
 	double ScenarioT0 = 0.0;
 	int32 ScenarioStep = -1;
+	double ScenarioBreakAt = -1.0, ScenarioPressAt = -1.0;
 	double StepT0 = 0.0;
 	int32 StepShots = 0;
 	TWeakObjectPtr<UAnimMontage> WatchedMontage;
@@ -93,12 +113,28 @@ private:
 	double AutoGuardUntil = -1.0;
 	double AutoMoveUntil = 0.0;
 	int32 AutoChoice = 0;
+	// duel.AutoStyle 1 / 2 (counter-puncher, parry reader)
+	bool bAutoBossWasAttacking = false;
+	double AutoBossSeenAt = 0.0;
+	double AutoCounterAt = -1.0;
+	double AutoCounterUntil = -1.0;
+	double AutoReaderPressAt = -1.0;
+	double AutoReaderCheckAt = -1.0;
+	double AutoReaderHoldUntil = -1.0;
+	double AutoReaderOpenUntil = 0.0;
+	int32 AutoDecidedOrdinal = -1;
+	int32 AutoReaderParries = 0;
+	int32 AutoReaderWhiffs = 0;
+	int32 AutoReaderCatches = 0;
+	int32 AutoCounters = 0;
 	TArray<FKey> AutoMoveKeys;
 	FRandomStream AutoRandom{1234};
 	bool Attack(ACombatCharacter& Fighter, int32 Action);
 	void Guard(ACombatCharacter& Fighter);
 	bool Dodge(ACombatCharacter& Fighter, int32 Direction);
 	bool InRecovery(ACombatCharacter& Fighter) const;
+	bool InDodgeTail(ACombatCharacter& Fighter) const;
+	void StopCancelled(ACombatCharacter& Fighter, float BlendOut);
 	/** Input buffer (duel.InputBuffer): one attack (Action >= 0) or dodge (Action -1, Direction) pressed while busy. */
 	int32 BufferedAction = 0;
 	int32 BufferedDirection = 0;
@@ -137,6 +173,9 @@ private:
 	float SavedFov = 90.f;
 	FDuelFPArms FPArms;
 	bool bHeadHidden = false; // the body's neck / head bone hidden (full-body first person)
+	/** Locked on and standing: a turn-in-place clip steps the feet round when the boss gets duel.PlayerTurnMin off the facing. */
+	void UpdateTurnInPlace(ACombatCharacter& Fighter, bool bMoving);
+	float TurnSign = 0.f;
 	/** Ran out of stamina while running: walk until it is back to 30. */
 	bool bRunWinded = false;
 

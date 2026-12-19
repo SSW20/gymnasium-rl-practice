@@ -143,9 +143,19 @@ def run_duels(options):
 
     def handle(w, fields, writer):
         """Process one request of worker w under the lock; returns the reply line, or None to stop the worker."""
+        # Unreal -LiveAdapt: a trailing "b=<action>:<value>,..." carries the game's live-learning values for this choice.
+        adapt = fields[-1][2:] if fields and fields[-1][:2] == b"b=" else None
+        if adapt is not None:
+            fields = fields[:-1]
         decision = int(fields[0])
         row = tuple(map(int, fields[1:5]))
         mask = np.fromiter((bit == ord("1") for bit in fields[5]), dtype=bool)
+        bias = None
+        if adapt:
+            bias = np.zeros(len(mask), dtype=np.float32)
+            for item in adapt.split(b","):
+                action, value = item.split(b":")
+                bias[int(action)] = float(value)
         prior = int(fields[6])
         if prior != w.previous:
             raise RuntimeError(f"Expected outcome {w.previous}; got {prior}")
@@ -289,6 +299,9 @@ def run_duels(options):
         if kind in never and w.phase != "train":
             values = values.copy()
             values[(never[kind] & (all_visits[kind] == 0))[row]] = 0.0
+        if bias is not None:
+            # the game adds what live learning found to the table's values (Q-learning targets stay the table's own)
+            values = values + bias
         if options.near_delta and w.phase in ("play", "evaluation", "mid") and is_opening:
             # uniform choice among the allowed actions whose value is within delta of the best
             allowed = np.flatnonzero(mask)
@@ -339,7 +352,7 @@ def run_duels(options):
                     return
                 with conn, conn.makefile("rb") as stream:
                     conn.settimeout(3)
-                    fields = stream.readline(160).split()
+                    fields = stream.readline(1024).split()
                     with lock:
                         reply = handle(w, fields, writer)
                     conn.sendall((reply if reply is not None else f"{fields[0]} -1\n").encode("ascii"))

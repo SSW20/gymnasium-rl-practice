@@ -32,8 +32,9 @@ namespace DuelMotion
 	/** A montage asset (the attacks). Its own blend-in is the request; null when refused. */
 	UAnimMontage* PlayMontage(ACombatCharacter& Character, ECombatMotion Kind, UAnimMontage* Montage, float Rate = 1.f);
 
-	/** Stops one montage (combo cut, walk loop end, recovery cancel) with the arbiter's blend. */
-	void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut);
+	/** Stops one montage (combo cut, walk loop end, recovery cancel) with the arbiter's blend; bCrossfade: a crossfade, and
+	 *  so is whatever starts in the same frame (out of a pose still moving fast, the inertial blend cuts itself short). */
+	void Stop(ACombatCharacter& Character, UAnimMontage* Montage, float BlendOut, bool bCrossfade = false);
 
 	/** What the fighter is doing now (Other when nothing plays). */
 	ECombatMotion Current(const ACombatCharacter& Character);

@@ -19,6 +19,22 @@ struct FDuelAdaptMemory
 	float Defense[5] = {};   // added to the defense table's value of take it / guard / dodge B L R
 	int32 Lessons = 0;
 	FString Model;
+	// duel.AdaptByStyle: the values above are for the player's current style - parries many of the boss's attacks (1) or
+	// not (0); the other style's values wait here (not fading) until the player switches back.
+	float OtherOpening[23] = {}, OtherMix[3] = {}, OtherDefense[5] = {};
+	int32 Style = 0;
+	uint8 StylesSeen = 1;    // bit per style: its values were used (a first switch starts from a copy of the current ones)
+	uint32 RecentParried = 0;  // the last attacks that met the player: bit set = parried (newest in bit 0)
+	int32 RecentCount = 0;
+};
+
+/** Before / after learning (key B, duel.BossBrain): what each brain (model) did this session. Kept across restarts until
+ *  the editor closes. */
+struct FDuelBrainStats
+{
+	int32 BossBlows = 0, BossHits = 0, BossWhiffs = 0, BossStopped = 0; // the boss's hit windows: landed / swung at air / parried, guarded or dodged
+	int32 PlayerBlows = 0, PlayerHits = 0, PlayerStopped = 0;           // the player's hit windows: landed / parried, guarded or dodged by the boss
+	int32 Rounds = 0, BossWins = 0;
 };
 
 /**
@@ -61,6 +77,33 @@ public:
 	/** Slides during the decision cooldown; true when the hold is over. */
 	bool DoHold(float DeltaSeconds);
 
+	/** Before / after learning: "untrained" plays all-zero Q tables (every decision random among the allowed actions, no
+	 *  mix-ups, no live learning); SwitchModel loads another model into the boss in the middle of a fight. */
+	static bool IsUntrained();
+	/** "rules": a hand-written boss in place of the Q tables (same attacks, speed, health and masks), to compare the learned
+	 *  one with. A map named Lvl_RuleBoss* always plays it. */
+	static bool IsRules();
+	static bool IsRulesMap(const UWorld* World);
+	/** A map named Lvl_BlindBoss*: each round a brain of duel.BlindBrains, not shown; the player rates it after the round. */
+	static bool IsBlindMap(const UWorld* World);
+	static FString CurrentModel();
+	void SwitchModel(const FString& Model);
+	/** B / Shift+B: the next / previous brain of duel.BossLadder (untrained, then generations of the self-play lineage). */
+	void StepBrain(int32 Direction);
+	static TArray<FString> Ladder();
+	/** Training generation of a model (the number at the end of its name: mk12 -> 12), -1 for untrained. */
+	static int32 Generation(const FString& Model);
+	/** Non-zero Q values of a model's tables (read once), and the tables' size. */
+	static int32 LearnedCount(const FString& Model);
+	static int32 TotalCount();
+	static FDuelBrainStats& BrainStats(const FString& Model);
+	static FDuelBrainStats& CurrentBrainStats();
+	/** Q values the loaded tables hold (not zero) and their total. */
+	int32 LearnedValues = 0, TotalValues = 0;
+	/** The switch's banner (HUD), real time it was shown. */
+	FString BrainBanner, BrainBannerSub;
+	double BrainBannerAt = -100.0;
+
 	/** Last decision, for the HUD and logs. */
 	FString LastDecision;
 	/** Greedy by default; >0 picks uniformly among actions within this distance of the best (opening only). */
@@ -75,7 +118,7 @@ public:
 	UFUNCTION() void OnPlayerParried(AActor* Attacker);
 
 	/** The boss's mind panel (duel.ShowMind): the last opening decision's best actions with their trained and learned values. */
-	struct FMindRow { int32 Action = 0; float Table = 0.f, Learned = 0.f; };
+	struct FMindRow { int32 Action = 0; float Table = 0.f, Learned = 0.f, Again = 0.f; };
 	TArray<FMindRow> MindTop;
 	int32 MindChosen = -1;
 	FString MindState;
@@ -93,17 +136,27 @@ public:
 
 private:
 	void Refresh();
+	/** duel.BossHitEscape: in a hit reaction past duel.HitEscape (the player's rule), so a guard / dodge may cut it. */
+	bool CanEscapeHit() const;
 	int32 Choose(const TArray<float>& Table, int32 Base, int32 Count, const TArray<bool>& Mask, float Delta, const float* Bias = nullptr);
 	/** Live learning: the outcome of the boss's last attack / defense, judged once it is over. */
 	void UpdateAdapt();
 	void ResolveAttack();
 	void ResolveDefense();
+	void ResolveMove();
 	void AddLesson(const FString& Text, float Delta);
+	/** duel.BossRepeatPenalty: how often each attack was used lately (decays by duel.BossRepeatDecay per attack). */
+	float RecentUse[23] = {};
+	/** duel.BossMaxRepeat: the last attack opened with and how many times in a row. */
+	int32 LastAttack = -1, LastAttackRun = 0;
+	double QuietSince = -1.0; // last attack by either fighter (duel.BossPatience)
 	int32 PendAttack = -1, PendMix = 0;
 	TWeakObjectPtr<UAnimMontage> PendMontage;
 	double PendAt = 0.0;
 	float PendPlayerDamage = 0.f, PendPlayerPosture = 0.f, PendBossDamage = 0.f;
 	bool bPendParried = false;
+	int32 PendMove = -1;        // live learning: the last move (wait / approach / retreat / strafe), judged at the next decision
+	float PendMoveDamage = 0.f;
 	int32 PendDefense = -1;
 	double PendDefenseAt = 0.0;
 	float PendDefenseDamage = 0.f, PendDefensePosture = 0.f;
@@ -112,6 +165,13 @@ private:
 	int32 BossLow() const;
 	void SampleReaction();
 	ADuelGameMode* Mode() const;
+	static float RuleReach(int32 Action);
+	int32 RuleOpening(const TArray<bool>& Mask, int32 Band);
+	int32 RuleDefense(float PostureShare, bool bWinded) const;
+	int32 RuleChain(bool bLanded) const;
+	int32 RuleMove = 0;           // a move the rules hold for a while
+	double RuleMoveUntil = 0.0;
+	bool bRuleAttacked = false;   // the last decision was an attack: maybe rest after it
 
 	TArray<float> Opening; // (4,4,10,48,23)
 	TArray<float> Defense; // (4,9,3,9,5)
@@ -151,6 +211,12 @@ private:
 	float MixHoldAt = 0.f;
 	float MixHold = 0.f;
 	double MixT0 = 0.0;
+	/** duel.MixPunish: the player's last defense press (each opens a parry window) and the current hold's start. */
+	double MixHoldStart = -1.0;
+	bool bMixPunishPending = false;
+	bool bPlayerWasDefending = false;
+	double PlayerPressAt = -1.0;
+	int32 MixPunishes = 0;
 	/** Shapes the attack's play rate for its mix-up; true while it does (the tempo code then leaves the rate alone). */
 	bool UpdateMix(UAnimInstance& BossAnim, UAnimMontage& Attack, int32 InstanceId, float Position, float Hit, int32 Ordinal, float Lead);
 
@@ -164,6 +230,7 @@ private:
 	TWeakObjectPtr<UAnimMontage> ThreatMontage;
 	int32 ThreatOrdinal = -1;
 	double ThreatSeenAt = 0.0;
+	bool bThreatAnswered = false;
 	int32 DefenseHitStep = 0;
 	int32 DefenseTimeBucket = 0;
 

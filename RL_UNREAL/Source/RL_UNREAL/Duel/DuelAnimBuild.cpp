@@ -18,6 +18,7 @@
 #include "AnimGraphNode_Base.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_Inertialization.h"
+#include "AnimGraphNode_DeadBlending.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphSchema.h"
 #include "AssetToolsModule.h"
@@ -31,6 +32,7 @@
 #include "AnimGraphNode_BlendSpacePlayer.h"
 #include "AnimGraphNode_BlendListByInt.h"
 #include "AnimGraphNode_TwoBoneIK.h"
+#include "AnimGraphNode_CopyBone.h"
 #include "AnimGraphNode_LocalToComponentSpace.h"
 #include "AnimGraphNode_ComponentToLocalSpace.h"
 #include "K2Node_VariableGet.h"
@@ -273,8 +275,186 @@ bool BuildClashIK(UEdGraph& Graph)
 	return bOk;
 }
 
+/** Takes an anim node out of its pose chain (its input feeds what its output fed) together with the variable reads on its pins. */
+void Unchain(UEdGraph& Graph, UEdGraphNode* Node)
+{
+	UEdGraphPin* In = PosePin(Node, EGPD_Input);
+	UEdGraphPin* Out = PosePin(Node, EGPD_Output);
+	UEdGraphPin* Upstream = In && In->LinkedTo.Num() == 1 ? In->LinkedTo[0] : nullptr;
+	TArray<UEdGraphPin*> Consumers = Out ? Out->LinkedTo : TArray<UEdGraphPin*>();
+	TArray<UEdGraphNode*> Reads;
+	for (UEdGraphPin* Pin : Node->Pins)
+		if (Pin && Pin->Direction == EGPD_Input && Pin != In)
+			for (UEdGraphPin* Linked : Pin->LinkedTo)
+				if (Cast<UK2Node_VariableGet>(Linked->GetOwningNode())) Reads.AddUnique(Linked->GetOwningNode());
+	Node->BreakAllNodeLinks();
+	for (UEdGraphPin* Consumer : Consumers)
+		if (Upstream) Link(Graph, Upstream, Consumer, TEXT("unchain"));
+	Graph.RemoveNode(Node);
+	for (UEdGraphNode* Read : Reads) { Read->BreakAllNodeLinks(); Graph.RemoveNode(Read); }
+}
+
+/** Foot lock, at the very end of the graph (after the Dead Blending / Inertialization node, so a transition's blend cannot
+ *  pull a planted foot off its spot): local->component, two Copy Bone nodes that put each foot's final animated transform on
+ *  its ik_foot bone (blends move the ik_foot bones on their own, straight through instead of along the leg, up to 47 cm off
+ *  the foot; the foot lock reads the animation's feet from them), two-bone IK on each leg (effector = a world point,
+ *  DuelAnimInstance FootTargetL/R; the knee keeps its animated bend plane, joint target = the calf itself; weights
+ *  FootAlphaL/R), component->local, output. Moves a foot IK built earlier in front of the blend node out of the graph. */
+bool BuildFootLock(UEdGraph& Graph)
+{
+	UAnimGraphNode_Root* Root = nullptr;
+	TArray<UEdGraphNode*> OldIk;
+	for (UEdGraphNode* Node : Graph.Nodes)
+	{
+		if (UAnimGraphNode_CopyBone* Copy = Cast<UAnimGraphNode_CopyBone>(Node))
+			if (Copy->Node.TargetBone.BoneName == TEXT("ik_foot_l")) { UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: foot lock already in place")); return true; }
+		if (UAnimGraphNode_TwoBoneIK* Ik = Cast<UAnimGraphNode_TwoBoneIK>(Node))
+			if (Ik->Node.IKBone.BoneName == TEXT("foot_l") || Ik->Node.IKBone.BoneName == TEXT("foot_r")) OldIk.Add(Ik);
+		if (UAnimGraphNode_Root* Candidate = Cast<UAnimGraphNode_Root>(Node)) Root = Candidate;
+	}
+	for (UEdGraphNode* Node : OldIk) Unchain(Graph, Node);
+	if (OldIk.Num()) UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: took %d earlier foot IK nodes out"), OldIk.Num());
+	UEdGraphPin* RootIn = Root ? PosePin(Root, EGPD_Input) : nullptr;
+	if (!RootIn || RootIn->LinkedTo.Num() != 1) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: output pose not linked to exactly one node")); return false; }
+	UEdGraphPin* Feeding = RootIn->LinkedTo[0];
+	RootIn->BreakAllPinLinks();
+	bool bOk = true;
+	int32 X = Root->NodePosX - 2000;
+	const int32 Y = Root->NodePosY + 400;
+	FGraphNodeCreator<UAnimGraphNode_LocalToComponentSpace> ToCompCreator(Graph);
+	UAnimGraphNode_LocalToComponentSpace* ToComp = ToCompCreator.CreateNode();
+	ToComp->NodePosX = X; ToComp->NodePosY = Y; X += 250;
+	ToCompCreator.Finalize();
+	bOk &= Link(Graph, Feeding, PosePin(ToComp, EGPD_Input), TEXT("blend -> local->component"));
+	Feeding = PosePin(ToComp, EGPD_Output);
+	static const TCHAR* Sides[2] = {TEXT("l"), TEXT("r")};
+	for (const TCHAR* Side : Sides)
+	{
+		FGraphNodeCreator<UAnimGraphNode_CopyBone> Creator(Graph);
+		UAnimGraphNode_CopyBone* Copy = Creator.CreateNode();
+		Copy->NodePosX = X; Copy->NodePosY = Y; X += 250;
+		Creator.Finalize();
+		bOk &= SetNodeField(Copy, TEXT("SourceBone"), *FString::Printf(TEXT("(BoneName=\"foot_%s\")"), Side));
+		bOk &= SetNodeField(Copy, TEXT("TargetBone"), *FString::Printf(TEXT("(BoneName=\"ik_foot_%s\")"), Side));
+		bOk &= SetNodeField(Copy, TEXT("ControlSpace"), TEXT("BCS_ComponentSpace"));
+		Copy->ReconstructNode();
+		bOk &= Link(Graph, Feeding, PosePin(Copy, EGPD_Input), TEXT("pose -> foot copy"));
+		Feeding = PosePin(Copy, EGPD_Output);
+	}
+	struct FLeg { const TCHAR* Foot; const TCHAR* Knee; const TCHAR* Alpha; const TCHAR* Target; };
+	static const FLeg Legs[] = {{TEXT("foot_l"), TEXT("calf_l"), TEXT("FootAlphaL"), TEXT("FootTargetL")},
+		{TEXT("foot_r"), TEXT("calf_r"), TEXT("FootAlphaR"), TEXT("FootTargetR")}};
+	for (const FLeg& Leg : Legs)
+	{
+		FGraphNodeCreator<UAnimGraphNode_TwoBoneIK> Creator(Graph);
+		UAnimGraphNode_TwoBoneIK* Ik = Creator.CreateNode();
+		Ik->NodePosX = X; Ik->NodePosY = Y; X += 300;
+		Creator.Finalize();
+		bOk &= SetNodeField(Ik, TEXT("IKBone"), *FString::Printf(TEXT("(BoneName=\"%s\")"), Leg.Foot));
+		bOk &= SetNodeField(Ik, TEXT("EffectorLocationSpace"), TEXT("BCS_WorldSpace"));
+		bOk &= SetNodeField(Ik, TEXT("JointTargetLocationSpace"), TEXT("BCS_BoneSpace"));
+		bOk &= SetNodeField(Ik, TEXT("JointTarget"), *FString::Printf(TEXT("(BoneReference=(BoneName=\"%s\"))"), Leg.Knee));
+		Ik->ReconstructNode();
+		bOk &= Link(Graph, Feeding, PosePin(Ik, EGPD_Input), TEXT("pose -> foot lock"));
+		bOk &= Link(Graph, MakeGet(Graph, Leg.Alpha, Ik->NodePosX - 250, Ik->NodePosY + 120)->GetValuePin(), Ik->FindPin(TEXT("Alpha")), Leg.Alpha);
+		bOk &= Link(Graph, MakeGet(Graph, Leg.Target, Ik->NodePosX - 250, Ik->NodePosY + 180)->GetValuePin(), Ik->FindPin(TEXT("EffectorLocation")), Leg.Target);
+		Feeding = PosePin(Ik, EGPD_Output);
+	}
+	FGraphNodeCreator<UAnimGraphNode_ComponentToLocalSpace> ToLocalCreator(Graph);
+	UAnimGraphNode_ComponentToLocalSpace* ToLocal = ToLocalCreator.CreateNode();
+	ToLocal->NodePosX = X; ToLocal->NodePosY = Y;
+	ToLocalCreator.Finalize();
+	bOk &= Link(Graph, Feeding, PosePin(ToLocal, EGPD_Input), TEXT("foot lock -> component->local"));
+	bOk &= Link(Graph, PosePin(ToLocal, EGPD_Output), RootIn, TEXT("component->local -> output"));
+	UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: foot lock built after the blend (%s)"), bOk ? TEXT("all set") : TEXT("SOME STEPS FAILED"));
+	return bOk;
+}
+
+/** duel.BuildAnimBP footlock [name]: adds the leg IK (BuildFootLock) to ABP_Duel_Katana_DB (or the named AnimBP in /Game/DuelPlay). */
+void BuildFootLockCommand(const TArray<FString>& Args)
+{
+	const FString Name = Args.Num() > 1 ? Args[1] : FString(TEXT("ABP_Duel_Katana_DB"));
+	UAnimBlueprint* Blueprint = LoadObject<UAnimBlueprint>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), CopyFolder, *Name, *Name));
+	if (!Blueprint) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: no %s"), *Name); return; }
+	UEdGraph* AnimGraph = nullptr;
+	for (UEdGraph* Graph : Blueprint->FunctionGraphs)
+		if (Graph && Graph->GetFName() == TEXT("AnimGraph")) AnimGraph = Graph;
+	if (!AnimGraph || !BuildFootLock(*AnimGraph)) return;
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	DumpGraph(AnimGraph, 0);
+	UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: %s compiled status=%d"), *Name, int32(Blueprint->Status));
+	Save(Blueprint);
+}
+
+/**
+ * duel.BuildAnimBP deadblend [Field=Value ...]: copies ABP_Duel_Katana to ABP_Duel_Katana_DB with a Dead Blending node in place
+ * of the Inertialization node before the output (it extrapolates the outgoing pose with its velocity instead of holding it,
+ * so a hand cut mid-swing coasts out instead of stopping dead). The fields set FAnimNode_DeadBlending (ExtrapolationHalfLife,
+ * ExtrapolationHalfLifeMin, MaximumRotationVelocity, ...). Picked at spawn by duel.AnimBP 2.
+ */
+void BuildDeadBlend(const TArray<FString>& Args)
+{
+	const TCHAR* DbName = TEXT("ABP_Duel_Katana_DB");
+	UAnimBlueprint* Blueprint = LoadObject<UAnimBlueprint>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), CopyFolder, DbName, DbName));
+	if (!Blueprint)
+	{
+		UAnimBlueprint* Source = LoadObject<UAnimBlueprint>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), CopyFolder, CopyName, CopyName));
+		if (!Source) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: build %s first (duel.BuildAnimBP)"), CopyName); return; }
+		IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
+		Blueprint = Cast<UAnimBlueprint>(Tools.DuplicateAsset(DbName, CopyFolder, Source));
+		UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: duplicated %s -> %s (%s)"), CopyName, DbName, Blueprint ? TEXT("ok") : TEXT("FAILED"));
+		if (!Blueprint) return;
+	}
+	UEdGraph* AnimGraph = nullptr;
+	for (UEdGraph* Graph : Blueprint->FunctionGraphs)
+		if (Graph && Graph->GetFName() == TEXT("AnimGraph")) AnimGraph = Graph;
+	UAnimGraphNode_Root* Root = nullptr;
+	if (AnimGraph)
+		for (UEdGraphNode* Node : AnimGraph->Nodes)
+			if (UAnimGraphNode_Root* Candidate = Cast<UAnimGraphNode_Root>(Node)) Root = Candidate;
+	UEdGraphPin* RootIn = Root ? PosePin(Root, EGPD_Input) : nullptr;
+	if (!RootIn || RootIn->LinkedTo.Num() != 1) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: %s output pose not linked to exactly one node"), DbName); return; }
+	UEdGraphNode* Feeding = RootIn->LinkedTo[0]->GetOwningNode();
+	UAnimGraphNode_DeadBlending* Dead = Cast<UAnimGraphNode_DeadBlending>(Feeding);
+	for (UEdGraphNode* Node : AnimGraph->Nodes)
+		if (!Dead) Dead = Cast<UAnimGraphNode_DeadBlending>(Node); // the foot lock sits between it and the output
+	if (!Dead)
+	{
+		UAnimGraphNode_Inertialization* Inertial = Cast<UAnimGraphNode_Inertialization>(Feeding);
+		UEdGraphPin* InertialIn = Inertial ? PosePin(Inertial, EGPD_Input) : nullptr;
+		if (!InertialIn || InertialIn->LinkedTo.Num() != 1) { UE_LOG(LogTemp, Error, TEXT("DuelAnimBP: %s has no Inertialization node before the output"), DbName); return; }
+		UEdGraphPin* Upstream = InertialIn->LinkedTo[0];
+		FGraphNodeCreator<UAnimGraphNode_DeadBlending> Creator(*AnimGraph);
+		Dead = Creator.CreateNode();
+		Dead->NodePosX = Inertial->NodePosX;
+		Dead->NodePosY = Inertial->NodePosY;
+		Creator.Finalize();
+		Inertial->BreakAllNodeLinks();
+		AnimGraph->RemoveNode(Inertial);
+		const UEdGraphSchema* Schema = AnimGraph->GetSchema();
+		const bool bA = Schema->TryCreateConnection(Upstream, PosePin(Dead, EGPD_Input));
+		const bool bB = Schema->TryCreateConnection(PosePin(Dead, EGPD_Output), RootIn);
+		UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: Dead Blending in place of Inertialization (%d %d)"), bA, bB);
+		if (!bA || !bB) return;
+	}
+	for (int32 i = 1; i < Args.Num(); ++i)
+	{
+		FString Field, Value;
+		if (Args[i].Split(TEXT("="), &Field, &Value))
+			UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: dead blending %s=%s %s"), *Field, *Value, SetNodeField(Dead, *Field, *Value) ? TEXT("set") : TEXT("FAILED"));
+	}
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	DumpGraph(AnimGraph, 0);
+	UE_LOG(LogTemp, Display, TEXT("DuelAnimBP: %s compiled status=%d"), DbName, int32(Blueprint->Status));
+	Save(Blueprint);
+}
+
 void Build(const TArray<FString>& Args)
 {
+	if (Args.Num() > 0 && Args[0] == TEXT("deadblend")) { BuildDeadBlend(Args); return; }
+	if (Args.Num() > 0 && Args[0] == TEXT("footlock")) { BuildFootLockCommand(Args); return; }
 	const bool bDumpOnly = Args.Num() > 0 && Args[0] == TEXT("dump");
 	UAnimBlueprint* Blueprint = bDumpOnly ? LoadObject<UAnimBlueprint>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), CopyFolder, CopyName, CopyName)) : LoadOrCopy();
 	if (!Blueprint && bDumpOnly) Blueprint = LoadObject<UAnimBlueprint>(nullptr, SourcePath);
@@ -331,7 +511,7 @@ void Build(const TArray<FString>& Args)
 }
 
 FAutoConsoleCommand BuildCommand(TEXT("duel.BuildAnimBP"),
-	TEXT("Editor: builds /Game/DuelPlay/ABP_Duel_Katana (copy of the bundle's AnimBP with an Inertialization node before the output). Arg 'dump' only lists the graph."),
+	TEXT("Editor: builds /Game/DuelPlay/ABP_Duel_Katana (copy of the bundle's AnimBP with an Inertialization node before the output). Arg 'dump' only lists the graph; 'deadblend [Field=Value ...]' builds the Dead Blending variant ABP_Duel_Katana_DB (duel.AnimBP 2); 'footlock [name]' adds the leg IK of duel.FootLock to ABP_Duel_Katana_DB (or the named copy)."),
 	FConsoleCommandWithArgsDelegate::CreateStatic(&Build));
 }
 
